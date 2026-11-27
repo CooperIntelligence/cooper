@@ -1,4 +1,4 @@
-import type { Action, ActionKind, ExecAction } from "./action.js";
+import { isReadOnlyAction, type Action, type ActionKind, type ExecAction } from "./action.js";
 import { FLOOR } from "./floor.js";
 import type { Preset } from "./preset.js";
 import { matchResource, type Effect, type Rule } from "./rules.js";
@@ -52,7 +52,7 @@ function decideExec(action: ExecAction, fallback: Effect, rules: readonly Rule[]
 
 export function decide(action: Action, preset: Preset, rules: readonly Rule[]): Decision {
   const kind = action.kind;
-  if (kind !== "fs.read" && preset.ceiling !== "workspace") {
+  if (!isReadOnlyAction(kind) && preset.ceiling !== "workspace") {
     return { effect: "deny", by: "ceiling" };
   }
 
@@ -68,5 +68,9 @@ export function decide(action: Action, preset: Preset, rules: readonly Rule[]): 
       return decideResource(kind, action.host, fallback, rules);
     case "mcp":
       return decideResource(kind, `${action.server}__${action.tool}`, fallback, rules);
+    case "skill.read":
+      return decideResource(kind, action.ref ?? "*", fallback, rules);
+    case "mcp.read":
+      return decideResource(kind, action.server, fallback, rules);
   }
 }

@@ -153,6 +153,9 @@ export function createMcpTool(options: McpToolOptions): Tool {
     inputSchema: z.record(z.string(), z.unknown()),
     jsonSchema: definition.inputSchema,
     capabilities: ["execute"],
+    actionOf() {
+      return { kind: "mcp", server: serverName, tool: definition.name };
+    },
     summarize(input) {
       let detail = "";
       try {

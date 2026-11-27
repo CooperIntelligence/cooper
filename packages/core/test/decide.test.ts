@@ -168,6 +168,63 @@ describe("exec", () => {
   });
 });
 
+describe("read-only actions", () => {
+  const skill = (ref: string): Action => ({ kind: "skill.read", ref });
+  const browse: Action = { kind: "skill.read" };
+  const resource = (server: string): Action => ({ kind: "mcp.read", server });
+
+  it("allows a skill read in every preset, including plan and dontAsk", () => {
+    for (const preset of Object.values(PRESETS)) {
+      expect(decide(skill("project:review"), preset, [])).toEqual({
+        effect: "allow",
+        by: "fallback",
+      });
+      expect(decide(browse, preset, [])).toEqual({ effect: "allow", by: "fallback" });
+    }
+  });
+
+  it("allows an MCP resource read in every preset", () => {
+    for (const preset of Object.values(PRESETS)) {
+      expect(decide(resource("docs"), preset, [])).toEqual({
+        effect: "allow",
+        by: "fallback",
+      });
+    }
+  });
+
+  it("still denies an MCP tool call in plan", () => {
+    expect(decide(mcp("github", "create_issue"), PRESETS.plan, []).effect).toBe("deny");
+  });
+
+  it("denies a skill ref matched by a rule", () => {
+    const deny = rule("skill.read", "user:*", "deny");
+    expect(decide(skill("user:global"), PRESETS.manual, [deny]).effect).toBe("deny");
+    expect(decide(skill("project:review"), PRESETS.manual, [deny]).effect).toBe("allow");
+  });
+
+  it("matches skill rules on the ref only, not the bundled file", () => {
+    const deny = rule("skill.read", "user:*", "deny");
+    const action: Action = { kind: "skill.read", ref: "user:global", file: "notes.md" };
+    expect(decide(action, PRESETS.manual, [deny]).effect).toBe("deny");
+  });
+
+  it("matches MCP resource rules on the server", () => {
+    const deny = rule("mcp.read", "docs", "deny");
+    expect(decide(resource("docs"), PRESETS.manual, [deny]).effect).toBe("deny");
+    expect(decide(resource("github"), PRESETS.manual, [deny]).effect).toBe("allow");
+  });
+
+  it("addresses a catalog browse as the wildcard resource", () => {
+    const deny = rule("skill.read", "*", "deny");
+    expect(decide(browse, PRESETS.manual, [deny]).effect).toBe("deny");
+  });
+
+  it("lets a deny rule tighten a plan read", () => {
+    const deny = rule("skill.read", "user:*", "deny");
+    expect(decide(skill("user:global"), PRESETS.plan, [deny]).effect).toBe("deny");
+  });
+});
+
 describe("net and mcp", () => {
   it("allows an allowlisted host and asks otherwise", () => {
     const allow = rule("net", "*.npmjs.org", "allow");

@@ -63,7 +63,10 @@ Rules:
 | T4a | `actionOf` for fs tools + `resolveAction` | done |
 | T4b | Wire fs actions into `agent.ts` (temporary legacy bridge) | done |
 | T4c-1 | Scope-aware skills: `scope:name` refs, ambiguity, source, dedupe | done |
-| T4c-2 | `skill.read` + shell/net/mcp actions + shell analyzer; delete the bridge | pending |
+| T4c-2a-1 | `skill.read` / `mcp.read` kinds, presets, `decide()` read-only | in review |
+| T4c-2a-2 | `actionOf` for `load_skill`, `web_fetch`, `web_search` | pending |
+| T4c-2a-3 | MCP `actionOf`; agent `actionOf` error handling, read-only recovery | pending |
+| T4c-2b | Hand-written shell analyzer; delete the legacy bridge | pending |
 | T5 | Headless contract: `--allow`, `--allow-exec`, `--review` | pending |
 | T6 | Host wiring: remove platform branches in entry points | pending |
 | T7 | Docs, delete `auto`, archive the superseded note | pending |

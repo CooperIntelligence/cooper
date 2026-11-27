@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { runAgent, type AgentEvent, type ApprovalRequest } from "../src/agent.js";
 import { PermissionPolicy, type ApprovalOutcome, type PermissionPreset } from "../src/permissions.js";
 import type { ChatRequest, Provider } from "../src/provider/types.js";
@@ -133,9 +134,60 @@ describe("file actions through decide()", () => {
     expect(toolEnd(events).result.content).toContain("SECRET");
   });
 
+  it("denies an ask decision when no approver exists", async () => {
+    const events = await run(writeFileTool, { path: "no-approver.txt", content: "x" }, "ask");
+    await expect(fs.readFile(path.join(root, "no-approver.txt"), "utf8")).rejects.toThrow();
+    expect(toolEnd(events).denied).toBe(true);
+  });
+
   it("rejects an allow-session outcome because file actions do not grant processes", async () => {
     const events = await run(writeFileTool, { path: "granted.txt", content: "no" }, "ask", () => "allow-session");
     await expect(fs.readFile(path.join(root, "granted.txt"), "utf8")).rejects.toThrow();
     expect(toolEnd(events).denied).toBe(true);
+  });
+});
+
+const emptyInput = z.object({});
+
+const skillReader: Tool = {
+  name: "skill_reader",
+  description: "Reads a skill.",
+  inputSchema: emptyInput,
+  capabilities: ["read"],
+  actionOf: () => ({ kind: "skill.read", ref: "project:review" }),
+  async execute() {
+    return { content: "skill body" };
+  },
+};
+
+const brokenReader: Tool = {
+  name: "broken_reader",
+  description: "Fails to describe its action.",
+  inputSchema: emptyInput,
+  capabilities: ["read"],
+  actionOf: () => {
+    throw new Error("Invalid URL");
+  },
+  async execute() {
+    return { content: "must not run" };
+  },
+};
+
+describe("actionOf failures and read-only recovery", () => {
+  it("runs a read-only action in plan without approval", async () => {
+    const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "allow");
+    const events = await run(skillReader, {}, "plan", approve);
+    expect(approve).not.toHaveBeenCalled();
+    expect(toolEnd(events).denied).toBe(false);
+    expect(toolEnd(events).result.content).toBe("skill body");
+  });
+
+  it("turns a throwing actionOf into a tool error without executing", async () => {
+    const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "allow");
+    const events = await run(brokenReader, {}, "ask", approve);
+    expect(approve).not.toHaveBeenCalled();
+    expect(toolEnd(events).result.isError).toBe(true);
+    expect(toolEnd(events).result.content).toContain("Invalid URL");
+    expect(toolEnd(events).result.content).not.toContain("must not run");
   });
 });

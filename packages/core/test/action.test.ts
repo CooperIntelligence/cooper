@@ -105,8 +105,10 @@ describe("Action union", () => {
       execAction("ls", root, { analyzable: true, segments: ["ls"] }),
       netAction("https://example.com"),
       mcpAction("fs", "read"),
+      { kind: "skill.read", ref: "project:review" },
+      { kind: "mcp.read", server: "docs" },
     ];
     const kinds = actions.map((action) => action.kind);
-    expect(kinds).toEqual(["fs.read", "exec", "net", "mcp"]);
+    expect(kinds).toEqual(["fs.read", "exec", "net", "mcp", "skill.read", "mcp.read"]);
   });
 });

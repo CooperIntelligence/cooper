@@ -35,7 +35,7 @@ import {
   type PermissionPreset,
   type ToolCapability,
 } from "./permissions.js";
-import { resolveAction } from "./permission/action.js";
+import { isReadOnlyAction, resolveAction, type Action } from "./permission/action.js";
 import { makeRoots, type CanonicalRoots } from "./permission/contain.js";
 import { decide, type Decision } from "./permission/decide.js";
 import { PRESETS, type Preset } from "./permission/preset.js";
@@ -495,14 +495,22 @@ export async function* runAgent(
           isError: true,
         };
       } else {
-        const action = tool.actionOf && roots
-          ? await resolveAction(tool.actionOf(input), roots)
-          : undefined;
+        let action: Action | undefined;
+        if (tool.actionOf && roots) {
+          try {
+            action = await resolveAction(tool.actionOf(input), roots);
+          } catch (error) {
+            result = {
+              content: `Error: ${error instanceof Error ? error.message : String(error)}`,
+              isError: true,
+            };
+          }
+        }
 
         if (action) {
           // New engine: tools that describe their action go through decide().
           const verdict = decide(action, actionPreset(options.permissions.preset), []);
-          if (options.recoveryReadOnly && action.kind !== "fs.read") {
+          if (options.recoveryReadOnly && !isReadOnlyAction(action.kind)) {
             denied = true;
             result = { content: "This continuation is a read-only recovery check. Report what you can verify and ask the user how to proceed.", isError: true };
           } else if (verdict.effect === "deny") {
@@ -538,7 +546,7 @@ export async function* runAgent(
               result = { content: NO_APPROVER_MESSAGE, isError: true };
             }
           }
-        } else {
+        } else if (result === undefined) {
           // Legacy path until every tool describes its action (T5).
           const decision = options.permissions.decide(tool);
           const needsDecision = decision === "prompt" || decision === "review-shell" || decision === "check-edit";

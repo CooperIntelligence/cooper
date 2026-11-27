@@ -216,6 +216,10 @@ export function createMcpResourceTools(
       "Omit cursor to aggregate every page, or pass the opaque nextCursor to read one page.",
     inputSchema: listInput,
     capabilities: ["read"],
+    actionOf(input) {
+      providerFor(input.server);
+      return { kind: "mcp.read", server: input.server };
+    },
     summarize(input) {
       return `MCP resources · ${input.server}`;
     },
@@ -235,6 +239,10 @@ export function createMcpResourceTools(
       "Omit cursor to aggregate every page, or pass the opaque nextCursor to read one page.",
     inputSchema: listInput,
     capabilities: ["read"],
+    actionOf(input) {
+      providerFor(input.server);
+      return { kind: "mcp.read", server: input.server };
+    },
     summarize(input) {
       return `MCP resource templates · ${input.server}`;
     },
@@ -254,6 +262,10 @@ export function createMcpResourceTools(
       "Use a listed URI or an expanded resource template.",
     inputSchema: readInput,
     capabilities: ["read"],
+    actionOf(input) {
+      providerFor(input.server);
+      return { kind: "mcp.read", server: input.server, uri: input.uri };
+    },
     summarize(input) {
       return `MCP resource · ${input.server} · ${oneLine(input.uri)}`;
     },

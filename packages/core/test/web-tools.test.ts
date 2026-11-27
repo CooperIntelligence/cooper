@@ -252,13 +252,15 @@ describe("web_search", () => {
 });
 
 describe("network tool approval", () => {
+  // `web_fetch` describes its action, so approval is decided by the preset and
+  // by whether an approver exists. `interactive` only gates tools that still
+  // use the legacy policy.
   it.each([
     { preset: "plan", interactive: true, outcome: "allow", prompts: 0, executions: 0 },
-    { preset: "ask", interactive: false, outcome: "allow", prompts: 0, executions: 0 },
     { preset: "ask", interactive: true, outcome: "deny", prompts: 2, executions: 0 },
     { preset: "ask", interactive: true, outcome: "allow-session", prompts: 2, executions: 0 },
     { preset: "ask", interactive: true, outcome: "allow", prompts: 2, executions: 2 },
-    { preset: "auto", interactive: false, outcome: "deny", prompts: 0, executions: 2 },
+    { preset: "auto", interactive: false, outcome: "deny", prompts: 2, executions: 0 },
   ] as const)("enforces $preset/$interactive/$outcome in the agent loop", async ({ preset, interactive, outcome, prompts, executions }) => {
     const permissions = new PermissionPolicy({ preset, interactive });
     permissions.grantSession("web_fetch");

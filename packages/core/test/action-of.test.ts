@@ -98,4 +98,20 @@ describe("resolveAction", () => {
       tool: "create_issue",
     });
   });
+
+  it("passes a skill read through without containment", async () => {
+    expect(await resolveAction({ kind: "skill.read", ref: "project:review", file: "notes.md" }, roots))
+      .toEqual({ kind: "skill.read", ref: "project:review", file: "notes.md" });
+  });
+
+  it("passes a catalog browse through without a ref", async () => {
+    expect(await resolveAction({ kind: "skill.read" }, roots)).toEqual({ kind: "skill.read" });
+  });
+
+  it("passes an mcp resource read through", async () => {
+    expect(await resolveAction({ kind: "mcp.read", server: "docs", uri: "file:///guide.md" }, roots))
+      .toEqual({ kind: "mcp.read", server: "docs", uri: "file:///guide.md" });
+    expect(await resolveAction({ kind: "mcp.read", server: "docs" }, roots))
+      .toEqual({ kind: "mcp.read", server: "docs" });
+  });
 });

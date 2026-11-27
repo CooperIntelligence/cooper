@@ -1,7 +1,7 @@
 import path from "node:path";
 import { contain, type CanonicalRoots, type Containment } from "./contain.js";
 
-export type ActionKind = "fs.read" | "fs.write" | "exec" | "net" | "mcp";
+export type ActionKind = "fs.read" | "fs.write" | "exec" | "net" | "mcp" | "skill.read" | "mcp.read";
 
 export type FileAction = {
   kind: "fs.read" | "fs.write";
@@ -20,14 +20,22 @@ export type ExecAction = {
 
 export type NetAction = { kind: "net"; url: string; host: string };
 export type McpAction = { kind: "mcp"; server: string; tool: string };
+export type SkillAction = { kind: "skill.read"; ref?: string; file?: string };
+export type McpReadAction = { kind: "mcp.read"; server: string; uri?: string };
 
-export type Action = FileAction | ExecAction | NetAction | McpAction;
+export type Action = FileAction | ExecAction | NetAction | McpAction | SkillAction | McpReadAction;
 
 export type ToolAction =
   | { kind: "fs.read" | "fs.write"; path: string }
   | { kind: "exec"; command: string; cwd?: string }
   | { kind: "net"; url: string }
-  | { kind: "mcp"; server: string; tool: string };
+  | { kind: "mcp"; server: string; tool: string }
+  | SkillAction
+  | McpReadAction;
+
+export function isReadOnlyAction(kind: ActionKind): boolean {
+  return kind === "fs.read" || kind === "skill.read" || kind === "mcp.read";
+}
 
 export function fileAction(
   kind: "fs.read" | "fs.write",
@@ -72,5 +80,8 @@ export async function resolveAction(input: ToolAction, roots: CanonicalRoots): P
       return netAction(input.url);
     case "mcp":
       return mcpAction(input.server, input.tool);
+    case "skill.read":
+    case "mcp.read":
+      return input;
   }
 }
