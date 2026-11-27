@@ -28,7 +28,6 @@ import {
 } from "./tools/tool.js";
 import {
   needsApproval,
-  supportsProcessGrant,
   type ApprovalOutcome,
   type PermissionPolicy,
   type PermissionPreset,
@@ -37,6 +36,7 @@ import {
 import { isReadOnlyAction, resolveAction, type Action } from "./permission/action.js";
 import { makeRoots, type CanonicalRoots } from "./permission/contain.js";
 import { decide, type Decision } from "./permission/decide.js";
+import type { SessionGrants } from "./permission/grants.js";
 import { PRESETS, type Preset } from "./permission/preset.js";
 import type { Rule } from "./permission/rules.js";
 
@@ -56,7 +56,8 @@ export type ApprovalRequest = {
   preview?: ToolPreview;
   /** A new request for the same call after its file preview changed. */
   previewChanged?: boolean;
-  allowProcessGrant?: boolean;
+  /** The surface can keep an approval for this conversation, in memory only. */
+  allowSessionGrant?: boolean;
   reviewReason?: string;
 };
 
@@ -112,6 +113,8 @@ export type RunAgentOptions = {
    */
   permissions: PermissionPolicy;
   rules?: readonly Rule[];
+  /** Memory-only approvals for this conversation; never persisted. */
+  grants?: SessionGrants;
   maxTurns?: number;
   signal?: AbortSignal;
   /**
@@ -218,8 +221,7 @@ async function requestToolApproval(
       return { error: "The approval request could not be completed.", denied: true };
     }
     if (outcome !== "allow" && outcome !== "allow-session") return { outcome: "deny" };
-    if (outcome === "allow-session" &&
-        (request.allowProcessGrant === false || !supportsProcessGrant(tool.capabilities))) {
+    if (outcome === "allow-session" && request.allowSessionGrant !== true) {
       return { outcome: "deny" };
     }
     context.signal?.throwIfAborted();
@@ -509,6 +511,8 @@ export async function* runAgent(
           } else if (verdict.effect === "deny") {
             denied = true;
             result = { content: actionDeniedMessage(verdict), isError: true };
+          } else if (verdict.effect === "ask" && options.grants?.allows(action)) {
+            // Approved earlier in this conversation; the grant is memory only.
           } else if (verdict.effect === "ask") {
             const approver = options.approve;
             if (approver) {
@@ -517,7 +521,7 @@ export async function* runAgent(
                 tool,
                 {
                   call, toolName: tool.name, summary, input, capabilities: tool.capabilities,
-                  allowProcessGrant: false,
+                  allowSessionGrant: options.grants !== undefined,
                 },
                 toolContext,
               );
@@ -527,7 +531,9 @@ export async function* runAgent(
                 result = { content: `Error: ${response.error}`, isError: true };
               } else {
                 approvedPreview = response.preview;
-                if (response.outcome !== "allow") {
+                if (response.outcome === "allow-session") {
+                  options.grants?.grant(action);
+                } else if (response.outcome !== "allow") {
                   denied = true;
                   approval = "user-denied";
                   result = { content: USER_DENIED_MESSAGE, isError: true };

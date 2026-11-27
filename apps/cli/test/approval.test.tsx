@@ -45,7 +45,8 @@ it("shows the full web request and offers single approval only", async () => {
   try {
     await app.submit("Read the docs", "GET https://example.com/docs?version=22");
     expect(app.history()).toContain("y Allow once");
-    expect(app.history()).not.toContain("Allow this tool until exit");
+    expect(app.history()).toContain("a Allow for this session");
+    expect(app.history()).not.toContain("until exit");
     await app.press("n", "Denied");
   } finally {
     await app.close();

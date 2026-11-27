@@ -2,13 +2,16 @@
 
 ## 当前状态
 
-- 全量测试：**636 passed / 2 skipped**（core 448 + CLI 157 + desktop 31）。
+- 全量测试：**641 passed / 2 skipped**（core 453 + CLI 157 + desktop 31）。
 - `npm run typecheck`：四个 workspace 全过。
 - 产品行为：五类动作全部走 `decide()`；没有 `actionOf` 的工具只能是只读，否则拒。
 - **规则已经生效**：用户层从 `~/.cooper/config.json` 的 `permissions` 读，
   工作区层读 `<ws>/.cooper/permissions.local.json` 与 `<ws>/.cooper/permissions.json`
   （项目层只能 ask/deny）。CLI TUI 启动与 `/reload` 时读取，headless 启动前读取
   （坏文件退出码 1），desktop 每轮读取。
+- **session grant 已实现**：审批面板的 `a` 是“本会话内允许同一条动作”，只存内存，
+  `/status` 可见；`/clear` 与 `/resume` 清空，进程退出/重启不恢复。
+  没有“总是允许并写规则”的选项。
 
 ### 怎么试规则
 
@@ -54,18 +57,16 @@ TUI 里 `/reload` 后生效；`ask` 模式下命中的命令不再弹审批。
    exec 每条可分析段各一条规则，不可分析则不提议。
 7. **headless**：`dontAsk` + `--allow` / `--allow-exec`，ask 一律 deny，退出码 2，启动横幅列出规则。
 8. **批准只认 approver**：动作类工具不再看 `PermissionPolicy.interactive`。
+9. **没有“总是允许”**：审批只有一次、本会话、拒绝；session grant 只存内存、精确匹配、
+   `/clear` 与 `/resume` 清空、进程退出即失效，绝不写会话文件（resume 不恢复）。
 
 ## 未完成
 
-**暂停点：用户认为 T5b 之后的设计可能有问题，先不要继续实现，等讨论。**
+### T5b-2（headless 契约）
 
-### T5b（UI 写规则 + headless 契约，设计待复议）
-
-- `ApprovalRequest.proposedRules` + `ApprovalOutcome` 增加 `always`；
-- CLI 审批面板加 `a Always allow`（展示规则原文，确认后写 local 文件）；
-- desktop 审批同语义；
-- headless：`--allow`、`--allow-exec`、退出码 2、stderr 启动横幅；
-- 测试。
+- `--allow <glob>`、`--allow-exec <pattern>` 生成 `prompt` 来源的规则；
+- 退出码 2、stderr 启动横幅列出预设与全部生效规则；
+- `--review` 继续不做。
 
 ### T6（宿主收口）
 
@@ -88,15 +89,17 @@ TUI 里 `/reload` 后生效；`ask` 模式下命中的命令不再弹审批。
   T7 才能删；
 - `shell-review.ts` 已无调用者，随 T7 删除；
 - `list_dir` / `grep` 没有 `actionOf`，靠只读兜底放行；
+- desktop 审批面板只有 allow / deny，还没有 session grant 按钮（runtime 传 grants 即可接入）；
 - Codex 的 `npx` 在 PowerShell 里被 AuthorizationManager 拦截，Codex 会自动改走 `cmd.exe`。
 
-## 待复议的设计点（用户提出“后面的设计有问题”）
+## 待复议的设计点
 
-1. “总是允许”的 pattern 推导：前缀（`git status *`）还是精确整条？危险程序是否回退精确？
-2. 不可分析的命令是否允许“字面整条”allow 规则？（Windows 上 `$env:X`、`> out.txt` 现在永远每次都问）
-3. 本地规则文件放 `<ws>/.cooper/permissions.local.json` 是否合适，还是放用户目录按工作区哈希？
-4. 是否需要 `--review` / `/permissions` UI，还是先靠手写文件。
+1. 不可分析的命令是否允许“字面整条”allow 规则？（Windows 上 `$env:X`、`> out.txt` 现在永远每次都问）
+2. 本地规则文件放 `<ws>/.cooper/permissions.local.json` 是否合适，还是放用户目录按工作区哈希？
+   （现在“总是允许”已取消，本地文件只用于手写规则，优先级下降。）
+3. 是否需要 `--review` / `/permissions` UI。
 
 ## 下一句话
 
-> 规则已经生效，先按 HANDOFF 里的示例试用；T5b 之后的设计等讨论后再动。
+> 先按 HANDOFF 的示例试用规则与 session grant；下一步是 T5b-2（headless flags），
+> 或按用户指定先做 T6。

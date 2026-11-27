@@ -9,6 +9,7 @@ export * from "./permissions.js";
 export * from "./permission/action.js";
 export * from "./permission/config.js";
 export * from "./permission/files.js";
+export * from "./permission/grants.js";
 export * from "./permission/preset.js";
 export * from "./permission/rules.js";
 export * from "./permission/decide.js";

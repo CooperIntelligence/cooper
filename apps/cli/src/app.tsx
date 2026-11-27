@@ -5,6 +5,7 @@ import TextInput from "ink-text-input";
 import Spinner from "ink-spinner";
 import {
   PermissionPolicy,
+  SessionGrants,
   SessionWriter,
   createRunCommandTool,
   contextInputBudget,
@@ -366,6 +367,8 @@ export function App({
   const busyRef = useRef(false);
   // Loaded at startup and on /reload; every turn reads this ref.
   const permissionRules = useRef<readonly Rule[]>([]);
+  // Approvals for this conversation only; cleared on /clear and /resume.
+  const grants = useRef(new SessionGrants());
   const preserveFittingHistory = useRef(false);
   const modelConfirmationRef = useRef<ModelConfirmation | null>(null);
   const [modelConfirmation, setModelConfirmation] = useState<ModelConfirmation | null>(null);
@@ -726,7 +729,8 @@ export function App({
       warnSession(writer.appendPolicy(modeState));
       warnSession(writer.appendMessage(permissionModeNotice(modeState, permissions.sandboxPlatform)));
     }
-    // A fresh chat has its own startup model choice.
+    // A fresh chat has its own startup model choice and no inherited grants.
+    grants.current.clear();
     activateConfig(next);
     preserveFittingHistory.current = false;
     setSessionWriter(writer);
@@ -825,6 +829,8 @@ export function App({
       );
       return;
     }
+    // A resumed conversation never restores approvals from the old process.
+    grants.current.clear();
     activateConfig(next);
     preserveFittingHistory.current = needsResumeBudgetCheck(next.config, loaded.modelSelection);
     setSessionWriter(writer);
@@ -978,6 +984,10 @@ export function App({
           `Workspace: ${root}`,
           `Instructions: ${describeInstructions(instructions.sources, root)}`,
           sessionInfo,
+          `Standing rules: ${permissionRules.current.length}`,
+          ...(grants.current.list().length === 0
+            ? []
+            : [`Session grants: ${grants.current.list().join(", ")}`]),
           formatStatus({
             config,
             mode: modeState,
@@ -1300,6 +1310,7 @@ export function App({
         context: { root, shellSandbox, shellNetwork: linuxWorkspaceNetwork(root, config.linuxNetworkWorkspaces) },
         permissions,
         rules: permissionRules.current,
+        grants: grants.current,
         contextBudget: config.context,
         useProviderEstimate: Boolean(config.modelSelection?.tier),
         preserveFittingInitialHistory: preserve,
@@ -1351,7 +1362,7 @@ export function App({
 
           case "tool-approval": {
             const label = event.outcome === "deny" ? "Denied"
-              : event.outcome === "allow-session" ? "Allowed until exit" : "Allowed once";
+              : event.outcome === "allow-session" ? "Allowed for this session" : "Allowed once";
             const lines = event.summary.split(/\r?\n/);
             const action = event.call.name === runCommandTool.name ? lines[1] ?? lines[0] : lines[0];
             notice(`${label} · ${truncate(visiblePreviewText(action ?? event.call.name), 120)}`);

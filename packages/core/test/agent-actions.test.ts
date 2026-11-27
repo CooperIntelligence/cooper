@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { runAgent, type AgentEvent, type ApprovalRequest } from "../src/agent.js";
+import { SessionGrants } from "../src/permission/grants.js";
 import type { Rule } from "../src/permission/rules.js";
 import { PermissionPolicy, type ApprovalOutcome, type PermissionPreset } from "../src/permissions.js";
 import type { ChatRequest, Provider } from "../src/provider/types.js";
@@ -56,6 +57,7 @@ async function run(
   preset: PermissionPreset,
   approve?: (request: ApprovalRequest) => ApprovalOutcome,
   rules?: readonly Rule[],
+  grants?: SessionGrants,
 ): Promise<AgentEvent[]> {
   const events: AgentEvent[] = [];
   const messages: Message[] = [{ role: "user", content: "go" }];
@@ -68,6 +70,7 @@ async function run(
     permissions: new PermissionPolicy({ preset, interactive: true }),
     ...(approve === undefined ? {} : { approve }),
     ...(rules === undefined ? {} : { rules }),
+    ...(grants === undefined ? {} : { grants }),
   })) {
     events.push(event);
   }
@@ -89,14 +92,67 @@ describe("file actions through decide()", () => {
     expect(toolEnd(events).denied).toBe(false);
   });
 
-  it("asks before a write in ask mode and offers no process grant", async () => {
+  it("asks before a write in ask mode when no grants are available", async () => {
     const approve = vi.fn((request: ApprovalRequest): ApprovalOutcome => {
-      expect(request.allowProcessGrant).toBe(false);
+      expect(request.allowSessionGrant).toBe(false);
       return "allow";
     });
     await run(writeFileTool, { path: "asked.txt", content: "yes" }, "ask", approve);
     expect(approve).toHaveBeenCalledTimes(1);
     expect(await fs.readFile(path.join(root, "asked.txt"), "utf8")).toBe("yes");
+  });
+
+  it("reuses an allow-session grant for the same action", async () => {
+    const grants = new SessionGrants();
+    const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "allow-session");
+    const messages: Message[] = [{ role: "user", content: "go" }];
+    const calls: ToolCall[] = [
+      { id: "call-1", name: "write", arguments: JSON.stringify({ path: "session-grant.txt", content: "first" }) },
+      { id: "call-2", name: "write", arguments: JSON.stringify({ path: "session-grant.txt", content: "second" }) },
+    ];
+    let first = true;
+    const provider: Provider = {
+      async *stream() {
+        const toolCalls = first ? calls : [];
+        first = false;
+        yield {
+          type: "done",
+          finishReason: toolCalls.length > 0 ? "tool_calls" : "stop",
+          message: { content: toolCalls.length > 0 ? "" : "done", toolCalls },
+        };
+      },
+    };
+    const events: AgentEvent[] = [];
+    for await (const event of runAgent({
+      provider,
+      model: "test-model",
+      tools: [writeFileTool],
+      messages,
+      context: { root },
+      permissions: new PermissionPolicy({ preset: "ask", interactive: true }),
+      grants,
+      approve,
+    })) {
+      events.push(event);
+    }
+
+    expect(approve).toHaveBeenCalledTimes(1);
+    expect(events.filter((event) => event.type === "tool-end")).toHaveLength(2);
+    expect(await fs.readFile(path.join(root, "session-grant.txt"), "utf8")).toBe("second");
+    expect(grants.list()).toEqual(["fs.write:session-grant.txt"]);
+  });
+
+  it("does not reuse a grant for a different action", async () => {
+    const grants = new SessionGrants();
+    grants.grant({
+      kind: "fs.write",
+      path: "granted.txt",
+      containment: { verdict: "inside", canonical: path.join(root, "granted.txt"), root },
+    });
+    const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "deny");
+    const events = await run(writeFileTool, { path: "other.txt", content: "no" }, "ask", approve, undefined, grants);
+    expect(approve).toHaveBeenCalledTimes(1);
+    expect(toolEnd(events).denied).toBe(true);
   });
 
   it("does not write when the approver denies", async () => {
@@ -143,7 +199,7 @@ describe("file actions through decide()", () => {
     expect(toolEnd(events).denied).toBe(true);
   });
 
-  it("rejects an allow-session outcome because file actions do not grant processes", async () => {
+  it("denies allow-session when the surface holds no grants", async () => {
     const events = await run(writeFileTool, { path: "granted.txt", content: "no" }, "ask", () => "allow-session");
     await expect(fs.readFile(path.join(root, "granted.txt"), "utf8")).rejects.toThrow();
     expect(toolEnd(events).denied).toBe(true);

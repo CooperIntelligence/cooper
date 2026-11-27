@@ -71,8 +71,9 @@ Rules:
 | T4c-2b-3 | Delete the legacy agent branch; fail closed for untyped tools | done |
 | T5a-1 | `RunAgentOptions.rules`, `local` source, exec ` *` matching | done |
 | T5a-2 | Rule file parser and merger (user / local / project) | done |
-| T5a-3 | Host loader and surfaces pass the rules through | pending |
-| T5b | "Always allow" writes the local layer; headless flags and banner | pending |
+| T5a-3 | Rule loader, host wiring, rules take effect | done |
+| T5b-1 | Session grants in memory; approval shows "allow for this session" | done |
+| T5b-2 | Headless flags, banner, exit code 2 | pending |
 | T5 | Headless contract: `--allow`, `--allow-exec`, `--review` | pending |
 | T6 | Host wiring: remove platform branches in entry points | pending |
 | T7 | Docs, delete `auto`, archive the superseded note | pending |
