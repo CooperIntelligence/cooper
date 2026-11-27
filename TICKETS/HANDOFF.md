@@ -70,6 +70,9 @@ TUI 里 `/reload` 后生效；`ask` 模式下命中的命令不再弹审批。
 9. **reviewer 是 Auto 里唯一的决策者**：独立调用；拿不准 = deny，绝不退回用户；
    只能回答 ask；拒绝给理由、放行不解释；模型由 `config.json` 的 `reviewModel` 指定。
    目前覆盖 shell / 网页 / MCP / 文件动作；拿不准即拒绝。
+10. **旧会话不迁移。** 历史文件里的 `policy: "auto"` 按“不恢复”处理（已有行为）；
+    `isModeName` 只接受当前四个模式，未知/旧值在加载时跳过。是否进一步放弃旧
+    会话格式（v1）由用户决定；在此之前不做迁移代码。
 
 ## 未完成
 
@@ -87,13 +90,11 @@ TUI 里 `/reload` 后生效；`ask` 模式下命中的命令不再弹审批。
 - 移除 `autoAvailable` 残留（ipc/renderer/runtime 已不使用）；
 - 桌面文案最后一轮：`Ask · Sandboxed shell` 只在沙箱确实可用时出现。
 
-### T7（清理与文档）
+### T7（清理与文档，剩余部分）
 
-- 删 `permissions.ts`；**保留** `shell-review.ts`（T5c 的 reviewer 实现）；
-- 重写 `AGENTS.md` 硬规则、删迁移横幅；
-- 文档/帮助去 `auto`；
-- `proposed/architecture/2026-11-26-permission-action-model.md` 转 implemented，
-  归档被取代的 note，更新 manifest。
+- 删 `permissions.ts` 并把 `mode` / `sandboxPlatform` 变成 `RunAgentOptions` 的显式参数；
+- 文档已重写（`docs/tools-and-permissions.md`）、`AGENTS.md` 已重写、设计 note 已转
+  implemented（`implemented/architecture/2026-11-26-permission-action-model.md`）。
 
 ## 已知问题
 

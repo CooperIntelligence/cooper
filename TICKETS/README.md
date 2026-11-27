@@ -73,10 +73,10 @@ Rules:
 | T5a-2 | Rule file parser and merger (user / local / project) | done |
 | T5a-3 | Rule loader, host wiring, rules take effect | done |
 | T5b-1 | Session grants in memory; approval shows "allow for this session" | done |
-| T5b-2 | Headless flags, banner, exit code 2 | pending |
+| T5b-2 | Headless flags, banner, exit code 2 | done |
 | T5c | Ask resolver carried by the Auto mode (reviewer covers exec/net/mcp/fs) | done |
-| T6 | Host wiring: remove `auto`, migrate sessions, repair the copy | pending |
-| T7 | Docs, delete `permissions.ts` (keep `shell-review.ts`), archive notes | pending |
+| T6 | Host wiring: remove `auto`, migrate sessions, repair the copy | in progress |
+| T7 | Docs/AGENTS/notes done; delete `permissions.ts` | in progress |
 
 ## Known environment notes
 
