@@ -2,11 +2,27 @@
 
 ## 当前状态
 
-- 全量测试：**629 passed / 2 skipped**（core 443 + CLI 155 + desktop 31）。
+- 全量测试：**636 passed / 2 skipped**（core 448 + CLI 157 + desktop 31）。
 - `npm run typecheck`：四个 workspace 全过。
 - 产品行为：五类动作全部走 `decide()`；没有 `actionOf` 的工具只能是只读，否则拒。
-  规则表已经能传进 `decide()`（`RunAgentOptions.rules`），但**还没有任何宿主读文件**，
-  所以运行时规则仍为空——这是 T5a-3 要做的事。
+- **规则已经生效**：用户层从 `~/.cooper/config.json` 的 `permissions` 读，
+  工作区层读 `<ws>/.cooper/permissions.local.json` 与 `<ws>/.cooper/permissions.json`
+  （项目层只能 ask/deny）。CLI TUI 启动与 `/reload` 时读取，headless 启动前读取
+  （坏文件退出码 1），desktop 每轮读取。
+
+### 怎么试规则
+
+在 `~/.cooper/config.json` 里加：
+
+```json
+{ "permissions": [
+  { "action": "exec", "resource": "git status *", "effect": "allow" },
+  { "action": "fs.write", "resource": "docs/**", "effect": "allow" },
+  { "action": "exec", "resource": "rm *", "effect": "deny" }
+] }
+```
+
+TUI 里 `/reload` 后生效；`ask` 模式下命中的命令不再弹审批。
 
 ## 已完成
 
@@ -20,6 +36,7 @@
 | T4c-2b-3 | 删除 legacy 分支；无 `actionOf` 的写/执行/网络工具一律拒 |
 | T5a-1 | `RunAgentOptions.rules`；`RuleSource` 增加 `local`；exec `git status *` 也匹配 `git status` |
 | T5a-2 | `permission/config.ts`：规则文件解析与合并，项目层 allow 被丢弃并告警 |
+| T5a-3 | `permission/files.ts` 三层加载；host 读 config；CLI/desktop 透传；规则真正生效 |
 
 ## 已定的决策
 
@@ -40,15 +57,9 @@
 
 ## 未完成
 
-### T5a-3（宿主读文件 + 透传）
+**暂停点：用户认为 T5b 之后的设计可能有问题，先不要继续实现，等讨论。**
 
-- `packages/host`：读 `~/.cooper/config.json` 的 `permissions`、`<ws>/.cooper/permissions.json`、
-  `<ws>/.cooper/permissions.local.json`，用 `parseRuleFile` / `mergeRuleFiles` 合并；
-- 解析错误要能以可读的方式让会话启动失败；
-- CLI（`app.tsx`、`headless.ts`）和 desktop（`runtime.ts`）把 `rules` 传给 `runAgent`；
-- 测试：三层合并顺序、项目层 allow 丢弃告警、坏文件报错。
-
-### T5b（UI 写规则 + headless 契约）
+### T5b（UI 写规则 + headless 契约，设计待复议）
 
 - `ApprovalRequest.proposedRules` + `ApprovalOutcome` 增加 `always`；
 - CLI 审批面板加 `a Always allow`（展示规则原文，确认后写 local 文件）；
@@ -79,7 +90,13 @@
 - `list_dir` / `grep` 没有 `actionOf`，靠只读兜底放行；
 - Codex 的 `npx` 在 PowerShell 里被 AuthorizationManager 拦截，Codex 会自动改走 `cmd.exe`。
 
+## 待复议的设计点（用户提出“后面的设计有问题”）
+
+1. “总是允许”的 pattern 推导：前缀（`git status *`）还是精确整条？危险程序是否回退精确？
+2. 不可分析的命令是否允许“字面整条”allow 规则？（Windows 上 `$env:X`、`> out.txt` 现在永远每次都问）
+3. 本地规则文件放 `<ws>/.cooper/permissions.local.json` 是否合适，还是放用户目录按工作区哈希？
+4. 是否需要 `--review` / `/permissions` UI，还是先靠手写文件。
+
 ## 下一句话
 
-> 继续权限重构：读 `TICKETS/HANDOFF.md` 与 `TICKETS/T5.md`，从 T5a-3 开始；工作树干净，
-> 先跑 `npm test` 确认 629 绿。
+> 规则已经生效，先按 HANDOFF 里的示例试用；T5b 之后的设计等讨论后再动。
