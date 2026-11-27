@@ -1,5 +1,9 @@
 # 交接：权限重构（2026-11-27 下午）
 
+**设计总览（权威）**：[`docs/tools-and-permissions.md`](../docs/tools-and-permissions.md) —— 已按当前实现重写，
+包含动作、决策顺序、预设、三层规则、审批与 grant、shell/skill/MCP 分类、迁移进度。
+本文件只记录进度与待办，设计细节以那页为准。
+
 ## 当前状态
 
 - 全量测试：**641 passed / 2 skipped**（core 453 + CLI 157 + desktop 31）。
