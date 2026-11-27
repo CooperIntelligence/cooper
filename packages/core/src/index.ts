@@ -5,7 +5,6 @@ import { webFetchTool } from "./tools/web-fetch.js";
 
 export * from "./types.js";
 export * from "./agent.js";
-export * from "./permissions.js";
 export * from "./permission/action.js";
 export * from "./permission/ask.js";
 export * from "./permission/config.js";

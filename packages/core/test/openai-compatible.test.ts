@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { runAgent } from "../src/agent.js";
-import { PermissionPolicy } from "../src/permissions.js";
+
 import { OpenAICompatibleProvider } from "../src/provider/openai-compatible.js";
 import type { ChatRequest, ProviderEvent } from "../src/provider/types.js";
 import type { Message } from "../src/types.js";
@@ -56,7 +56,7 @@ describe("OpenAICompatibleProvider", () => {
           inputSchema: z.object({}), summarize: () => "echo", execute,
         }],
         context: { root: process.cwd() },
-        permissions: new PermissionPolicy({ preset: "plan", interactive: false }),
+        mode: "plan",
         contextBudget: false,
       })) {
         // Consume the full run and check whether a tool actually executed.

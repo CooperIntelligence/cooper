@@ -5,7 +5,7 @@
 这一页描述当前权限模型的完整设计：一个动作是什么、谁来决定、规则存在哪里、审批如何发生，以及哪些部分还在迁移中。工具清单与按键的用户视角说明见 [使用参考](../USAGE.md)。
 
 > 状态：单引擎已上线（文件、shell、网络、MCP、skill 五类动作都走 `decide()`）。
-> 旧模式枚举与 `PermissionPolicy` 仍在代码里，只为兼容尚未迁移的宿主逻辑（见文末“迁移进度”）。
+> 旧模式枚举与 `PermissionPolicy` 已删除；agent 接收 `mode` 与 `sandboxPlatform`。
 
 ## 工具契约
 
@@ -207,25 +207,22 @@ shell 没有“工作区内/外”之分——没有沙箱时，任何命令都�
 
 ## 无头运行
 
-目标契约（T5b-2，尚未实现）：`--allow <glob>`（fs.write）与 `--allow-exec <pattern>`（exec）生成 `prompt` 来源的规则；默认模式仍是 Ask（没有回答者，`ask` 即拒绝）；`--mode auto` 才启用 reviewer，拿不准时仍然拒绝；任何被拒的工具让退出码为 2；stderr 启动横幅列出模式、resolver 与全部生效规则。
+`-p` 没有审批者：`ask` 一律拒绝，除非规则或 `--allow <glob>`（fs.write）/ `--allow-exec <pattern>`（exec）放行。`--mode auto` 安装 reviewer，reviewer 拿不准同样拒绝。被拒绝的工具让退出码为 2，运行失败为 1。stderr 在存在规则或 reviewer 时打印 `permission: mode=… resolver=… rules=N` 与每条生效规则；规则文件写错以退出码 1 结束。
 
-当前行为：headless 读同样的三层规则文件，坏文件以退出码 1 结束；没有 flags，没有退出码 2，也没有 reviewer。
+## 现状与遗留
 
-## 迁移进度
+已实现：
 
-已上线：
+- `permission/{contain,action,rules,floor,preset,decide,shell,config,files,grants,mode,ask}.ts` 与 `reviewer.ts`；
+- 四种模式 Plan / Ask / Accept edits / Auto；模式 = preset + resolver；
+- Auto 的 reviewer 覆盖 shell / 网页 / MCP / 文件动作，拿不准即拒绝；
+- 七类动作全部接入 `actionOf → resolveAction → decide`；
+- 三层规则文件、`/reload`、`/status`（模式、审批者、规则数、grant 列表）、session grant；
+- headless 的 `--allow` / `--allow-exec` / 退出码 2 / 启动横幅；
+- 模式不落盘、`--resume` 不恢复；旧 `policy` 行加载时忽略。
 
-- `permission/{contain,action,rules,floor,preset,decide,shell,config,files,grants,mode,ask}.ts`；
-- 四种模式 Plan / Ask / Accept edits / Auto；模式由 `permission/mode.ts` 定义为（预设 + resolver）；
-- Auto 使用独立 reviewer（`createAutoReviewer`），覆盖 shell / 网页 / MCP / 文件动作；拿不准即拒绝，绝不退回用户；
-- 五类动作（fs / exec / net / mcp / skill.read / mcp.read）全部接入 `describe → decide`；
-- 三层规则文件、`/reload`、`/status` 的 grant 列表、session grant；
-- 没有 `actionOf` 的写类工具的拒绝兜底。
+遗留：
 
-尚未完成：
-
-- `permissions.ts`（旧 `PermissionPolicy`）仍在，被 `runtime-notice.ts`、`tool.ts` 引用；T7 删除；
-- headless 的 `--allow` / `--allow-exec` / 退出码 2 / 横幅（T5b-2）；
 - desktop 审批面板还没有“本会话允许”按钮（runtime 传 `grants` 即可接入）；
 - `list_dir` / `grep` 尚未实现 `actionOf`，靠只读兜底放行；
-- reviewer 覆盖全部动作类型：shell 命令、网页请求、MCP 工具调用，以及被 floor 或规则改成 `ask` 的文件读写。证据按类型生成（命令与分段、URL 与主机、server + tool + 参数、文件路径），拿不准就是拒绝。
+- reviewer 只有一个 `reviewModel`，尚未按动作类型分流到不同模型。

@@ -9,11 +9,11 @@ import {
   type ContextSettings,
   type ModelSelection,
   type ModelTier,
-  type PermissionPreset,
+  type ModeName,
 } from "@cooper/core";
 import { loadSettings, userConfigFile, type LoadedSettings, type Settings } from "./settings.js";
 
-export type ApprovalMode = PermissionPreset;
+export type ApprovalMode = ModeName;
 export type ProtocolKind = NonNullable<Settings["protocol"]>;
 
 export const DEFAULT_MAX_OUTPUT_TOKENS = 64_000;

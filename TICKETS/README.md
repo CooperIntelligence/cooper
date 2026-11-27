@@ -76,7 +76,7 @@ Rules:
 | T5b-2 | Headless flags, banner, exit code 2 | done |
 | T5c | Ask resolver carried by the Auto mode (reviewer covers exec/net/mcp/fs) | done |
 | T6 | Host wiring: remove `auto`, migrate sessions, repair the copy | in progress |
-| T7 | Docs/AGENTS/notes done; delete `permissions.ts` | in progress |
+| T7 | Docs/AGENTS/notes; delete `permissions.ts` | done |
 
 ## Known environment notes
 

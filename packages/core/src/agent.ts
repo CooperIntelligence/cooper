@@ -20,24 +20,20 @@ import {
   type Calibration,
 } from "./context/estimator.js";
 import {
+  toolHasEffects,
   toToolSpec,
   type Tool,
+  type ToolCapability,
   type ToolContext,
   type ToolPreview,
   type ToolResult,
 } from "./tools/tool.js";
-import {
-  needsApproval,
-  type ApprovalOutcome,
-  type PermissionPolicy,
-  type PermissionPreset,
-  type ToolCapability,
-} from "./permissions.js";
+import type { ApprovalOutcome, AskResolver, AskReview } from "./permission/ask.js";
+import type { ShellSandboxPlatform } from "./tools/shell-sandbox.js";
 import { isReadOnlyAction, resolveAction, type Action } from "./permission/action.js";
 import { makeRoots, type CanonicalRoots } from "./permission/contain.js";
 import { decide, type Decision } from "./permission/decide.js";
-import type { AskResolver, AskReview } from "./permission/ask.js";
-import { MODES } from "./permission/mode.js";
+import { MODES, type ModeName } from "./permission/mode.js";
 import type { SessionGrants } from "./permission/grants.js";
 import { PRESETS, type Preset } from "./permission/preset.js";
 import type { Rule } from "./permission/rules.js";
@@ -113,7 +109,12 @@ export type RunAgentOptions = {
    * fail-closed, so forgetting an approver denies gated tools instead of
    * running them unattended.
    */
-  permissions: PermissionPolicy;
+  /**
+   * The user-facing mode. It bundles the preset ceiling with whoever answers
+   * `ask`; the agent takes it as given and never falls back to another mode.
+   */
+  mode: ModeName;
+  sandboxPlatform?: ShellSandboxPlatform;
   rules?: readonly Rule[];
   /** Memory-only approvals for this conversation; never persisted. */
   grants?: SessionGrants;
@@ -153,7 +154,7 @@ const NO_APPROVER_MESSAGE =
   `Permission denied: this run has no interactive approver, so the tool was not executed. ${NO_RETRY}`;
 
 /** Map a user-facing mode to the preset that carries its ceiling and defaults. */
-function actionPreset(mode: PermissionPreset): Preset {
+function actionPreset(mode: ModeName): Preset {
   switch (mode) {
     case "plan": return PRESETS.plan;
     case "ask": return PRESETS.manual;
@@ -266,11 +267,6 @@ async function requestToolApproval(
   }
 }
 
-/** Whether a tool may change state outside its own process memory. */
-function hasEffects(capabilities: readonly ToolCapability[]): boolean {
-  return capabilities.some((capability) => capability !== "read");
-}
-
 /**
  * The UI-independent agent loop: stream a model response, execute any tool
  * calls, feed results back, repeat until the model answers without tools.
@@ -287,7 +283,7 @@ export async function* runAgent(
   const toolContext: ToolContext = {
     ...context,
     ...(options.signal !== undefined ? { signal: options.signal } : {}),
-    requireShellSandbox: Boolean(options.permissions.sandboxPlatform),
+    requireShellSandbox: Boolean(options.sandboxPlatform),
   };
   const maxTurns = options.maxTurns ?? 25;
   const specs = tools.map(toToolSpec);
@@ -533,7 +529,7 @@ export async function* runAgent(
           result = { content: "The shell sandbox is unavailable. No command was started.", isError: true };
         } else if (action) {
           // New engine: tools that describe their action go through decide().
-          const verdict = decide(action, actionPreset(options.permissions.preset), options.rules ?? []);
+          const verdict = decide(action, actionPreset(options.mode), options.rules ?? []);
           if (options.recoveryReadOnly && !isReadOnlyAction(action.kind)) {
             denied = true;
             result = { content: "This continuation is a read-only recovery check. Report what you can verify and ask the user how to proceed.", isError: true };
@@ -544,7 +540,7 @@ export async function* runAgent(
             // Approved earlier in this conversation; the grant is memory only.
           } else if (verdict.effect === "ask") {
             const approver = options.approve;
-            const resolverKind = MODES[options.permissions.preset].resolver;
+            const resolverKind = MODES[options.mode].resolver;
             const reviewer = resolverKind === "reviewer" ? options.resolveAsk : undefined;
             if (resolverKind === "reviewer" && reviewer === undefined) {
               denied = true;
@@ -611,7 +607,7 @@ export async function* runAgent(
           // is the only capability that needs no judgment, so anything that
           // can write, execute, or use the network is denied until it
           // implements `actionOf`.
-          if (hasEffects(tool.capabilities)) {
+          if (toolHasEffects(tool.capabilities)) {
             denied = true;
             result = {
               content: `Permission denied: this tool does not describe its permission action. ${NO_RETRY}`,
@@ -621,7 +617,7 @@ export async function* runAgent(
         }
 
         if (result === undefined) {
-          const sandboxWrite = options.permissions.sandboxPlatform !== undefined &&
+          const sandboxWrite = options.sandboxPlatform !== undefined &&
             action?.kind === "fs.write";
           if (sandboxWrite) {
             try {
@@ -635,9 +631,9 @@ export async function* runAgent(
         if (result === undefined) {
           yield { type: "tool-start", call, summary };
           toolContext.signal?.throwIfAborted();
-          options.beforeTool?.(call, needsApproval(tool.capabilities));
+          options.beforeTool?.(call, toolHasEffects(tool.capabilities));
           startedAt = Date.now();
-          executedWithEffects = needsApproval(tool.capabilities);
+          executedWithEffects = toolHasEffects(tool.capabilities);
           result = await executeTool(tool, input, toolContext, approvedPreview);
         }
       }

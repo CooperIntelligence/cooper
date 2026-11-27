@@ -3,7 +3,7 @@ import { Readable } from "node:stream";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import {
-  createWebFetchTool, createWebSearchTool, PermissionPolicy, runAgent,
+  createWebFetchTool, createWebSearchTool, runAgent,
   type ApprovalOutcome, type Message, type Provider,
 } from "../src/index.js";
 import { createWebRequest, MAX_WEB_BYTES, type WebRequest } from "../src/tools/web-http.js";
@@ -262,9 +262,7 @@ describe("network tool approval", () => {
     { preset: "ask", interactive: true, outcome: "allow", prompts: 2, executions: 2 },
     { preset: "auto", interactive: false, outcome: "deny", prompts: 0, executions: 0 },
   ] as const)("enforces $preset/$interactive/$outcome in the agent loop", async ({ preset, interactive, outcome, prompts, executions }) => {
-    const permissions = new PermissionPolicy({ preset, interactive });
-    permissions.grantSession("web_fetch");
-    const request = vi.fn<WebRequest>(async () => response("docs", { "content-type": "text/plain" }));
+        const request = vi.fn<WebRequest>(async () => response("docs", { "content-type": "text/plain" }));
     const approve = vi.fn((): ApprovalOutcome => outcome);
     const messages: Message[] = [{ role: "user", content: "Read two pages" }];
     const provider: Provider = {
@@ -277,7 +275,7 @@ describe("network tool approval", () => {
       },
     };
     for await (const _event of runAgent({
-      provider, permissions, approve, model: "test", context, messages, tools: [createWebFetchTool(request)],
+      provider, mode: preset, approve, model: "test", context, messages, tools: [createWebFetchTool(request)],
     })) {
       // Drain the turn.
     }

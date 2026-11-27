@@ -4,7 +4,6 @@ import { Box, Static, Text, useApp, useInput, useWindowSize, type RenderOptions 
 import TextInput from "ink-text-input";
 import Spinner from "ink-spinner";
 import {
-  PermissionPolicy,
   SessionGrants,
   SessionWriter,
   createRunCommandTool,
@@ -32,6 +31,7 @@ import {
   type Provider,
   type Rule,
   type ShellSandbox,
+  type ShellSandboxPlatform,
   type SkillCatalog,
   type Tool,
 } from "@cooper/core";
@@ -311,7 +311,7 @@ export function App({
   root: string;
   mode: ApprovalMode;
   shellSandbox?: ShellSandbox;
-  sandboxPlatform?: PermissionPolicy["sandboxPlatform"];
+  sandboxPlatform?: ShellSandboxPlatform;
   windowsShell?: CommandShell;
   /** Where the startup mode came from (flag/env/session/config/default). */
   modeSource: ModeResolution["source"];
@@ -343,9 +343,7 @@ export function App({
   // The TUI is interactive by definition; the policy is the single source of
   // the permission decisions. Its preset changes at runtime, but the system
   // prompt deliberately stays mode-neutral.
-  const [permissions] = useState(
-    () => new PermissionPolicy({ preset: mode, interactive: true, sandboxPlatform }),
-  );
+  const modeRef = useRef<ApprovalMode>(mode);
   const [modeState, setModeState] = useState<ApprovalMode>(mode);
   // Tracked separately so /status can say where the current mode came from;
   // in-session switches count as "command".
@@ -362,13 +360,14 @@ export function App({
       role: "system",
       content: buildSystemPrompt({
         root,
-        permissions,
+        interactive: true,
+        sandboxPlatform,
         instructions: instructions.text,
         skills,
       }),
     },
     ...(resumed?.messages ?? []),
-    permissionModeNotice(mode, permissions.sandboxPlatform),
+    permissionModeNotice(mode, sandboxPlatform),
   ]);
   const abortRef = useRef<AbortController | null>(null);
   const busyRef = useRef(false);
@@ -395,7 +394,7 @@ export function App({
     kind: "header",
     model: visiblePreviewText(describeModel(active.current.config)),
     root,
-    autoMode: permissions.preset === "auto",
+    autoMode: modeRef.current === "auto",
     resume: loaded === null ? undefined : `Resumed session ${loaded.header.id}` +
       (loaded.repaired > 0 ? ` · repaired ${loaded.repaired} invalid row(s)` : ""),
   });
@@ -494,7 +493,7 @@ export function App({
       });
       return;
     }
-    if (permissions.preset === next) {
+    if (modeRef.current === next) {
       pushCommitted({
         id: nextId.current++,
         kind: "notice",
@@ -504,10 +503,10 @@ export function App({
       return;
     }
 
-    permissions.setPreset(next);
+    modeRef.current = next;
     setModeState(next);
     setModeSourceState("command");
-    const notice = permissionModeNotice(next, permissions.sandboxPlatform);
+    const notice = permissionModeNotice(next, sandboxPlatform);
     history.current.push(notice);
     warnSession(sessionWriter?.appendMessage(notice) ?? null);
     pushCommitted({
@@ -558,7 +557,6 @@ export function App({
       return process.platform === "win32" ? normalized.toLowerCase() : normalized;
     };
     if (previous.kind !== shell.kind || executableKey(previous.executable) !== executableKey(shell.executable)) {
-      permissions.revokeSession(runCommandTool.name);
     }
     active.current = next;
   };
@@ -726,7 +724,7 @@ export function App({
         );
         return;
       }
-      warnSession(writer.appendMessage(permissionModeNotice(modeState, permissions.sandboxPlatform)));
+      warnSession(writer.appendMessage(permissionModeNotice(modeState, sandboxPlatform)));
     }
     // A fresh chat has its own startup model choice and no inherited grants.
     grants.current.clear();
@@ -739,12 +737,13 @@ export function App({
         role: "system",
         content: buildSystemPrompt({
           root,
-          permissions,
+          interactive: true,
+          sandboxPlatform,
           instructions: instructions.text,
           skills,
         }),
       },
-      permissionModeNotice(modeState, permissions.sandboxPlatform),
+      permissionModeNotice(modeState, sandboxPlatform),
     ];
 
     // Ink cannot erase rows that already scrolled into history; wipe the
@@ -801,7 +800,7 @@ export function App({
     let next: ReturnType<typeof prepareConfig>;
     let changed: boolean;
     let compacted: boolean;
-    const modeMessage = permissionModeNotice(modeState, permissions.sandboxPlatform);
+    const modeMessage = permissionModeNotice(modeState, sandboxPlatform);
     try {
       if (loaded.header.version === 2) {
         writer = SessionWriter.from(loaded, { writeV2: true });
@@ -1033,7 +1032,7 @@ export function App({
         history.current = effective;
         if (resumed) preserveFittingHistory.current = needsResumeBudgetCheck(config, resumed.modelSelection);
         if (sessionWriter) {
-          if (effective === original) warnSession(sessionWriter.appendMessage(permissionModeNotice(mode, permissions.sandboxPlatform)));
+          if (effective === original) warnSession(sessionWriter.appendMessage(permissionModeNotice(mode, sandboxPlatform)));
         }
         if (resumed && effective !== original) {
           if (process.stdout.isTTY) process.stdout.write("\u001B[2J\u001B[H\u001B[3J");
@@ -1305,10 +1304,11 @@ export function App({
         tools,
         messages: history.current,
         context: { root, shellSandbox, shellNetwork: linuxWorkspaceNetwork(root, config.linuxNetworkWorkspaces) },
-        permissions,
+        mode: modeRef.current,
+        sandboxPlatform,
         rules: permissionRules.current,
         grants: grants.current,
-        resolveAsk: permissions.preset === "auto"
+        resolveAsk: modeRef.current === "auto"
           ? createAutoReviewer(provider, config.reviewModel ?? config.model, {
             workspace: root,
             network: linuxWorkspaceNetwork(root, config.linuxNetworkWorkspaces),

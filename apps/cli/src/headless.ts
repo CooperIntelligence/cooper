@@ -3,7 +3,6 @@ import {
   createAutoReviewer,
   loadPermissionRules,
   MODES,
-  PermissionPolicy,
   permissionModeNotice,
   runAgent,
   type LoadedInstructions,
@@ -13,6 +12,7 @@ import {
   type Rule,
   type SessionWriter,
   type ShellSandbox,
+  type ShellSandboxPlatform,
   type SkillCatalog,
   type Tool,
 } from "@cooper/core";
@@ -33,7 +33,7 @@ export type HeadlessOptions = {
   root: string;
   mode: ApprovalMode;
   shellSandbox?: ShellSandbox;
-  sandboxPlatform?: PermissionPolicy["sandboxPlatform"];
+  sandboxPlatform?: ShellSandboxPlatform;
   prompt: string;
   provider: Provider;
   instructions: LoadedInstructions;
@@ -144,14 +144,6 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
     err.write("plan mode: writes, commands, and web requests will be denied.\n");
   }
 
-  // Nobody can answer an approval prompt here. The non-interactive policy
-  // turns ask into a denial instead of relying on a dummy approve callback.
-  const permissions = new PermissionPolicy({
-    sandboxPlatform: options.sandboxPlatform,
-    preset: mode,
-    interactive: false,
-  });
-
   let rules: readonly Rule[];
   try {
     const loaded = await loadPermissionRules({
@@ -208,14 +200,15 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
   // carried by a runtime notice appended after the resumed history so the
   // provider's cached prefix stays intact.
   const userMessages = resolved.activation ? [resolved.activation, resolved.user] : [resolved.user];
-  const modeMessage = permissionModeNotice(mode, permissions.sandboxPlatform);
+  const modeMessage = permissionModeNotice(mode, options.sandboxPlatform);
 
   const messages: Message[] = [
     {
       role: "system",
       content: buildSystemPrompt({
         root,
-        permissions,
+        interactive: false,
+        sandboxPlatform: options.sandboxPlatform,
         instructions: instructions.text,
         skills,
       }),
@@ -312,7 +305,8 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
       tools,
       messages,
       context: { root, shellSandbox: options.shellSandbox, shellNetwork: linuxWorkspaceNetwork(root, config.linuxNetworkWorkspaces) },
-      permissions,
+      mode,
+      sandboxPlatform: options.sandboxPlatform,
       rules,
       resolveAsk: mode === "auto"
         ? createAutoReviewer(provider, config.reviewModel ?? config.model, {

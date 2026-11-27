@@ -1,11 +1,11 @@
-import type { PermissionPreset } from "./permissions.js";
+import type { ModeName } from "./permission/mode.js";
 import type { ShellSandboxPlatform } from "./tools/shell-sandbox.js";
 import type { Message, RuntimeNoticeKind } from "./types.js";
 
 /** Marker for the permission-mode runtime notice. */
 export const PERMISSION_MODE_RUNTIME: RuntimeNoticeKind = "permission-mode";
 
-const MODE_TEXT: Record<PermissionPreset, string> = {
+const MODE_TEXT: Record<ModeName, string> = {
   plan:
     "Permission mode is now plan (read-only). This supersedes earlier runtime notices.\n" +
     "Inspect files and gather context only. Do not modify files, execute commands, or use web tools. " +
@@ -31,7 +31,7 @@ const MODE_TEXT: Record<PermissionPreset, string> = {
  * marker keeps hosts from rendering it as user input. The text is fixed so
  * appending it does not perturb the cached prefix.
  */
-export function permissionModeNotice(preset: PermissionPreset, platform?: ShellSandboxPlatform): Message {
+export function permissionModeNotice(preset: ModeName, platform?: ShellSandboxPlatform): Message {
   const content = platform && preset !== "plan"
     ? `Permission mode is now ${preset}. This supersedes earlier runtime notices.\n` +
       (preset === "ask" ? "Gated calls require user approval. " :

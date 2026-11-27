@@ -1,4 +1,4 @@
-import type { PermissionPreset } from "@cooper/core";
+import type { ModeName } from "@cooper/core";
 import type { OnboardingResult } from "@cooper/host";
 
 export type ConnectionInput = Omit<OnboardingResult, "apiKey" | "contextWindow"> & { apiKey?: string };
@@ -12,7 +12,7 @@ export type ConnectionStatus =
   };
 export type ConnectionTest = { ok: true } | { ok: false; error: string };
 
-export type DesktopMode = PermissionPreset;
+export type DesktopMode = ModeName;
 export type ChatMessage = { role: "user" | "assistant"; text: string };
 export type ToolDisplay = {
   role: "tool";

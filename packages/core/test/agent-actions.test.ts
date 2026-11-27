@@ -6,8 +6,8 @@ import { z } from "zod";
 import { runAgent, type AgentEvent, type ApprovalRequest } from "../src/agent.js";
 import { SessionGrants } from "../src/permission/grants.js";
 import type { Rule } from "../src/permission/rules.js";
-import type { AskResolver } from "../src/permission/ask.js";
-import { PermissionPolicy, type ApprovalOutcome, type PermissionPreset } from "../src/permissions.js";
+import type { AskResolver, ApprovalOutcome } from "../src/permission/ask.js";
+import type { ModeName } from "../src/permission/mode.js";
 import type { ChatRequest, Provider } from "../src/provider/types.js";
 import { readFileTool, writeFileTool } from "../src/tools/fs.js";
 import type { Tool } from "../src/tools/tool.js";
@@ -55,7 +55,7 @@ const call = (name: string, args: unknown): ToolCall => ({
 async function run(
   tool: Tool,
   input: unknown,
-  preset: PermissionPreset,
+  mode: ModeName,
   approve?: (request: ApprovalRequest) => ApprovalOutcome,
   rules?: readonly Rule[],
   grants?: SessionGrants,
@@ -69,7 +69,7 @@ async function run(
     tools: [tool],
     messages,
     context: { root },
-    permissions: new PermissionPolicy({ preset, interactive: true }),
+    mode,
     ...(approve === undefined ? {} : { approve }),
     ...(rules === undefined ? {} : { rules }),
     ...(grants === undefined ? {} : { grants }),
@@ -132,7 +132,7 @@ describe("file actions through decide()", () => {
       tools: [writeFileTool],
       messages,
       context: { root },
-      permissions: new PermissionPolicy({ preset: "ask", interactive: true }),
+      mode: "ask",
       grants,
       approve,
     })) {

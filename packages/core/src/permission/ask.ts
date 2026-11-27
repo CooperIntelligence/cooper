@@ -4,6 +4,9 @@ import type { Action } from "./action.js";
 
 export type AskVerdict = "allow" | "deny" | "ask";
 
+/** What the approval surface may answer. */
+export type ApprovalOutcome = "allow" | "allow-session" | "deny";
+
 export type AskReview = {
   decision: AskVerdict;
   reason: string;

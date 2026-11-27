@@ -4,7 +4,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { runAgent } from "../src/agent.js";
-import { PermissionPolicy } from "../src/permissions.js";
+
 import {
   AnthropicProvider,
   supportsAdaptiveThinking,
@@ -109,7 +109,7 @@ function agentFixture(responses: string[]) {
           summarize: () => "echo", execute,
         }],
         context: { root: process.cwd() },
-        permissions: new PermissionPolicy({ preset: "plan", interactive: false }),
+        mode: "plan",
         contextBudget,
       })) {
         // Consume the full agent run so any tool execution and follow-up are observed.

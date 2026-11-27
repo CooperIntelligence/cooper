@@ -3,11 +3,11 @@ import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
-  PermissionPolicy, SessionWriter, createRunCommandTool, createAutoReviewer, createSkillTool, diffText, discoverSkills,
+  SessionWriter, createRunCommandTool, createAutoReviewer, createSkillTool, diffText, discoverSkills,
   hasSessionLocks, isRuntimeNotice, latestRuntimeNotice, listSessions, loadPermissionRules, loadProjectInstructions, loadSession, newSessionId, permissionModeNotice,
   resumeSession, runAgent, sessionWriterBusy, sessionsDir, workspaceKey,
   type ApprovalOutcome, type ApprovalRequest, type CommandShell, type LoadedSession, type Message,
-  type PermissionPreset, type Provider, type RunPhase, type ShellSandbox, type SkillCatalog, type StopCause, type Tool, type ToolCall,
+  type ModeName, type Provider, type RunPhase, type ShellSandbox, type ShellSandboxPlatform, type SkillCatalog, type StopCause, type Tool, type ToolCall,
 } from "@cooper/core";
 import {
   buildSystemPrompt, configureWebSearchTool, createProvider, linuxWorkspaceNetwork, loadConfig, modelBudget, needsResumeBudgetCheck,
@@ -31,7 +31,7 @@ type Workspace = {
 type Chat = {
   config: Config;
   provider: Provider;
-  permissions: PermissionPolicy;
+  mode: DesktopMode;
   messages: Message[];
   writer: SessionWriter | null;
   sessionId: string | null;
@@ -101,7 +101,7 @@ export class DesktopRuntime {
     private readonly useV2 = hasSessionLocks(),
     private readonly shellSandbox?: ShellSandbox,
     private readonly windowsShell?: CommandShell,
-    private readonly sandboxPlatform?: PermissionPolicy["sandboxPlatform"],
+    private readonly sandboxPlatform?: ShellSandboxPlatform,
   ) {}
 
   getState(): DesktopState | null {
@@ -205,11 +205,11 @@ export class DesktopRuntime {
   private createChat(workspace: Workspace, saved?: LoadedSession): Chat {
     const config = selectModelTier(workspace.config, saved?.modelSelection?.tier);
     const mode = config.defaultMode ?? "ask";
-    const permissions = new PermissionPolicy({ interactive: true, preset: mode, sandboxPlatform: this.sandboxPlatform });
     const system = buildSystemPrompt({
-      root: workspace.root, desktop: true, permissions, instructions: workspace.instructions, skills: workspace.skills,
+      root: workspace.root, desktop: true, interactive: true, sandboxPlatform: this.sandboxPlatform,
+      instructions: workspace.instructions, skills: workspace.skills,
     });
-    const notice = permissionModeNotice(mode, permissions.sandboxPlatform);
+    const notice = permissionModeNotice(mode, this.sandboxPlatform);
     const messages: Message[] = [{ role: "system", content: system }, ...(saved?.messages ?? [])];
     if (saved?.header.version !== 2 || latestRuntimeNotice(messages)?.content !== notice.content) messages.push(notice);
     const provider = createProvider(config);
@@ -219,7 +219,7 @@ export class DesktopRuntime {
       if (budget.estimated > budget.limit) throw new Error(transitionMessage(config, budget));
     }
     return {
-      messages, config, provider, permissions, notice, preserveFittingHistory,
+      messages, config, provider, mode, notice, preserveFittingHistory,
       writer: saved?.header.version === 1 ? SessionWriter.from(saved) : null,
       sessionId: saved?.header.id ?? null,
       saved,
@@ -261,9 +261,9 @@ export class DesktopRuntime {
   setMode(mode: DesktopMode): DesktopState {
     this.requireIdle();
     const { workspace, chat } = this.current();
-    if (mode !== chat.permissions.preset) {
-      const notice = permissionModeNotice(mode, chat.permissions.sandboxPlatform);
-      chat.permissions.setPreset(mode);
+    if (mode !== chat.mode) {
+      const notice = permissionModeNotice(mode, this.sandboxPlatform);
+      chat.mode = mode;
       chat.messages.push(notice);
       chat.notice = notice;
     }
@@ -494,9 +494,9 @@ export class DesktopRuntime {
       for await (const event of runAgent({
         provider: chat.provider, model: chat.config.model, tools: workspace.tools,
         messages: chat.messages, context: { root: workspace.root, shellSandbox: this.shellSandbox,
-          shellNetwork: linuxWorkspaceNetwork(workspace.root, chat.config.linuxNetworkWorkspaces) }, permissions: chat.permissions,
+          shellNetwork: linuxWorkspaceNetwork(workspace.root, chat.config.linuxNetworkWorkspaces) }, mode: chat.mode, sandboxPlatform: this.sandboxPlatform,
         rules: permissionRules.rules,
-        resolveAsk: chat.permissions.preset === "auto"
+        resolveAsk: chat.mode === "auto"
           ? createAutoReviewer(chat.provider, chat.config.reviewModel ?? chat.config.model, {
             workspace: workspace.root,
             network: linuxWorkspaceNetwork(workspace.root, chat.config.linuxNetworkWorkspaces),
@@ -702,7 +702,7 @@ export class DesktopRuntime {
       root: workspace.root,
       model: chat.config.model,
       expandReasoning: chat.config.showReasoning,
-      mode: chat.permissions.preset,
+      mode: chat.mode,
       ...(this.sandboxPlatform === "linux" ? { linuxShellStatus: this.shellSandbox ? "available" : "unavailable" } : {}),
       sessionId: chat.sessionId,
       draft: this.readDraft(workspace, chat),

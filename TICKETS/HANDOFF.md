@@ -6,7 +6,7 @@
 
 ## 当前状态
 
-- 全量测试：**641 passed / 2 skipped**（core 453 + CLI 157 + desktop 31）。
+- 全量测试：**644 passed / 2 skipped**（core 455 + CLI 158 + desktop 31）。
 - `npm run typecheck`：四个 workspace 全过。
 - 产品行为：五类动作全部走 `decide()`；没有 `actionOf` 的工具只能是只读，否则拒。
 - **规则已经生效**：用户层从 `~/.cooper/config.json` 的 `permissions` 读，
@@ -87,18 +87,15 @@ TUI 里 `/reload` 后生效；`ask` 模式下命中的命令不再弹审批。
 - `/status` 已显示 resolver；`autoAvailable` 已移除；模式已不落盘；
 - 桌面文案最后一轮：`Ask · Sandboxed shell` 只在沙箱确实可用时出现。
 
-### T7（清理与文档，剩余部分）
+### T7（清理与文档）— 已完成
 
-- 删 `permissions.ts` 并把 `mode` / `sandboxPlatform` 变成 `RunAgentOptions` 的显式参数；
-- 文档已重写（`docs/tools-and-permissions.md`）、`AGENTS.md` 已重写、设计 note 已转
-  implemented（`implemented/architecture/2026-11-26-permission-action-model.md`）。
+- `permissions.ts` 已删除；`RunAgentOptions` 直接接收 `mode` 与 `sandboxPlatform`；
+- `docs/tools-and-permissions.md` 重写、`AGENTS.md` 重写、设计 note 转 implemented。
 
 ## 已知问题
 
-- `permissions.ts` 仍被 `runtime-notice.ts`、`tool.ts` 引用，
-  T7 才能删；
-- `list_dir` / `grep` 没有 `actionOf`，靠只读兜底放行；
 - desktop 审批面板只有 allow / deny，还没有 session grant 按钮（runtime 传 grants 即可接入）；
+- `list_dir` / `grep` 没有 `actionOf`，靠只读兜底放行；
 - Codex 的 `npx` 在 PowerShell 里被 AuthorizationManager 拦截，Codex 会自动改走 `cmd.exe`。
 
 ## 待复议的设计点

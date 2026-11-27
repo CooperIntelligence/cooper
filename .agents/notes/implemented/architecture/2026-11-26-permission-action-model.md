@@ -103,7 +103,7 @@ Auto 的 reviewer 是一次独立的 provider 调用：自己的提示词与消�
 - **reviewer 的能力上限就是模型本身。** 它可能错放或错拒；错拒是可以接受的失败方向，错放不是。审计只保留拒绝理由，放行不解释。
 - **grant 不跨进程。** 恢复会话后，之前的“本会话允许”全部失效，必须重新批准；这是有意的，授权不能靠恢复会话悄悄回来。
 - **项目层不能放行。** 仓库无法为自己开白名单，代价是团队不能把“这个仓库里 `npm test` 免问”写进配置；要放开必须引入 workspace-trust 弹窗。
-- **`permissions.ts` 仍是过渡壳。** `PermissionPolicy` 目前只装 mode、interactive 与 sandboxPlatform，旧类与 `permission/` 并存，直到 T7 删除；在那之前不能声称“只有一条代码路径”。
+- **agent 接收 `mode` 与 `sandboxPlatform`。** 旧的 `PermissionPolicy` 载体已删除，模式不再是可变的 policy 对象，而是每次 `runAgent()` 的一个参数；切换模式由宿主更新自己的状态。
 - **桌面审批还没有“本会话允许”。** CLI 已有；桌面只有允许/拒绝。
 - **`list_dir` / `grep` 仍靠只读兜底。** 它们尚未实现 `actionOf`。
 - **沙箱只在 Linux。** Windows/macOS 的 shell 以宿主用户身份运行，reviewer 收到的隔离事实会如实写明“没有沙箱”。
