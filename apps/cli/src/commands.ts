@@ -29,13 +29,21 @@ export function filterCommands(input: string): CommandSpec[] {
   return filterRegisteredCommands(input, COMMANDS);
 }
 
-export function isModeCommand(name: CommandName): name is ApprovalMode {
-  return name === "plan" || name === "ask" || name === "auto";
+export type ModeCommandName = "plan" | "ask" | "accept-edits" | "auto";
+
+export function isModeCommand(name: CommandName): name is ModeCommandName {
+  return name === "plan" || name === "ask" || name === "accept-edits" || name === "auto";
+}
+
+/** Slash commands use kebab-case; mode names use camelCase. */
+export function modeForCommand(name: ModeCommandName): ApprovalMode {
+  return name === "accept-edits" ? "acceptEdits" : name;
 }
 
 export function modeDescription(mode: ApprovalMode): string {
   if (mode === "plan") return "plan (read-only)";
-  if (mode === "auto") return "auto (sandbox required for shell)";
+  if (mode === "acceptEdits") return "accept edits (commands still need approval)";
+  if (mode === "auto") return "auto (commands are reviewed by an independent model)";
   return "ask (approve writes, commands, and web requests)";
 }
 

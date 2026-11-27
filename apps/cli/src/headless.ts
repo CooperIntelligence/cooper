@@ -1,5 +1,6 @@
 import {
   createBuiltinTools,
+  createShellReviewer,
   loadPermissionRules,
   PermissionPolicy,
   permissionModeNotice,
@@ -290,6 +291,12 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
       context: { root, shellSandbox: options.shellSandbox, shellNetwork: linuxWorkspaceNetwork(root, config.linuxNetworkWorkspaces) },
       permissions,
       rules,
+      resolveAsk: mode === "auto"
+        ? createShellReviewer(provider, config.model, {
+          workspace: root,
+          network: linuxWorkspaceNetwork(root, config.linuxNetworkWorkspaces),
+        })
+        : undefined,
       contextBudget: config.context,
       useProviderEstimate: Boolean(config.modelSelection?.tier),
       preserveFittingInitialHistory: resumed !== null && resumed !== undefined && needsResumeBudgetCheck(config, resumed.modelSelection),

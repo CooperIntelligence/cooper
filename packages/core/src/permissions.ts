@@ -1,21 +1,17 @@
+import type { ModeName } from "./permission/mode.js";
 import type { ShellSandboxPlatform } from "./tools/shell-sandbox.js";
 
 /**
- * Permission decisions, independent of any UI.
+ * Legacy carrier for the permission mode.
  *
- * Two axes:
- *   - preset: plan | ask | auto
- *   - outcome: allow once | allow for this process | deny
- *
- * The policy is fail-closed. It returns "prompt" only when the surface can
- * actually ask; the agent loop denies anything it cannot get an explicit
- * answer for. Plan mode never prompts, so a host cannot silently downgrade it
- * to "ask" (AGENTS.md rules 8 and 10).
+ * The enforcement engine lives in `permission/`; this type keeps the mode name
+ * plus the host facts (interactive, sandbox platform) that system-prompt and the
+ * runtime notice still need. T7 replaces it with a plain `ModeName` option.
  */
 
 export type ToolCapability = "read" | "write" | "execute" | "network";
 
-export type PermissionPreset = "plan" | "ask" | "auto";
+export type PermissionPreset = ModeName;
 
 export type PermissionDecision = "allow" | "prompt" | "deny" | "review-shell" | "check-edit";
 

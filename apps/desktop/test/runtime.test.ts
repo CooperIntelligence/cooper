@@ -118,7 +118,6 @@ it("keeps failed commands and newer edits in the draft", async () => {
     ["/compact", "Unknown command /compact"],
     ["/resume", "Usage: /resume <id>"],
     ["/resume missing", "No session matching"],
-    ["/auto", "requires the Cooper shell sandbox"],
     ["/ask extra", "Usage: /ask"],
   ] as const) {
     runtime.saveDraft(draft.key, input);
@@ -263,37 +262,29 @@ it("shows the shell description with the command before approval", async () => {
   }
 });
 
-it("asks before a command in auto mode even when the shell sandbox is available", async () => {
-  expect(runtime.getState()).toMatchObject({ mode: "ask", autoAvailable: false });
-  expect(() => runtime.setMode("auto")).toThrow("Auto requires the Cooper shell sandbox");
-
+it("auto mode reviews a command instead of asking the user", async () => {
   await runtime.dispose();
   testTool = createRunCommandTool({ kind: "powershell", executable: process.execPath });
   const sandbox = vi.fn<ShellSandbox>().mockResolvedValue({ kind: "exited", code: 0, stdout: "isolated output", stderr: "" });
-  let resolveApproval!: (event: Extract<DesktopEvent, { type: "approval" }>) => void;
-  const asked = new Promise<Extract<DesktopEvent, { type: "approval" }>>((resolve) => {
-    resolveApproval = resolve;
-  });
-  runtime = new DesktopRuntime((event) => {
-    events.push(event);
-    if (event.type === "approval") resolveApproval(event);
-  }, new DraftStore(draftDirectory), home, undefined, sandbox);
-  await expect(runtime.openWorkspace(root)).resolves.toMatchObject({ mode: "ask", autoAvailable: true });
+  runtime = new DesktopRuntime((event) => events.push(event), new DraftStore(draftDirectory), home, undefined, sandbox);
+  await expect(runtime.openWorkspace(root)).resolves.toMatchObject({ mode: "ask" });
   expect(runtime.setMode("auto").mode).toBe("auto");
 
-  replies = [{ content: "", toolCalls: [{ id: "command", name: "shell",
-    arguments: '{"command":"Write-Output \'hello\'","description":"Print a marker"}' }] }, done];
-  const sending = runtime.send("Print a marker");
-  const pending = await asked;
-  expect(pending.title).toBe("Run command");
-  expect(events.some(({ type }) => type === "approval")).toBe(true);
-  runtime.approve(pending.id, false);
-  await sending;
+  replies = [
+    { content: "", toolCalls: [{ id: "command", name: "shell",
+      arguments: '{"command":"Write-Output \'hello\'","description":"Print a marker"}' }] },
+    { content: '{"decision":"deny","reason":"Outside the requested task."}', toolCalls: [] },
+    done,
+  ];
+  const state = await runtime.send("Print a marker");
+  expect(events.some(({ type }) => type === "approval")).toBe(false);
   expect(sandbox).not.toHaveBeenCalled();
-  expect(requests[1]?.messages).toContainEqual(expect.objectContaining({
+  expect(requests).toHaveLength(3);
+  expect(requests[1]?.tools).toEqual([]);
+  expect(requests[2]?.messages).toContainEqual(expect.objectContaining({
     role: "tool", toolCallId: "command", content: expect.stringContaining("Permission denied"),
   }));
-  expect(runtime.newChat(runtime.getState()!.sessionId!).mode).toBe("ask");
+  expect(state.mode).toBe("auto");
 });
 
 it("exposes a running approved tool until its matching result is written", async () => {

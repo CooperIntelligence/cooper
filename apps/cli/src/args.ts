@@ -28,12 +28,12 @@ export type ParsedArgs = {
 };
 
 function isMode(value: string): value is ApprovalMode {
-  return value === "ask" || value === "auto" || value === "plan";
+  return value === "ask" || value === "auto" || value === "plan" || value === "acceptEdits";
 }
 
 function parseModeValue(value: string | undefined): ApprovalMode {
   if (value !== undefined && isMode(value)) return value;
-  throw new Error(`Invalid --mode "${value ?? ""}". Use ask, auto, or plan.`);
+  throw new Error(`Invalid --mode "${value ?? ""}". Use ask, acceptEdits, auto, or plan.`);
 }
 
 /**
@@ -264,10 +264,10 @@ export function resolveModeForSession(
   if (flag !== undefined) {
     return { mode: flag, source: "flag", sessionAutoIgnored: false };
   }
-  if (savedPreset === "plan" || savedPreset === "ask") {
+  if (savedPreset === "plan" || savedPreset === "ask" || savedPreset === "acceptEdits") {
     return { mode: savedPreset, source: "session", sessionAutoIgnored: false };
   }
-  if (configuredMode === "plan" || configuredMode === "ask") {
+  if (configuredMode === "plan" || configuredMode === "ask" || configuredMode === "acceptEdits") {
     return {
       mode: configuredMode,
       source: "config",

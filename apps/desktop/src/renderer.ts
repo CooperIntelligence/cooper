@@ -81,7 +81,7 @@ let retryStatus = "";
 const commandMenu = bindCommandMenu(prompt, element("command-menu"), availableCommands, saveCurrentDraft);
 
 function availableCommands() {
-  return DESKTOP_COMMANDS.filter(({ name }) => name !== "auto" || state?.autoAvailable);
+  return DESKTOP_COMMANDS;
 }
 
 function scrollToEnd(): void {
@@ -309,7 +309,6 @@ function displayState(next: DesktopState, resetConversation: boolean): void {
   newWorkspace.setAttribute("aria-label", `Change workspace from ${newWorkspace.textContent}`);
   model.textContent = next.model;
   model.title = next.model;
-  autoMode.hidden = autoMode.disabled = !next.autoAvailable;
   askMode.textContent = next.linuxShellStatus === "available" ? "Ask · Sandboxed shell"
     : next.linuxShellStatus === "unavailable" ? "Ask · Shell unavailable" : "Ask · Host shell";
   mode.value = next.mode;

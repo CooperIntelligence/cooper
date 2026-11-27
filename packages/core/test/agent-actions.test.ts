@@ -6,6 +6,7 @@ import { z } from "zod";
 import { runAgent, type AgentEvent, type ApprovalRequest } from "../src/agent.js";
 import { SessionGrants } from "../src/permission/grants.js";
 import type { Rule } from "../src/permission/rules.js";
+import type { AskResolver } from "../src/permission/ask.js";
 import { PermissionPolicy, type ApprovalOutcome, type PermissionPreset } from "../src/permissions.js";
 import type { ChatRequest, Provider } from "../src/provider/types.js";
 import { readFileTool, writeFileTool } from "../src/tools/fs.js";
@@ -58,6 +59,7 @@ async function run(
   approve?: (request: ApprovalRequest) => ApprovalOutcome,
   rules?: readonly Rule[],
   grants?: SessionGrants,
+  resolveAsk?: AskResolver,
 ): Promise<AgentEvent[]> {
   const events: AgentEvent[] = [];
   const messages: Message[] = [{ role: "user", content: "go" }];
@@ -71,6 +73,7 @@ async function run(
     ...(approve === undefined ? {} : { approve }),
     ...(rules === undefined ? {} : { rules }),
     ...(grants === undefined ? {} : { grants }),
+    ...(resolveAsk === undefined ? {} : { resolveAsk }),
   })) {
     events.push(event);
   }
@@ -265,6 +268,43 @@ const gitTool: Tool = {
     return { content: "clean" };
   },
 };
+
+describe("ask resolver", () => {
+  it("lets the reviewer allow without prompting the user", async () => {
+    const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "deny");
+    const resolveAsk = vi.fn<AskResolver>(async () => ({ decision: "allow", reason: "routine status check" }));
+    const events = await run(gitTool, {}, "auto", approve, undefined, undefined, resolveAsk);
+    expect(resolveAsk).toHaveBeenCalledTimes(1);
+    expect(approve).not.toHaveBeenCalled();
+    expect(toolEnd(events).denied).toBe(false);
+    expect(toolEnd(events).result.content).toBe("clean");
+  });
+
+  it("lets the reviewer deny without prompting the user", async () => {
+    const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "allow");
+    const resolveAsk: AskResolver = async () => ({ decision: "deny", reason: "outside the task" });
+    const events = await run(gitTool, {}, "auto", approve, undefined, undefined, resolveAsk);
+    expect(approve).not.toHaveBeenCalled();
+    expect(toolEnd(events).denied).toBe(true);
+    expect(toolEnd(events).result.content).toContain("Permission denied");
+  });
+
+  it("falls back to the user when the reviewer is unsure", async () => {
+    const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "allow");
+    const resolveAsk: AskResolver = async () => ({ decision: "ask", reason: "ambiguous" });
+    const events = await run(gitTool, {}, "auto", approve, undefined, undefined, resolveAsk);
+    expect(approve).toHaveBeenCalledTimes(1);
+    expect(toolEnd(events).denied).toBe(false);
+  });
+
+  it("is not consulted in Ask mode", async () => {
+    const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "allow");
+    const resolveAsk = vi.fn(async () => ({ decision: "allow" as const, reason: "routine" }));
+    await run(gitTool, {}, "ask", approve, undefined, undefined, resolveAsk);
+    expect(resolveAsk).not.toHaveBeenCalled();
+    expect(approve).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("standing rules", () => {
   it("runs an action matched by a rule without approval", async () => {

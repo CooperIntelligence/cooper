@@ -36,6 +36,8 @@ import {
 import { isReadOnlyAction, resolveAction, type Action } from "./permission/action.js";
 import { makeRoots, type CanonicalRoots } from "./permission/contain.js";
 import { decide, type Decision } from "./permission/decide.js";
+import type { AskResolver, AskReview } from "./permission/ask.js";
+import { MODES } from "./permission/mode.js";
 import type { SessionGrants } from "./permission/grants.js";
 import { PRESETS, type Preset } from "./permission/preset.js";
 import type { Rule } from "./permission/rules.js";
@@ -78,7 +80,7 @@ export type AgentEvent =
       providerData?: ProviderData;
     }
   | { type: "tool-start"; call: ToolCall; summary: string }
-  | { type: "tool-approval"; call: ToolCall; summary: string; outcome: ApprovalOutcome }
+  | { type: "tool-approval"; call: ToolCall; summary: string; outcome: ApprovalOutcome; review?: AskReview }
   | {
       type: "tool-end";
       call: ToolCall;
@@ -115,6 +117,8 @@ export type RunAgentOptions = {
   rules?: readonly Rule[];
   /** Memory-only approvals for this conversation; never persisted. */
   grants?: SessionGrants;
+  /** Answers `ask` on the user's behalf; installed by the Auto mode. */
+  resolveAsk?: AskResolver;
   maxTurns?: number;
   signal?: AbortSignal;
   /**
@@ -148,11 +152,14 @@ const USER_DENIED_MESSAGE =
 const NO_APPROVER_MESSAGE =
   `Permission denied: this run has no interactive approver, so the tool was not executed. ${NO_RETRY}`;
 
-/** Temporary bridge from the old preset enum to the new preset table. */
-function actionPreset(preset: PermissionPreset): Preset {
-  if (preset === "plan") return PRESETS.plan;
-  if (preset === "auto") return PRESETS.acceptEdits;
-  return PRESETS.manual;
+/** Map a user-facing mode to the preset that carries its ceiling and defaults. */
+function actionPreset(mode: PermissionPreset): Preset {
+  switch (mode) {
+    case "plan": return PRESETS.plan;
+    case "ask": return PRESETS.manual;
+    case "acceptEdits":
+    case "auto": return PRESETS.acceptEdits;
+  }
 }
 
 function actionDeniedMessage(verdict: Decision): string {
@@ -202,7 +209,11 @@ async function requestToolApproval(
   tool: Tool,
   request: ApprovalRequest,
   context: ToolContext,
-): Promise<{ outcome: ApprovalOutcome; preview?: ToolPreview } | { error: string; denied?: boolean }> {
+  resolve?: (request: ApprovalRequest) => Promise<AskReview>,
+): Promise<
+  | { outcome: ApprovalOutcome; preview?: ToolPreview; review?: AskReview }
+  | { error: string; denied?: boolean }
+> {
   let previewChanged = false;
   for (;;) {
     let preview: ToolPreview | undefined;
@@ -213,6 +224,20 @@ async function requestToolApproval(
     }
     context.signal?.throwIfAborted();
     if (preview?.kind === "invalid") return { error: preview.reason };
+
+    if (resolve) {
+      let review: AskReview;
+      try {
+        review = await resolve({ ...request, preview, previewChanged });
+      } catch {
+        context.signal?.throwIfAborted();
+        review = { decision: "ask", reason: "The automatic reviewer failed." };
+      }
+      context.signal?.throwIfAborted();
+      if (review.decision === "allow") return { outcome: "allow", preview, review };
+      if (review.decision === "deny") return { outcome: "deny", review };
+      request = { ...request, reviewReason: review.reason };
+    }
 
     let outcome: ApprovalOutcome;
     try {
@@ -258,7 +283,7 @@ export async function* runAgent(
   const toolContext: ToolContext = {
     ...context,
     ...(options.signal !== undefined ? { signal: options.signal } : {}),
-    requireShellSandbox: Boolean(options.permissions.sandboxPlatform) || options.permissions.preset === "auto",
+    requireShellSandbox: Boolean(options.permissions.sandboxPlatform),
   };
   const maxTurns = options.maxTurns ?? 25;
   const specs = tools.map(toToolSpec);
@@ -515,15 +540,28 @@ export async function* runAgent(
             // Approved earlier in this conversation; the grant is memory only.
           } else if (verdict.effect === "ask") {
             const approver = options.approve;
-            if (approver) {
+            const reviewer = MODES[options.permissions.preset].resolver === "reviewer"
+              ? options.resolveAsk
+              : undefined;
+            if (approver || reviewer) {
               const response = await requestToolApproval(
-                (request) => approver(request),
+                approver ?? (() => "deny" as const),
                 tool,
                 {
                   call, toolName: tool.name, summary, input, capabilities: tool.capabilities,
                   allowSessionGrant: options.grants !== undefined,
                 },
                 toolContext,
+                reviewer === undefined
+                  ? undefined
+                  : (request) => reviewer({
+                    callId: call.id,
+                    toolName: tool.name,
+                    action,
+                    ...(request.preview === undefined ? {} : { preview: request.preview }),
+                    messages,
+                    context: toolContext,
+                  }),
               );
               if (options.beforeTool) toolContext.signal?.throwIfAborted();
               if ("error" in response) {
@@ -535,10 +573,13 @@ export async function* runAgent(
                   options.grants?.grant(action);
                 } else if (response.outcome !== "allow") {
                   denied = true;
-                  approval = "user-denied";
-                  result = { content: USER_DENIED_MESSAGE, isError: true };
+                  approval = approver ? "user-denied" : undefined;
+                  result = { content: approver ? USER_DENIED_MESSAGE : NO_APPROVER_MESSAGE, isError: true };
                 }
-                yield { type: "tool-approval", call, summary, outcome: response.outcome };
+                yield {
+                  type: "tool-approval", call, summary, outcome: response.outcome,
+                  ...(response.review === undefined ? {} : { review: response.review }),
+                };
               }
             } else {
               denied = true;

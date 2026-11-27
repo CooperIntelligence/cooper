@@ -1,0 +1,29 @@
+import type { ToolPreview, ToolContext } from "../tools/tool.js";
+import type { Message } from "../types.js";
+import type { Action } from "./action.js";
+
+export type AskVerdict = "allow" | "deny" | "ask";
+
+export type AskReview = {
+  decision: AskVerdict;
+  reason: string;
+};
+
+/**
+ * Answers an `ask` decision on the user's behalf.
+ *
+ * It only ever sees one proposed action plus the evidence needed to judge it;
+ * it cannot see the conversation's intent beyond recent user messages, and it
+ * cannot turn a `deny` from `decide()` into an allow. `ask` means "I cannot
+ * decide" and falls back to the human, or to a denial when there is none.
+ */
+export type AskResolver = (input: AskResolverInput) => Promise<AskReview>;
+
+export type AskResolverInput = {
+  callId: string;
+  toolName: string;
+  action: Action;
+  preview?: ToolPreview;
+  messages: readonly Message[];
+  context: ToolContext;
+};

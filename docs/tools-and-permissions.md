@@ -214,7 +214,9 @@ shell 没有“工作区内/外”之分——没有沙箱时，任何命令都�
 
 已上线：
 
-- `permission/{contain,action,rules,floor,preset,decide,shell,config,files,grants}.ts`；
+- `permission/{contain,action,rules,floor,preset,decide,shell,config,files,grants,mode,ask}.ts`；
+- 四种模式 Plan / Ask / Accept edits / Auto；模式由 `permission/mode.ts` 定义为（预设 + resolver）；
+- Auto 使用独立 reviewer（`createShellReviewer`），三态、默认关闭、只在 Auto 出现；
 - 五类动作（fs / exec / net / mcp / skill.read / mcp.read）全部接入 `describe → decide`；
 - 三层规则文件、`/reload`、`/status` 的 grant 列表、session grant；
 - 没有 `actionOf` 的写类工具的拒绝兜底。
@@ -222,8 +224,7 @@ shell 没有“工作区内/外”之分——没有沙箱时，任何命令都�
 尚未完成：
 
 - `permissions.ts`（旧 `PermissionPolicy`）仍在，被 `session.ts`（持久化 policy）、`runtime-notice.ts`、`tool.ts` 引用；T7 删除；
-- `shell-review.ts` 目前没有调用者，但**不删**：T5c 把它改造成 reviewer resolver；
-- `auto` 仍出现在宿主参数、界面和持久化会话里（映射到 `acceptEdits`），T6 清理并迁移文案；
-- headless 的 flags / 退出码 2 / 横幅 / `--mode auto`（T5b-2、T5c）；
+- headless 的 `--allow` / `--allow-exec` / 退出码 2 / 横幅（T5b-2）；
 - desktop 审批面板还没有“本会话允许”按钮（runtime 传 `grants` 即可接入）；
-- `list_dir` / `grep` 尚未实现 `actionOf`，靠只读兜底放行。
+- `list_dir` / `grep` 尚未实现 `actionOf`，靠只读兜底放行；
+- reviewer 目前只审 shell；其他动作在 Auto 下会退回人工（无头则拒绝）。

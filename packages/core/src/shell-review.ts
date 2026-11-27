@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ApprovalRequest } from "./agent.js";
+import type { AskResolver } from "./permission/ask.js";
 import type { Provider } from "./provider/types.js";
 import type { Message } from "./types.js";
 
@@ -66,4 +67,30 @@ export async function reviewShellCommand(
     signal?.throwIfAborted();
   }
   return ask;
+}
+
+/**
+ * The Auto mode's reviewer. It judges shell commands with an independent
+ * provider call and hands everything else back to the human (or to a denial
+ * when there is none): "ask" is always a safe answer.
+ */
+export function createShellReviewer(
+  provider: Provider,
+  model: string,
+  boundary: { workspace: string; network: boolean },
+): AskResolver {
+  return async ({ callId, toolName, action, preview, messages, context }) => {
+    if (action.kind !== "exec") {
+      return { decision: "ask", reason: "Only shell commands are reviewed automatically." };
+    }
+    const request: ApprovalRequest = {
+      call: { id: callId, name: toolName, arguments: "" },
+      toolName,
+      summary: "",
+      input: undefined,
+      capabilities: ["execute"],
+      ...(preview === undefined ? {} : { preview }),
+    };
+    return reviewShellCommand(provider, model, request, messages, boundary, context.signal);
+  };
 }

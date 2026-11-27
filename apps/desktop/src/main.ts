@@ -111,7 +111,7 @@ function openWindow(): void {
     return runtime.newChat(id);
   });
   handle("cooper:mode", (mode) => {
-    if (mode !== "ask" && mode !== "plan" && mode !== "auto") throw new Error("Unsupported permission mode.");
+    if (mode !== "ask" && mode !== "plan" && mode !== "auto" && mode !== "acceptEdits") throw new Error("Unsupported permission mode.");
     return runtime.setMode(mode);
   });
   handle("cooper:draft", (key, text) => {

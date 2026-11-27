@@ -25,10 +25,16 @@ export const BUILTIN_COMMANDS = [
     description: "approve writes, commands, and web requests",
   },
   {
+    name: "accept-edits",
+    aliases: [],
+    usage: "/accept-edits",
+    description: "accept workspace edits; commands and web requests still need approval",
+  },
+  {
     name: "auto",
     aliases: [],
     usage: "/auto",
-    description: "accept workspace edits automatically; commands and web requests still ask",
+    description: "accept edits and let an independent reviewer answer command approvals",
   },
   {
     name: "clear",

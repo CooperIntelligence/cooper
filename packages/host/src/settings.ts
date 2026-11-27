@@ -35,7 +35,7 @@ const settingsSchema = z.object({
   apiKey: z.string().trim().min(1).optional(),
   maxOutputTokens: z.number().int().positive().optional(),
   showReasoning: z.boolean().optional(),
-  mode: z.enum(["plan", "ask"]).optional(),
+  mode: z.enum(["plan", "ask", "acceptEdits"]).optional(),
   // Validated by @cooper/core when the effective rules are loaded, so the
   // permission error names the rule path instead of "invalid settings".
   permissions: z.array(z.unknown()).optional(),

@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
-  PermissionPolicy, SessionWriter, createRunCommandTool, createSkillTool, diffText, discoverSkills,
+  PermissionPolicy, SessionWriter, createRunCommandTool, createShellReviewer, createSkillTool, diffText, discoverSkills,
   hasSessionLocks, isRuntimeNotice, latestRuntimeNotice, listSessions, loadPermissionRules, loadProjectInstructions, loadSession, newSessionId, permissionModeNotice,
   resumeSession, runAgent, sessionWriterBusy, sessionsDir, workspaceKey,
   type ApprovalOutcome, type ApprovalRequest, type CommandShell, type LoadedSession, type Message,
@@ -263,7 +263,6 @@ export class DesktopRuntime {
   setMode(mode: DesktopMode): DesktopState {
     this.requireIdle();
     const { workspace, chat } = this.current();
-    if (mode === "auto" && !this.shellSandbox) throw new Error("Auto requires the Cooper shell sandbox.");
     if (mode !== chat.permissions.preset) {
       const notice = permissionModeNotice(mode, chat.permissions.sandboxPlatform);
       if (chat.writer || chat.saved) {
@@ -318,6 +317,9 @@ export class DesktopRuntime {
       case "ask":
       case "auto":
         state = this.setMode(command.name);
+        break;
+      case "accept-edits":
+        state = this.setMode("acceptEdits");
         break;
       case "help":
       case "sessions":
@@ -507,6 +509,12 @@ export class DesktopRuntime {
         messages: chat.messages, context: { root: workspace.root, shellSandbox: this.shellSandbox,
           shellNetwork: linuxWorkspaceNetwork(workspace.root, chat.config.linuxNetworkWorkspaces) }, permissions: chat.permissions,
         rules: permissionRules.rules,
+        resolveAsk: chat.permissions.preset === "auto"
+          ? createShellReviewer(chat.provider, chat.config.model, {
+            workspace: workspace.root,
+            network: linuxWorkspaceNetwork(workspace.root, chat.config.linuxNetworkWorkspaces),
+          })
+          : undefined,
         contextBudget: chat.config.context, signal,
         useProviderEstimate: Boolean(chat.config.modelSelection?.tier),
         preserveFittingInitialHistory: chat.preserveFittingHistory,

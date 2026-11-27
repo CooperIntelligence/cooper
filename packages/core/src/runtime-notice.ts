@@ -16,6 +16,11 @@ const MODE_TEXT: Record<PermissionPreset, string> = {
     "Do not retry a denied call.",
   auto:
     "Permission mode is now auto. This supersedes earlier runtime notices.\n" +
+    "Workspace file edits are accepted without approval. Commands are reviewed by an independent reviewer; " +
+    "web requests and anything the reviewer cannot decide still require approval. " +
+    "Do not retry a denied action through another tool.",
+  acceptEdits:
+    "Permission mode is now accept edits. This supersedes earlier runtime notices.\n" +
     "Workspace file edits are accepted without approval. Commands and web requests still require approval. " +
     "Do not retry a denied action through another tool.",
 };
@@ -30,7 +35,8 @@ export function permissionModeNotice(preset: PermissionPreset, platform?: ShellS
   const content = platform && preset !== "plan"
     ? `Permission mode is now ${preset}. This supersedes earlier runtime notices.\n` +
       (preset === "ask" ? "Gated calls require user approval. " :
-        "Workspace file edits can proceed; shell commands still require approval. ") +
+        preset === "auto" ? "File edits can proceed; commands are reviewed by an independent model. " :
+          "Workspace file edits can proceed; shell commands still require approval. ") +
       "Shell commands run inside the platform sandbox. Outbound access requires a workspace grant from the user's configuration. " +
       "The project and a private per-call temp are writable. Check computed paths before deletes. " +
       "Do not retry a denied action through another tool."

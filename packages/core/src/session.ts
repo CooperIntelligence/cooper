@@ -4,6 +4,7 @@ import path from "node:path";
 import type { AgentEvent } from "./agent.js";
 import { cooperHome } from "./home.js";
 import { modelSelectionSchema, type ModelSelection } from "./model-selection.js";
+import { isModeName } from "./permission/mode.js";
 import type { PermissionPreset } from "./permissions.js";
 import { acquireSessionLock } from "./session-lock.js";
 import {
@@ -228,7 +229,7 @@ function parseToolCalls(value: unknown): ToolCall[] | null {
 }
 
 function isPermissionPreset(value: unknown): value is PermissionPreset {
-  return value === "plan" || value === "ask" || value === "auto";
+  return isModeName(value);
 }
 
 function isRuntimeNoticeKind(value: unknown): value is RuntimeNoticeKind {

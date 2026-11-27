@@ -317,7 +317,7 @@ describe("runHeadless", () => {
   });
 
   it.each(["available", "missing", "failed"] as const)(
-    "denies a shell command in auto mode instead of using the sandbox when it is %s",
+    "reviews a shell command in auto mode and denies when the reviewer cannot decide (sandbox %s)",
     async (state) => {
       const root = await realpath(await makeWorkspace());
       const cwd = path.join(root, "nested");
@@ -342,9 +342,14 @@ describe("runHeadless", () => {
 
       expect(code).toBe(0);
       expect(sandbox).not.toHaveBeenCalled();
-      expect(requests[1]?.messages).toContainEqual(expect.objectContaining({
-        role: "tool", toolCallId: "command",
-        content: expect.stringMatching(/no interactive approver|shell sandbox is unavailable/),
+      // Auto sends the command to the reviewer first; "Done." is not a
+      // verdict, so the reviewer answers ask and the headless run denies.
+      expect(requests[1]?.tools).toEqual([]);
+      expect(requests[1]?.messages[0]).toMatchObject({
+        role: "system", content: expect.stringContaining("Review one proposed shell tool call"),
+      });
+      expect(requests.at(-1)?.messages).toContainEqual(expect.objectContaining({
+        role: "tool", toolCallId: "command", content: expect.stringContaining("no interactive approver"),
       }));
     },
   );

@@ -55,7 +55,7 @@ Usage:
   cooper rollback                 activate the previous native CLI version
 
 Options:
-  -m, --mode <mode>   override the startup mode: ask | auto | plan
+  -m, --mode <mode>   override the startup mode: ask | acceptEdits | auto | plan
   -C, --cwd <dir>     workspace directory (default: current directory)
   -p, --print [text]  non-interactive; omit text or use "-" for stdin
   -r, --resume <id>   continue a saved session
@@ -70,16 +70,17 @@ Options:
   -h, --help          show this help
 
 Modes:
-  ask    ask before file writes, commands, and web requests
-  auto   apply automatic approval rules; shell requires a supported sandbox
-  plan   read-only: inspect files, deny writes, commands, and web requests
+  plan          read-only: inspect files, deny writes, commands, and web requests
+  ask           ask before file writes, commands, and web requests
+  acceptEdits   accept workspace file edits; commands and web requests still ask
+  auto          accept edits and let an independent reviewer answer command approvals
 
-  With -p nobody can answer an approval prompt, so ask denies writes,
-  commands, and web requests. On Windows and Linux, auto checks routine edits and
-  reviews shell commands separately. Calls needing user approval are denied with -p.
-  Startup precedence: --mode > saved plan/ask > config.json mode > ask.
-  Config defaults accept plan and ask. In the TUI, /plan, /ask and /auto
-  switch the mode while idle.
+  With -p nobody can answer an approval prompt, so ask denies anything a
+  standing rule does not allow. auto adds a reviewer for command approvals;
+  anything the reviewer cannot decide is denied. Startup precedence:
+  --mode > saved plan/ask/acceptEdits > config.json mode > ask.
+  Config defaults accept plan, ask, and acceptEdits. In the TUI, /plan, /ask,
+  /accept-edits and /auto switch the mode while idle.
 
 Configuration:
   Set protocol, model, baseURL, and apiKey in ~/.cooper/config.json.
@@ -172,8 +173,10 @@ async function main(): Promise<void> {
     console.log(HELP);
     return;
   }
-  if (process.platform === "win32" && args.mode === "auto") {
-    fail("Auto is unavailable on Windows. Use interactive Ask to approve host shell commands.");
+  if (args.mode === "auto" && args.prompt !== null) {
+    // Headless auto uses the reviewer, which needs a configured model; it is
+    // allowed, but make the consequence visible.
+    console.error("auto with -p: commands are reviewed by the model; anything it cannot decide is denied.");
   }
 
   let root: string;
@@ -269,10 +272,6 @@ async function main(): Promise<void> {
 
   const skills = await discoverSkills(root);
   const shellSandbox = localShellSandbox(appDirectory);
-  if (shellSandboxPlatform && mode === "auto" && !shellSandbox) {
-    session?.close();
-    fail(new Error("Auto requires the Cooper shell sandbox. Install or build the sandbox runtime for this platform."));
-  }
   let prepared: PreparedTools;
   try {
     prepared = await prepareTools({

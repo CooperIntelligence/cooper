@@ -8,6 +8,7 @@ import {
   SessionGrants,
   SessionWriter,
   createRunCommandTool,
+  createShellReviewer,
   contextInputBudget,
   estimateContextTokens,
   listSessions,
@@ -44,6 +45,7 @@ import {
   formatTools,
   isModeCommand,
   modeDescription,
+  modeForCommand,
   parseCommand,
   type ParsedCommand,
 } from "./commands.js";
@@ -100,10 +102,11 @@ function formatCount(count: number): string {
   return count >= 1000 ? `${(count / 1000).toFixed(1)}k` : String(count);
 }
 
-/** plan green · ask cyan · auto yellow — the prompt prefix is the mode HUD. */
+/** plan green · ask cyan · accept edits magenta · auto yellow — the prompt prefix is the mode HUD. */
 function modePromptColor(mode: ApprovalMode): string {
   if (mode === "plan") return "green";
   if (mode === "auto") return "yellow";
+  if (mode === "acceptEdits") return "magenta";
   return "cyan";
 }
 
@@ -497,12 +500,6 @@ export function App({
       return;
     }
 
-    if (next === "auto" && (process.platform === "win32" || (sandboxPlatform && !shellSandbox))) {
-      pushCommitted({ id: nextId.current++, kind: "notice", tone: "error",
-        text: process.platform === "win32" ? "Auto is unavailable on Windows. Use Ask to approve host shell commands."
-          : "Auto requires the Cooper shell sandbox." });
-      return;
-    }
     permissions.setPreset(next);
     setModeState(next);
     setModeSourceState("command");
@@ -513,7 +510,7 @@ export function App({
     pushCommitted({
       id: nextId.current++,
       kind: "notice",
-      tone: next === "auto" ? "error" : "info",
+      tone: "info",
       text: `Mode: ${modeDescription(next)}`,
     });
   };
@@ -1010,7 +1007,7 @@ export function App({
         return;
       default:
         if (isModeCommand(command.name)) {
-          switchMode(command.name);
+          switchMode(modeForCommand(command.name));
         }
     }
   };
@@ -1311,6 +1308,12 @@ export function App({
         permissions,
         rules: permissionRules.current,
         grants: grants.current,
+        resolveAsk: permissions.preset === "auto"
+          ? createShellReviewer(provider, config.model, {
+            workspace: root,
+            network: linuxWorkspaceNetwork(root, config.linuxNetworkWorkspaces),
+          })
+          : undefined,
         contextBudget: config.context,
         useProviderEstimate: Boolean(config.modelSelection?.tier),
         preserveFittingInitialHistory: preserve,
