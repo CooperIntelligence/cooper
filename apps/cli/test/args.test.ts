@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   parseArgs,
-  resolveModeForSession,
+  resolveStartupMode,
 } from "../src/args.js";
 
 describe("parseArgs", () => {
@@ -165,60 +165,19 @@ it("rejects the former provider override flags", () => {
   expect(() => parseArgs(["--env-file", "run.env"])).toThrow(/Unknown argument/);
 });
 
-describe("resolveModeForSession", () => {
-  it("prefers the explicit flag to both session and configuration", () => {
-    expect(resolveModeForSession("auto", "plan", "ask")).toEqual({
-      mode: "auto",
-      source: "flag",
-      sessionAutoIgnored: false,
-    });
+describe("resolveStartupMode", () => {
+  it("prefers the explicit flag", () => {
+    expect(resolveStartupMode("auto", "ask")).toEqual({ mode: "auto", source: "flag" });
   });
 
-  it("restores plan or ask ahead of the configured default", () => {
-    expect(resolveModeForSession(undefined, "plan", "ask")).toMatchObject({
-      mode: "plan",
-      source: "session",
-    });
-    expect(resolveModeForSession(undefined, "ask", "plan")).toMatchObject({
-      mode: "ask",
-      source: "session",
-    });
-  });
-
-  it("uses the configured default when no mode was saved", () => {
-    expect(resolveModeForSession(undefined, null, "plan")).toEqual({
-      mode: "plan",
+  it("uses the configured default", () => {
+    expect(resolveStartupMode(undefined, "acceptEdits")).toEqual({
+      mode: "acceptEdits",
       source: "config",
-      sessionAutoIgnored: false,
     });
   });
 
   it("defaults to ask", () => {
-    expect(resolveModeForSession(undefined, null)).toEqual({
-      mode: "ask",
-      source: "default",
-      sessionAutoIgnored: false,
-    });
-  });
-
-  it("skips a saved auto and falls back to config or ask", () => {
-    expect(resolveModeForSession(undefined, "auto", "plan")).toEqual({
-      mode: "plan",
-      source: "config",
-      sessionAutoIgnored: true,
-    });
-    expect(resolveModeForSession(undefined, "auto")).toEqual({
-      mode: "ask",
-      source: "default",
-      sessionAutoIgnored: true,
-    });
-  });
-
-  it("allows an explicit auto flag when resuming a saved auto session", () => {
-    expect(resolveModeForSession("auto", "auto")).toEqual({
-      mode: "auto",
-      source: "flag",
-      sessionAutoIgnored: false,
-    });
+    expect(resolveStartupMode(undefined)).toEqual({ mode: "ask", source: "default" });
   });
 });

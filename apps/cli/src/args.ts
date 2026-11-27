@@ -267,38 +267,21 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
 export type ModeResolution = {
   mode: ApprovalMode;
-  source: "flag" | "session" | "config" | "default";
-  /** A saved auto mode was deliberately not restored (fail closed). */
-  sessionAutoIgnored: boolean;
+  source: "flag" | "config" | "default";
 };
 
 /**
- * Resolve the effective mode for a run that may be resuming a session.
+ * Resolve the startup mode. The mode is a process-level choice: it is never
+ * read from a saved session, so resuming a conversation cannot restore an
+ * authorization the user did not pick this time.
  *
- * Precedence: explicit --mode > saved plan/ask > configured plan/ask > ask.
- * Starting a new process in auto requires --mode auto.
+ * Precedence: explicit --mode > configured default > ask.
  */
-export function resolveModeForSession(
+export function resolveStartupMode(
   flag: ApprovalMode | undefined,
-  savedPreset: ApprovalMode | null | undefined,
   configuredMode?: Settings["mode"],
 ): ModeResolution {
-  if (flag !== undefined) {
-    return { mode: flag, source: "flag", sessionAutoIgnored: false };
-  }
-  if (savedPreset === "plan" || savedPreset === "ask" || savedPreset === "acceptEdits") {
-    return { mode: savedPreset, source: "session", sessionAutoIgnored: false };
-  }
-  if (configuredMode === "plan" || configuredMode === "ask" || configuredMode === "acceptEdits") {
-    return {
-      mode: configuredMode,
-      source: "config",
-      sessionAutoIgnored: savedPreset === "auto",
-    };
-  }
-  return {
-    mode: "ask",
-    source: "default",
-    sessionAutoIgnored: savedPreset === "auto",
-  };
+  if (flag !== undefined) return { mode: flag, source: "flag" };
+  if (configuredMode !== undefined) return { mode: configuredMode, source: "config" };
+  return { mode: "ask", source: "default" };
 }

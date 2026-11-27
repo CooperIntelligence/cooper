@@ -150,7 +150,7 @@ it("opens a new conversation and restores a saved one by command with independen
   const restored = await runtime.submit(fresh.state.draft.key, resume);
   expect(restored).toMatchObject({
     kind: "command", resetConversation: true,
-    state: { sessionId: saved.sessionId, mode: "plan", draft: { text: "" }, messages: saved.messages },
+    state: { sessionId: saved.sessionId, mode: "ask", draft: { text: "" }, messages: saved.messages },
   });
   runtime.saveDraft(saved.draft.key, "Draft for the saved conversation");
   const next = runtime.newChat();
@@ -230,7 +230,9 @@ it.each(hasSessionLocks() ? [1, 2] : [1])("restores the tool results in a v%i co
   expect(reopened.sessions).toContainEqual({ id: state.sessionId, title: "Update the file" });
   expect(runtime.newChat(state.sessionId!).messages).toEqual(transcript);
   runtime.setMode("plan");
-  expect(runtime.newChat(state.sessionId!).mode).toBe("plan");
+  // The mode is a process choice: reopening the saved conversation does not
+  // restore the mode it was recorded with.
+  expect(runtime.newChat(state.sessionId!).mode).toBe("ask");
 });
 
 it("restores a legacy tool result without display metadata", () => {

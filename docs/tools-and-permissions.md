@@ -224,7 +224,7 @@ shell 没有“工作区内/外”之分——没有沙箱时，任何命令都�
 
 尚未完成：
 
-- `permissions.ts`（旧 `PermissionPolicy`）仍在，被 `session.ts`（持久化 policy）、`runtime-notice.ts`、`tool.ts` 引用；T7 删除；
+- `permissions.ts`（旧 `PermissionPolicy`）仍在，被 `runtime-notice.ts`、`tool.ts` 引用；T7 删除；
 - headless 的 `--allow` / `--allow-exec` / 退出码 2 / 横幅（T5b-2）；
 - desktop 审批面板还没有“本会话允许”按钮（runtime 传 `grants` 即可接入）；
 - `list_dir` / `grep` 尚未实现 `actionOf`，靠只读兜底放行；

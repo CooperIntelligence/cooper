@@ -21,7 +21,7 @@ import { App, tuiRenderOptions } from "./app.js";
 import { reloadReadySession } from "./session-run.js";
 import {
   parseArgs,
-  resolveModeForSession,
+  resolveStartupMode,
   type ModeResolution,
   type ParsedArgs,
 } from "./args.js";
@@ -246,21 +246,13 @@ async function main(): Promise<void> {
     }
     config = selectModelTier(config, args.tier ?? (resumed?.modelSelection ? resumed.modelSelection.tier : undefined));
 
-    const resolution = resolveModeForSession(
-      args.mode,
-      resumed?.preset ?? null,
-      config.defaultMode,
-    );
+    const resolution = resolveStartupMode(args.mode, config.defaultMode);
     mode = resolution.mode;
     modeSource = resolution.source;
-    if (resolution.sessionAutoIgnored) {
-      modeNotice =
-        `Saved session was in auto mode; not restored (now ${mode}). ` +
-        (args.prompt === null
-          ? "Pass --mode auto or run /auto to enable Auto mode."
-          : "Pass --mode auto to enable Auto mode.");
-    } else if (resolution.source === "session") {
-      modeNotice = `Restored from session: ${mode}.`;
+    if (args.resume !== null && resumed !== null) {
+      // The mode is a process-level choice: a resumed conversation never
+      // restores the mode it was recorded with.
+      modeNotice = `Saved session does not restore its mode; starting in ${mode}.`;
     }
 
     if (args.resume !== null && resumed !== null) {

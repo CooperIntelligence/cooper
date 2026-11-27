@@ -37,7 +37,6 @@ type Chat = {
   sessionId: string | null;
   saved?: LoadedSession;
   notice: Message;
-  recordMode: boolean;
   preserveFittingHistory: boolean;
 };
 
@@ -149,7 +148,6 @@ export class DesktopRuntime {
     workspace.tools = tools;
     chat.config = selected;
     chat.provider = provider;
-    chat.recordMode = true;
     chat.preserveFittingHistory ||= checkBudget;
     return this.snapshot(workspace, chat);
   }
@@ -206,7 +204,7 @@ export class DesktopRuntime {
 
   private createChat(workspace: Workspace, saved?: LoadedSession): Chat {
     const config = selectModelTier(workspace.config, saved?.modelSelection?.tier);
-    const mode = saved?.preset === "plan" || saved?.preset === "ask" ? saved.preset : config.defaultMode ?? "ask";
+    const mode = config.defaultMode ?? "ask";
     const permissions = new PermissionPolicy({ interactive: true, preset: mode, sandboxPlatform: this.sandboxPlatform });
     const system = buildSystemPrompt({
       root: workspace.root, desktop: true, permissions, instructions: workspace.instructions, skills: workspace.skills,
@@ -221,7 +219,7 @@ export class DesktopRuntime {
       if (budget.estimated > budget.limit) throw new Error(transitionMessage(config, budget));
     }
     return {
-      messages, config, provider, permissions, notice, recordMode: true, preserveFittingHistory,
+      messages, config, provider, permissions, notice, preserveFittingHistory,
       writer: saved?.header.version === 1 ? SessionWriter.from(saved) : null,
       sessionId: saved?.header.id ?? null,
       saved,
@@ -265,15 +263,6 @@ export class DesktopRuntime {
     const { workspace, chat } = this.current();
     if (mode !== chat.permissions.preset) {
       const notice = permissionModeNotice(mode, chat.permissions.sandboxPlatform);
-      if (chat.writer || chat.saved) {
-        const writer = chat.writer ?? SessionWriter.from(chat.saved!, { writeV2: true });
-        try {
-          if (writer.header.version === 2) this.refresh(chat, loadSession(writer.file));
-          this.persistMode(chat, writer, notice, mode);
-        } finally {
-          if (writer.header.version === 2) writer.close();
-        }
-      }
       chat.permissions.setPreset(mode);
       chat.messages.push(notice);
       chat.notice = notice;
@@ -359,7 +348,6 @@ export class DesktopRuntime {
         if (run.reviewed && !confirmReview) throw new Error("Confirm the recovery check before continuing.");
         persist(writer.recover(session));
         this.refresh(chat, loadSession(writer.file));
-        if (chat.recordMode) this.persistMode(chat, writer, chat.notice, chat.permissions.preset);
         const reviewOnly = run.needsReview && !run.reviewed;
         const message: Message = { role: "user", runtime: "recovery", content: reviewOnly
           ? "The user asked to review an interrupted run. Check current state with read-only tools and report any uncertain effects."
@@ -428,7 +416,6 @@ export class DesktopRuntime {
         persist(writer.recover(current));
         this.refresh(chat, loadSession(writer.file));
       }
-      if (chat.recordMode) this.persistMode(chat, writer, chat.notice, chat.permissions.preset);
       const turnId = submission ? randomUUID() : undefined;
       const user: Message = { role: "user", content: text };
       mayHaveWritten = true;
@@ -591,13 +578,6 @@ export class DesktopRuntime {
       }
     }
     return this.snapshot(workspace, chat);
-  }
-
-  private persistMode(chat: Chat, writer: SessionWriter, notice: Message, mode: PermissionPreset): void {
-    persist(writer.appendPolicy(mode));
-    if (latestRuntimeNotice(chat.saved?.messages ?? [])?.content !== notice.content) persist(writer.appendMessage(notice));
-    if (chat.recordMode && chat.config.modelSelection) persist(writer.appendModelSelection(chat.config.modelSelection));
-    chat.recordMode = false;
   }
 
   private requestApproval(request: ApprovalRequest): Promise<ApprovalOutcome> {

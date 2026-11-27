@@ -509,7 +509,6 @@ export function App({
     setModeSourceState("command");
     const notice = permissionModeNotice(next, permissions.sandboxPlatform);
     history.current.push(notice);
-    warnSession(sessionWriter?.appendPolicy(next) ?? null);
     warnSession(sessionWriter?.appendMessage(notice) ?? null);
     pushCommitted({
       id: nextId.current++,
@@ -727,7 +726,6 @@ export function App({
         );
         return;
       }
-      warnSession(writer.appendPolicy(modeState));
       warnSession(writer.appendMessage(permissionModeNotice(modeState, permissions.sandboxPlatform)));
     }
     // A fresh chat has its own startup model choice and no inherited grants.
@@ -835,9 +833,7 @@ export function App({
     activateConfig(next);
     preserveFittingHistory.current = needsResumeBudgetCheck(next.config, loaded.modelSelection);
     setSessionWriter(writer);
-    // Keep the process mode; record it on the target session so a later
-    // --resume of this file starts from what the user actually ran here.
-    warnSession(writer.appendPolicy(modeState));
+    // The process mode is kept; the session only stores the notice.
     history.current = effective;
     // A switch checkpoint already contains the current permission notice.
     if (!compacted) warnSession(writer.appendMessage(modeMessage));
@@ -1037,7 +1033,6 @@ export function App({
         history.current = effective;
         if (resumed) preserveFittingHistory.current = needsResumeBudgetCheck(config, resumed.modelSelection);
         if (sessionWriter) {
-          warnSession(sessionWriter.appendPolicy(mode));
           if (effective === original) warnSession(sessionWriter.appendMessage(permissionModeNotice(mode, permissions.sandboxPlatform)));
         }
         if (resumed && effective !== original) {

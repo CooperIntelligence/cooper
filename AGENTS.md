@@ -101,8 +101,9 @@ Design reference: `docs/tools-and-permissions.md`.
     including unsigned `reasoning_content` and encrypted or signed blocks — are
     protocol data and may be persisted so a resumed session can replay them.
     Validate their owner and anchors before replay; never send a payload to a
-    different protocol, endpoint, or model. The effective mode is persisted as a
-    `policy` record; model-visible runtime notices are persisted with
+    different protocol, endpoint, or model. The mode is never persisted or
+    restored: a resumed session is history, not authority. Model-visible
+    runtime notices are persisted with
     `Message.runtime` and filtered from user-facing views. Write a checkpoint
     after compaction so resume starts from the effective history, and repair an
     incomplete trailing tool-call group on load instead of replaying it.

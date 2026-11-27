@@ -629,7 +629,6 @@ describe("runHeadless", () => {
       role: "user",
       runtime: "permission-mode",
     });
-    expect(saved.preset).toBe("auto");
     expect(saved.messages.filter((message) => !isRuntimeNotice(message))).toEqual([
       { role: "user", content: "first" },
       ...legacyHistory,
@@ -665,7 +664,6 @@ describe("runHeadless", () => {
       `resumed session ${writer.id} (${saved.messages.length} message(s))`,
     );
     const afterSecond = loadSession(writer.file);
-    expect(afterSecond.preset).toBe("auto");
     expect(
       afterSecond.messages.filter((message) => !isRuntimeNotice(message)),
     ).toEqual([

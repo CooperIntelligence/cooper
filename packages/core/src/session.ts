@@ -4,8 +4,6 @@ import path from "node:path";
 import type { AgentEvent } from "./agent.js";
 import { cooperHome } from "./home.js";
 import { modelSelectionSchema, type ModelSelection } from "./model-selection.js";
-import { isModeName } from "./permission/mode.js";
-import type { PermissionPreset } from "./permissions.js";
 import { acquireSessionLock } from "./session-lock.js";
 import {
   lifecycleRecordSchema, messageMetaSchema, type LifecycleRecord, type MessageMeta,
@@ -85,22 +83,10 @@ export type SessionCheckpointRecord = {
   modelSelection?: ModelSelection;
 };
 
-/**
- * The permission mode in effect for this process. Kept separate from message
- * records so a resume can restore the mode without scanning runtime notices.
- * Session grants are never persisted.
- */
-export type SessionPolicyRecord = {
-  type: "policy";
-  at: string;
-  preset: PermissionPreset;
-};
-
 export type SessionRecord =
   | SessionHeader
   | SessionMessageRecord
   | SessionCheckpointRecord
-  | SessionPolicyRecord
   | LifecycleRecord
   | { type: "model-selection"; at: string; selection: ModelSelection };
 
@@ -121,8 +107,6 @@ export type LoadedSession = {
   messages: Message[];
   /** UI metadata keyed by the index in `messages`. */
   toolUi: Map<number, SessionToolUi>;
-  /** Last permission mode recorded in the session, if any. */
-  preset: PermissionPreset | null;
   modelSelection?: ModelSelection;
   /** Number of malformed rows and dropped messages repaired during load. */
   repaired: number;
@@ -226,10 +210,6 @@ function parseToolCalls(value: unknown): ToolCall[] | null {
     });
   }
   return calls;
-}
-
-function isPermissionPreset(value: unknown): value is PermissionPreset {
-  return isModeName(value);
 }
 
 function isRuntimeNoticeKind(value: unknown): value is RuntimeNoticeKind {
@@ -438,7 +418,6 @@ function repairEntries(entries: TranscriptEntry[], recover?: (
 export function loadSession(file: string): LoadedSession {
   const text = fs.readFileSync(file, "utf8");
   let header: SessionHeader | null = null;
-  let preset: PermissionPreset | null = null;
   let modelSelection: ModelSelection | undefined;
   let skipped = 0;
   let entries: TranscriptEntry[] = [];
@@ -546,8 +525,8 @@ export function loadSession(file: string): LoadedSession {
       }
 
       case "policy":
-        if (isPermissionPreset(value.preset)) preset = value.preset;
-        else skipped += 1;
+        // Legacy rows: the mode is never restored from a session, so these are
+        // ignored rather than parsed.
         break;
 
       case "session":
@@ -611,7 +590,6 @@ export function loadSession(file: string): LoadedSession {
     file,
     messages,
     toolUi,
-    preset,
     ...(modelSelection === undefined ? {} : { modelSelection }),
     repaired: skipped + repaired.dropped,
     submissions,
@@ -732,18 +710,6 @@ export class SessionWriter {
       if (this.header.version === 2) this.separateTrailingRow = true;
       return error instanceof Error ? error : new Error(String(error));
     }
-  }
-
-  /** Records the effective permission mode for this process. */
-  appendPolicy(
-    preset: PermissionPreset,
-    now: Date = new Date(),
-  ): Error | null {
-    return this.append({
-      type: "policy",
-      at: now.toISOString(),
-      preset,
-    });
   }
 
   appendMessage(

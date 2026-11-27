@@ -107,7 +107,7 @@ Auto 的 reviewer 是一次独立的 provider 调用：自己的提示词与消�
 - **桌面审批还没有“本会话允许”。** CLI 已有；桌面只有允许/拒绝。
 - **`list_dir` / `grep` 仍靠只读兜底。** 它们尚未实现 `actionOf`。
 - **沙箱只在 Linux。** Windows/macOS 的 shell 以宿主用户身份运行，reviewer 收到的隔离事实会如实写明“没有沙箱”。
-- **`auto` 作为历史名词仍出现在旧会话文件里。** 恢复会话不会恢复它；旧记录按“不迁移、不恢复”处理。
+- **模式不落盘。** 会话文件只保留对话与 runtime notice；旧 `policy` 行在加载时被忽略，`--resume` 不恢复任何模式。
 
 ## Alternatives considered
 

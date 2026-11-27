@@ -240,7 +240,6 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
   if (session) {
     const persist = durable ? persistRunRecord : warnSession;
     if (config.modelSelection) persist(session.appendModelSelection(config.modelSelection));
-    persist(session.appendPolicy(mode));
     persist(session.appendMessage(modeMessage));
     if (!durable) for (const message of userMessages) warnSession(session.appendMessage(message));
   }

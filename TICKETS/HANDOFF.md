@@ -70,9 +70,8 @@ TUI 里 `/reload` 后生效；`ask` 模式下命中的命令不再弹审批。
 9. **reviewer 是 Auto 里唯一的决策者**：独立调用；拿不准 = deny，绝不退回用户；
    只能回答 ask；拒绝给理由、放行不解释；模型由 `config.json` 的 `reviewModel` 指定。
    目前覆盖 shell / 网页 / MCP / 文件动作；拿不准即拒绝。
-10. **旧会话不迁移。** 历史文件里的 `policy: "auto"` 按“不恢复”处理（已有行为）；
-    `isModeName` 只接受当前四个模式，未知/旧值在加载时跳过。是否进一步放弃旧
-    会话格式（v1）由用户决定；在此之前不做迁移代码。
+10. **模式不落盘、不恢复。** 会话文件只存对话与 runtime notice；旧 `policy` 行在加载时
+    忽略，`--resume` 不恢复任何模式（一律从 `--mode` / 配置默认 / ask 开始）。
 
 ## 未完成
 
@@ -85,9 +84,7 @@ TUI 里 `/reload` 后生效；`ask` 模式下命中的命令不再弹审批。
 
 ### T6（宿主收口 + 文案，剩余部分）
 
-- 旧会话 `policy: "auto"` 加载时迁移到 `acceptEdits` 并提示一次；
-- `/status` 显示当前 resolver（Auto · reviewer / Ask · user）；
-- 移除 `autoAvailable` 残留（ipc/renderer/runtime 已不使用）；
+- `/status` 已显示 resolver；`autoAvailable` 已移除；模式已不落盘；
 - 桌面文案最后一轮：`Ask · Sandboxed shell` 只在沙箱确实可用时出现。
 
 ### T7（清理与文档，剩余部分）
@@ -98,7 +95,7 @@ TUI 里 `/reload` 后生效；`ask` 模式下命中的命令不再弹审批。
 
 ## 已知问题
 
-- `permissions.ts` 仍被 `session.ts`（持久化 policy）、`runtime-notice.ts`、`tool.ts` 引用，
+- `permissions.ts` 仍被 `runtime-notice.ts`、`tool.ts` 引用，
   T7 才能删；
 - `list_dir` / `grep` 没有 `actionOf`，靠只读兜底放行；
 - desktop 审批面板只有 allow / deny，还没有 session grant 按钮（runtime 传 grants 即可接入）；
