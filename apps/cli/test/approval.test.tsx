@@ -164,7 +164,6 @@ it("asks again when a command's working directory changes during approval", asyn
     fs.symlinkSync(first, linked, linkType);
     await submit("Run in linked directory", "Waiting for approval · Run command");
     expect(history()).toContain("first");
-    await press("a", "Confirm tool permission");
     fs.unlinkSync(linked);
     fs.symlinkSync(second, linked, linkType);
     await press("y", "Working directory changed. Review the updated preview.");
@@ -183,19 +182,19 @@ it("asks again when a command's working directory changes during approval", asyn
   }
 });
 
-it("retains the command grant on reload and revokes it when the shell changes", async () => {
+it("asks again after a reload because a command approval is never a standing grant", async () => {
   const fixtureApp = fixture((prompt) => [call(prompt, prompt === "command-second" ? "shell" : "run_command", {
     command: "echo cooper-approval", description: "Check shell output after approval.",
   })]);
-  const { press, submit, writeConfig } = fixtureApp;
+  const { press, submit, writeConfig, history } = fixtureApp;
   try {
     await submit("command-first", "Waiting for approval · Run command");
-    await press("a", "Confirm tool permission");
     await press("y", "Finished command-first");
     await submit("/clear", "COOPER");
     await submit("/reload", "Configuration reloaded");
-    await submit("command-second", "Finished command-second");
-    expect(fixtureApp.history()).toContain("process grant");
+    await submit("command-second", "Waiting for approval · Run command");
+    expect(history()).not.toContain("Allowed until exit");
+    await press("n", "Finished command-second");
 
     writeConfig({ shell: { kind: process.platform === "win32" ? "cmd" : "sh" } });
     await submit("/reload", "Configuration reloaded");
@@ -216,7 +215,6 @@ it("shows a long command through its redirection at the end", async () => {
     expect(fixtureApp.history()).toContain(`Purpose: ${description}`);
     await fixtureApp.press("\x1b[C", "Page 2/3");
     await fixtureApp.press("\x1b[C", "echo tail | more > result.txt");
-    await fixtureApp.press("a", "Confirm tool permission");
     await fixtureApp.press("n", "Finished Long command");
     expect(fs.existsSync(path.join(fixtureApp.root, "result.txt"))).toBe(false);
   } finally {

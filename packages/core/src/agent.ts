@@ -507,7 +507,12 @@ export async function* runAgent(
           }
         }
 
-        if (action) {
+        if (action && tool.name === "shell" && toolContext.requireShellSandbox && !toolContext.shellSandbox) {
+          // A sandboxed shell that cannot start must not fall back to the host,
+          // and there is no point asking for approval before saying so.
+          denied = true;
+          result = { content: "The shell sandbox is unavailable. No command was started.", isError: true };
+        } else if (action) {
           // New engine: tools that describe their action go through decide().
           const verdict = decide(action, actionPreset(options.permissions.preset), []);
           if (options.recoveryReadOnly && !isReadOnlyAction(action.kind)) {

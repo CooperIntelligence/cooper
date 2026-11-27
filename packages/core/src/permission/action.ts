@@ -1,5 +1,6 @@
 import path from "node:path";
 import { contain, type CanonicalRoots, type Containment } from "./contain.js";
+import type { ShellAnalysis } from "./shell.js";
 
 export type ActionKind = "fs.read" | "fs.write" | "exec" | "net" | "mcp" | "skill.read" | "mcp.read";
 
@@ -27,7 +28,7 @@ export type Action = FileAction | ExecAction | NetAction | McpAction | SkillActi
 
 export type ToolAction =
   | { kind: "fs.read" | "fs.write"; path: string }
-  | { kind: "exec"; command: string; cwd?: string }
+  | { kind: "exec"; command: string; cwd?: string; analysis?: ShellAnalysis }
   | { kind: "net"; url: string }
   | { kind: "mcp"; server: string; tool: string }
   | SkillAction
@@ -50,14 +51,14 @@ export function fileAction(
 export function execAction(
   command: string,
   cwd: string,
-  analysis: { analyzable: boolean; segments: readonly string[] },
+  analysis: ShellAnalysis | { analyzable: boolean; segments: readonly string[] },
 ): ExecAction {
   return {
     kind: "exec",
     command,
     cwd,
     analyzable: analysis.analyzable,
-    segments: [...analysis.segments],
+    segments: "segments" in analysis ? [...analysis.segments] : [],
   };
 }
 
@@ -75,7 +76,8 @@ export async function resolveAction(input: ToolAction, roots: CanonicalRoots): P
     case "fs.write":
       return fileAction(input.kind, await contain(roots, input.path));
     case "exec":
-      return execAction(input.command, input.cwd ?? roots.workspace, { analyzable: false, segments: [] });
+      return execAction(input.command, input.cwd ?? roots.workspace,
+        input.analysis ?? { analyzable: false, segments: [] });
     case "net":
       return netAction(input.url);
     case "mcp":

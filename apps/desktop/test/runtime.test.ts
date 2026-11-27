@@ -263,29 +263,37 @@ it("shows the shell description with the command before approval", async () => {
   }
 });
 
-it("offers AUTO only with a sandbox and does not restore AUTO from a session", async () => {
+it("asks before a command in auto mode even when the shell sandbox is available", async () => {
   expect(runtime.getState()).toMatchObject({ mode: "ask", autoAvailable: false });
   expect(() => runtime.setMode("auto")).toThrow("Auto requires the Cooper shell sandbox");
 
   await runtime.dispose();
   testTool = createRunCommandTool({ kind: "powershell", executable: process.execPath });
   const sandbox = vi.fn<ShellSandbox>().mockResolvedValue({ kind: "exited", code: 0, stdout: "isolated output", stderr: "" });
-  runtime = new DesktopRuntime((event) => events.push(event), new DraftStore(draftDirectory), home, undefined, sandbox);
+  let resolveApproval!: (event: Extract<DesktopEvent, { type: "approval" }>) => void;
+  const asked = new Promise<Extract<DesktopEvent, { type: "approval" }>>((resolve) => {
+    resolveApproval = resolve;
+  });
+  runtime = new DesktopRuntime((event) => {
+    events.push(event);
+    if (event.type === "approval") resolveApproval(event);
+  }, new DraftStore(draftDirectory), home, undefined, sandbox);
   await expect(runtime.openWorkspace(root)).resolves.toMatchObject({ mode: "ask", autoAvailable: true });
   expect(runtime.setMode("auto").mode).toBe("auto");
 
   replies = [{ content: "", toolCalls: [{ id: "command", name: "shell",
     arguments: '{"command":"Write-Output \'hello\'","description":"Print a marker"}' }] }, done];
-  const state = await runtime.send("Print a marker");
-  const canonicalRoot = await realpath(root);
-  expect(sandbox).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ root: canonicalRoot, cwd: canonicalRoot }),
-    expect.any(AbortSignal));
-  expect(events.some(({ type }) => type === "approval")).toBe(false);
+  const sending = runtime.send("Print a marker");
+  const pending = await asked;
+  expect(pending.title).toBe("Run command");
+  expect(events.some(({ type }) => type === "approval")).toBe(true);
+  runtime.approve(pending.id, false);
+  await sending;
+  expect(sandbox).not.toHaveBeenCalled();
   expect(requests[1]?.messages).toContainEqual(expect.objectContaining({
-    role: "tool", toolCallId: "command", content: expect.stringContaining("isolated output"),
+    role: "tool", toolCallId: "command", content: expect.stringContaining("Permission denied"),
   }));
-  expect(state.mode).toBe("auto");
-  expect(runtime.newChat(state.sessionId!).mode).toBe("ask");
+  expect(runtime.newChat(runtime.getState()!.sessionId!).mode).toBe("ask");
 });
 
 it("exposes a running approved tool until its matching result is written", async () => {

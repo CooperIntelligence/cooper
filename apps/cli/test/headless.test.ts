@@ -315,40 +315,38 @@ describe("runHeadless", () => {
     expect(out.text).toBe("Done.\n");
   });
 
-  it.each(["available", "missing", "failed"] as const)("uses the AUTO shell sandbox when it is %s", async (state) => {
-    const root = await realpath(await makeWorkspace());
-    const cwd = path.join(root, "nested");
-    await mkdir(cwd);
-    const sandbox = vi.fn<ShellSandbox>().mockResolvedValue({ kind: "exited", code: 0, stdout: "from sandbox", stderr: "" });
-    if (state === "failed") sandbox.mockRejectedValue(new Error("Sandbox startup failed"));
-    const requests: ChatRequest[] = [];
-    const provider: Provider = {
-      async *stream(request) {
-        requests.push({ ...request, messages: [...request.messages] });
-        yield { type: "done", finishReason: null, message: requests.length === 1 ? {
-          content: "", toolCalls: [{ id: "command", name: "run_command",
-            arguments: JSON.stringify({ command: "Write-Output 'hello'", description: "Print a marker", cwd: "nested" }) }],
-        } : { content: "Done.", toolCalls: [] } };
-      },
-    };
-    const code = await runHeadless({
-      config: { ...config, shell: { kind: "powershell", executable: process.execPath } }, root,
-      mode: "auto", shellSandbox: state === "missing" ? undefined : sandbox, provider,
-      prompt: "Print a marker", instructions: noInstructions, showReasoning: false, out: collector(), err: collector(),
-    });
+  it.each(["available", "missing", "failed"] as const)(
+    "denies a shell command in auto mode instead of using the sandbox when it is %s",
+    async (state) => {
+      const root = await realpath(await makeWorkspace());
+      const cwd = path.join(root, "nested");
+      await mkdir(cwd);
+      const sandbox = vi.fn<ShellSandbox>().mockResolvedValue({ kind: "exited", code: 0, stdout: "from sandbox", stderr: "" });
+      if (state === "failed") sandbox.mockRejectedValue(new Error("Sandbox startup failed"));
+      const requests: ChatRequest[] = [];
+      const provider: Provider = {
+        async *stream(request) {
+          requests.push({ ...request, messages: [...request.messages] });
+          yield { type: "done", finishReason: null, message: requests.length === 1 ? {
+            content: "", toolCalls: [{ id: "command", name: "run_command",
+              arguments: JSON.stringify({ command: "Write-Output 'hello'", description: "Print a marker", cwd: "nested" }) }],
+          } : { content: "Done.", toolCalls: [] } };
+        },
+      };
+      const code = await runHeadless({
+        config: { ...config, shell: { kind: "powershell", executable: process.execPath } }, root,
+        mode: "auto", shellSandbox: state === "missing" ? undefined : sandbox, provider,
+        prompt: "Print a marker", instructions: noInstructions, showReasoning: false, out: collector(), err: collector(),
+      });
 
-    expect(code).toBe(0);
-    if (state !== "missing") {
-      expect(sandbox).toHaveBeenCalledExactlyOnceWith({
-        root, cwd, kind: "powershell", executable: process.execPath, timeoutMs: 120_000,
-        args: expect.arrayContaining(["-NoProfile", "-Command"]),
-      }, undefined);
-    }
-    const expected = { available: "from sandbox", missing: "No command was started", failed: "Sandbox startup failed" }[state];
-    expect(requests[1]?.messages).toContainEqual(expect.objectContaining({
-      role: "tool", toolCallId: "command", content: expect.stringContaining(expected),
-    }));
-  });
+      expect(code).toBe(0);
+      expect(sandbox).not.toHaveBeenCalled();
+      expect(requests[1]?.messages).toContainEqual(expect.objectContaining({
+        role: "tool", toolCallId: "command",
+        content: expect.stringMatching(/no interactive approver|shell sandbox is unavailable/),
+      }));
+    },
+  );
 
   it("denies approval-gated tools in ask mode and keeps going", async () => {
     const root = await makeWorkspace();
@@ -375,42 +373,6 @@ describe("runHeadless", () => {
     expect(err.text).toContain("⊘");
     expect(out.text).toBe("I could not write the file.\n");
     await expect(readFile(path.join(root, "hello.txt"), "utf8")).rejects.toThrow();
-  });
-
-  it.each([
-    ['{"decision":"allow","reason":"Local build"}', true],
-    ['{"decision":"deny","reason":"Outside scope"}', false],
-    ["not JSON", false],
-  ] as const)("reviews a Linux Auto shell separately before dispatch: %s", async (verdict, executes) => {
-    const root = await realpath(await makeWorkspace());
-    const sandbox = vi.fn<ShellSandbox>().mockResolvedValue({ kind: "exited", code: 0, stdout: "confined", stderr: "" });
-    const requests: ChatRequest[] = [];
-    const provider: Provider = {
-      async *stream(request) {
-        requests.push({ ...request, messages: [...request.messages] });
-        if (requests.length === 2) {
-          expect(request.tools).toEqual([]);
-          expect(request.messages).toHaveLength(2);
-          expect(request.messages[1]?.content).toContain("Print a marker");
-          yield { type: "done", finishReason: "stop", message: { content: verdict, toolCalls: [] } };
-          return;
-        }
-        yield { type: "done", finishReason: "stop", message: requests.length === 1 ? {
-          content: "", toolCalls: [{ id: "command", name: "run_command",
-            arguments: JSON.stringify({ command: "echo hello", description: "Print a marker" }) }],
-        } : { content: "Done.", toolCalls: [] } };
-      },
-    };
-    await runHeadless({
-      config: { ...config, shell: { kind: "bash", executable: process.execPath } }, root,
-      mode: "auto", sandboxPlatform: "linux", shellSandbox: sandbox, provider,
-      prompt: "Print a marker", instructions: noInstructions, showReasoning: false, out: collector(), err: collector(),
-    });
-    expect(requests).toHaveLength(3);
-    expect(sandbox).toHaveBeenCalledTimes(executes ? 1 : 0);
-    expect(requests[2]?.messages).toContainEqual(expect.objectContaining({
-      role: "tool", toolCallId: "command", content: expect.stringContaining(executes ? "confined" : "Permission denied"),
-    }));
   });
 
   it("denies approval-gated tools in plan mode", async () => {
