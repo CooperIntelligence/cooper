@@ -74,9 +74,9 @@ Rules:
 | T5a-3 | Rule loader, host wiring, rules take effect | done |
 | T5b-1 | Session grants in memory; approval shows "allow for this session" | done |
 | T5b-2 | Headless flags, banner, exit code 2 | pending |
-| T5 | Headless contract: `--allow`, `--allow-exec`, `--review` | pending |
-| T6 | Host wiring: remove platform branches in entry points | pending |
-| T7 | Docs, delete `auto`, archive the superseded note | pending |
+| T5c | Ask resolver: reviewer for `ask`, default off, `--review` / `/review` | proposed |
+| T6 | Host wiring: remove `auto`, migrate sessions, repair the copy | pending |
+| T7 | Docs, delete `permissions.ts` (keep `shell-review.ts`), archive notes | pending |
 
 ## Known environment notes
 

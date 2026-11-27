@@ -16,7 +16,7 @@ const MODE_TEXT: Record<PermissionPreset, string> = {
     "Do not retry a denied call.",
   auto:
     "Permission mode is now auto. This supersedes earlier runtime notices.\n" +
-    "Tool calls skip interactive approval. The built-in shell requires an available sandbox. " +
+    "Workspace file edits are accepted without approval. Commands and web requests still require approval. " +
     "Do not retry a denied action through another tool.",
 };
 
@@ -30,9 +30,9 @@ export function permissionModeNotice(preset: PermissionPreset, platform?: ShellS
   const content = platform && preset !== "plan"
     ? `Permission mode is now ${preset}. This supersedes earlier runtime notices.\n` +
       (preset === "ask" ? "Gated calls require user approval. " :
-        "Routine workspace edits can proceed; shell requires separate review. Sensitive edits and other gated tools require the user. ") +
-      "Shell commands run in MXC Bubblewrap. Outbound access requires a workspace grant from the user's configuration. " +
-      "The project and private per-call temp are writable. Check computed paths before deletes. " +
+        "Workspace file edits can proceed; shell commands still require approval. ") +
+      "Shell commands run inside the platform sandbox. Outbound access requires a workspace grant from the user's configuration. " +
+      "The project and a private per-call temp are writable. Check computed paths before deletes. " +
       "Do not retry a denied action through another tool."
     : MODE_TEXT[preset];
   return {

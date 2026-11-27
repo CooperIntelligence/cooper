@@ -47,41 +47,50 @@ TUI 里 `/reload` 后生效；`ask` 模式下命中的命令不再弹审批。
 
 ## 已定的决策
 
-1. **三个问题**：能不能（`contain`/上限）、说过吗（规则）、问不问（预设）。
-2. **预设**：`plan / manual / acceptEdits / dontAsk`；没有 `auto`。
+1. **三个问题 + 一个回答者**：能不能（`contain`/上限）、说过吗（规则）、问不问（预设）、
+   问的时候谁答（resolver：人 / reviewer / 没人）。
+2. **预设**：`plan / manual / acceptEdits / dontAsk`；没有 `auto` 预设。
+   `auto` 原来的功能不是预设，而是“ask 的回答者”——它以 reviewer 的形式回来（T5c），
+   不再混进预设表。
 3. **floor 绝对**：`.git`、`.cooper`、`.env*`、`AGENTS.md` 只能被加严。
 4. **shell 无内外之分**：分段器是匹配辅助，不是边界；不可分析就不让规则放行。
 5. **规则三层**（`TICKETS/T5.md`）：
    - 用户 `~/.cooper/config.json` 的 `permissions`：allow/ask/deny；
-   - 本地 `<ws>/.cooper/permissions.local.json`：allow/ask/deny，"总是允许"写这里；
+   - 本地 `<ws>/.cooper/permissions.local.json`：allow/ask/deny（手写，不再由审批写入）；
    - 项目 `<ws>/.cooper/permissions.json`：**只能 ask/deny**，allow 在加载时丢弃；
    - 合并顺序 user → local → project（last match wins，项目层永远能加严）；
    - 规则文件写错 = 启动失败，不静默跳过。
-6. **"总是允许"**：`proposedRules` 由工具的 action 推导，界面原样展示，确认后追加到 local 文件；
-   exec 每条可分析段各一条规则，不可分析则不提议。
-7. **headless**：`dontAsk` + `--allow` / `--allow-exec`，ask 一律 deny，退出码 2，启动横幅列出规则。
-8. **批准只认 approver**：动作类工具不再看 `PermissionPolicy.interactive`。
-9. **没有“总是允许”**：审批只有一次、本会话、拒绝；session grant 只存内存、精确匹配、
+6. **没有“总是允许”**：审批只有一次、本会话、拒绝；session grant 只存内存、精确匹配、
    `/clear` 与 `/resume` 清空、进程退出即失效，绝不写会话文件（resume 不恢复）。
+7. **headless**：`dontAsk` + `--allow` / `--allow-exec`，ask 一律 deny，退出码 2，
+   启动横幅列出规则；`--review` 安装 reviewer（T5c）。
+8. **批准只认 approver**：动作类工具不再看 `PermissionPolicy.interactive`。
+9. **reviewer 只能回答 ask**：独立调用、三态、默认关闭、可审计；不能覆盖 deny/floor/上限。
 
 ## 未完成
 
 ### T5b-2（headless 契约）
 
 - `--allow <glob>`、`--allow-exec <pattern>` 生成 `prompt` 来源的规则；
-- 退出码 2、stderr 启动横幅列出预设与全部生效规则；
-- `--review` 继续不做。
+- 退出码 2、stderr 启动横幅列出预设、resolver 与全部生效规则。
 
-### T6（宿主收口）
+### T5c（ask resolver / reviewer）
+
+- `RunAgentOptions` 增加 resolver 接口；只在 `ask` 且无 grant 时调用；
+- 复用 `shell-review.ts` 作为第一个 reviewer（独立调用、三态、默认关闭、可审计）；
+- headless `--review`、TUI `/review on|off`、`/status` 显示状态。
+
+### T6（宿主收口 + 文案）
 
 - `args.ts` / `index.tsx` / `app.tsx` / `runtime.ts` 去掉 `auto` 的平台与沙箱分支；
-- `runtime-notice.ts` 的 `MODE_TEXT` 改成四个新预设；
-- `system-prompt.ts` 按预设 + 隔离事实描述权限；
-- 会话里持久化的 `policy: "auto"` 迁移到 `acceptEdits`。
+- 用户可见名：Plan / Ask / Accept edits（`auto` 预设名从界面与参数退出）；
+- 桌面 `index.html` 的 `Auto · Sandboxed shell` 选项、`renderer.ts`/`main.ts`/`commands.ts` 的文案；
+- 会话里持久化的 `policy: "auto"` 迁移到 `acceptEdits`；
+- `/status` 增加 resolver 与 grant 状态的统一展示。
 
 ### T7（清理与文档）
 
-- 删 `permissions.ts`、`shell-review.ts`；
+- 删 `permissions.ts`；**保留** `shell-review.ts`（T5c 的 reviewer 实现）；
 - 重写 `AGENTS.md` 硬规则、删迁移横幅；
 - 文档/帮助去 `auto`；
 - `proposed/architecture/2026-11-26-permission-action-model.md` 转 implemented，
@@ -91,7 +100,7 @@ TUI 里 `/reload` 后生效；`ask` 模式下命中的命令不再弹审批。
 
 - `permissions.ts` 仍被 `session.ts`（持久化 policy）、`runtime-notice.ts`、`tool.ts` 引用，
   T7 才能删；
-- `shell-review.ts` 已无调用者，随 T7 删除；
+- `shell-review.ts` 目前无调用者，但**不删**，T5c 会把它接成 reviewer；
 - `list_dir` / `grep` 没有 `actionOf`，靠只读兜底放行；
 - desktop 审批面板只有 allow / deny，还没有 session grant 按钮（runtime 传 grants 即可接入）；
 - Codex 的 `npx` 在 PowerShell 里被 AuthorizationManager 拦截，Codex 会自动改走 `cmd.exe`。
@@ -99,11 +108,10 @@ TUI 里 `/reload` 后生效；`ask` 模式下命中的命令不再弹审批。
 ## 待复议的设计点
 
 1. 不可分析的命令是否允许“字面整条”allow 规则？（Windows 上 `$env:X`、`> out.txt` 现在永远每次都问）
-2. 本地规则文件放 `<ws>/.cooper/permissions.local.json` 是否合适，还是放用户目录按工作区哈希？
-   （现在“总是允许”已取消，本地文件只用于手写规则，优先级下降。）
-3. 是否需要 `--review` / `/permissions` UI。
+2. 本地规则文件的必要性：现在没有“总是允许”，它只用于手写规则，是否还值得保留这一层？
+3. `/permissions` 查看 UI 是否要做。
 
 ## 下一句话
 
-> 先按 HANDOFF 的示例试用规则与 session grant；下一步是 T5b-2（headless flags），
-> 或按用户指定先做 T6。
+> 设计以 `docs/tools-and-permissions.md` 为准（已加入 ask resolver）。
+> 下一步二选一：T5b-2（headless flags）或 T5c（reviewer resolver）。

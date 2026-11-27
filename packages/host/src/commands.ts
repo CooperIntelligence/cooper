@@ -28,7 +28,7 @@ export const BUILTIN_COMMANDS = [
     name: "auto",
     aliases: [],
     usage: "/auto",
-    description: "use automatic approval rules and require a sandbox for shell",
+    description: "accept workspace edits automatically; commands and web requests still ask",
   },
   {
     name: "clear",

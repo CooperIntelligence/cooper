@@ -131,8 +131,8 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 
   if (mode === "ask") {
     err.write(
-      "ask mode has no interactive approver in --print: writes, commands, and web requests will be denied.\n" +
-        "Pass --mode auto to let Cooper change files and run commands.\n",
+      "ask mode has no interactive approver in --print: anything not allowed by a rule is denied.\n" +
+        "Add rules under \"permissions\" in config.json to allow specific actions.\n",
     );
   } else if (mode === "plan") {
     err.write("plan mode: writes, commands, and web requests will be denied.\n");
