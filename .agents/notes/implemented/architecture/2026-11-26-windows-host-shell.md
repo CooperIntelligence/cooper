@@ -10,7 +10,7 @@ Windows 的 MXC ProcessContainer 让命令查找、运行时权限和应用包�
 
 Windows CLI 和 Desktop 的交互 `Ask` 经用户批准后，以当前 Windows 用户权限启动宿主命令。原生安装包提供 PowerShell 7，缺少随包解释器时使用宿主 shell。Windows 提供 `Plan` 和 `Ask`。Linux 继续由 MXC Bubblewrap 执行沙箱命令。
 
-本决策替代 Windows MXC 执行路径及其审批策略。 [原沙箱设计](2026-11-21-auto-shell-sandbox.md) · [原执行与审批设计](2026-11-22-windows-agent-execution-policy.md)
+本决策替代 Windows MXC 执行路径及其审批策略。 [原沙箱设计](../../archived/architecture/2026-11-21-auto-shell-sandbox.md) · [原执行与审批设计](../../archived/architecture/2026-11-22-windows-agent-execution-policy.md)
 
 ## Alternatives considered
 

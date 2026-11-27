@@ -14,6 +14,8 @@ Put bounded skill metadata after the permission rules in the system prompt. The 
 
 A skill is task guidance. Its metadata carries no authority to approve commands or writes, and selecting a skill does not execute its scripts. Commands still use the same shell and PermissionPolicy as any other request. The resource reader checks real paths within the selected skill directory, including for user skills outside the workspace. [Workspace real-path containment](../bug-fix/2026-11-11-workspace-real-path-containment.md)
 
+技能的发现与同名优先级由 [Skill Scope Identity](../architecture/2026-11-26-skill-scope-identity.md) 修订：身份变为 `scope:name`，跨 scope 同名报歧义。本节其余决定（专用只读工具、`allowed-tools` 不构成授权、skill 不执行脚本）继续有效。
+
 ## Alternatives considered
 
 **Include every skill body in the system prompt.** This consumes context on unrelated turns and exposes more repository-authored instructions to every request.

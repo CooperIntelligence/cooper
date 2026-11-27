@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ToolAction } from "../permission/action.js";
 import type { ToolCapability } from "../permissions.js";
 import type { ToolSpec } from "../types.js";
 import type { ShellSandbox } from "./shell-sandbox.js";
@@ -67,6 +68,7 @@ export type Tool<S extends z.ZodType = z.ZodType> = {
    * policy treats missing capabilities as dangerous (fail closed).
    */
   capabilities: readonly ToolCapability[];
+  actionOf?(input: z.infer<S>): ToolAction;
   /** Short, human-readable description of a call, shown in approvals and the UI. */
   summarize?(input: z.infer<S>): string;
   /**

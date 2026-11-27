@@ -10,6 +10,8 @@ Linux 的交互 Ask 原先直接启动宿主 shell，Auto 则要求一个尚未�
 
 Linux 通过 MXC 的 Bubblewrap 后端执行 shell。Linux 使用系统命名空间及 MXC 的 seccomp 过滤实现隔离，复用发行版现有工具链，采用私有临时目录与用户级、精确匹配工作区的出站配置。来自模型的命令和参数不决定出站范围。Windows 使用独立的 [宿主执行策略](2026-11-26-windows-host-shell.md)。
 
+在新模型中，Linux 沙箱是可选后端：存在时提供 `sandboxed` 预设；没有沙箱时 shell 只能逐次询问，不能自动放行。见 [Permission Action Model](../../proposed/architecture/2026-11-26-permission-action-model.md)。
+
 ## Alternatives considered
 
 **直接拼装 Bubblewrap 命令。** 这样可减少 SDK 依赖，但要自行处理命名空间、联网转发、挂载冲突和取消，涉及两套独立进程生命周期。

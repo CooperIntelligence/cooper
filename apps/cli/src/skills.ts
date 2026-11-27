@@ -1,4 +1,4 @@
-import { createSkillTool, skillActivation, type Message, type SkillCatalog } from "@cooper/core";
+import { createSkillTool, skillActivation, skillRef, type Message, type SkillCatalog } from "@cooper/core";
 import { visiblePreviewText } from "./preview.js";
 
 export async function resolveSkillPrompt(prompt: string, catalog?: SkillCatalog): Promise<{
@@ -16,8 +16,12 @@ export async function resolveSkillPrompt(prompt: string, catalog?: SkillCatalog)
 }
 
 export function formatSkills(catalog?: SkillCatalog): string {
-  const lines = Array.from(catalog?.skills.values() ?? [], ({ name, scope, description }) =>
-    name + " (" + scope + ") · " + description.replace(/\s+/g, " "));
+  const skills = catalog ? [...catalog.skills.values()] : [];
+  const lines = catalog
+    ? skills.map((skill) =>
+      skillRef(skill, catalog) + " (" + skill.scope + " · " + skill.source + ") · " +
+      skill.description.replace(/\s+/g, " "))
+    : [];
   return visiblePreviewText([
     lines.length ? "Skills · use /skill <name> [request]" : "No skills discovered.",
     ...lines,

@@ -81,9 +81,6 @@ it("keeps both approvals visible for two writes in one model response", async ()
     stdin.write("\r");
     await setImmediate();
     expect(fs.existsSync(path.join(root, "first.txt"))).toBe(false);
-    await press("a", "Confirm tool permission");
-    expect(fs.existsSync(path.join(root, "first.txt"))).toBe(false);
-    await press("\x1b", "Page 4/4");
     stdin.write("y");
     const second = await approvalFor("second.txt");
     stdin.write("n");

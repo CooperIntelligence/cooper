@@ -123,7 +123,7 @@ it.runIf(process.platform === "win32")("updates the typed character without repa
   }
 });
 
-it("discards an outdated approval and its pending process grant", async () => {
+it("discards an outdated approval when the file changes", async () => {
   const fixtureApp = fixture(() => [
     call("call_first", "edit", { path: "first.txt", old_string: "old", new_string: "new" }),
     call("call_second", "edit", { path: "second.txt", old_string: "old", new_string: "new" }),
@@ -135,7 +135,6 @@ it("discards an outdated approval and its pending process grant", async () => {
   fs.writeFileSync(second, "old\n");
   try {
     await submit("Edit both files", "first.txt · +1 −1");
-    await press("a", "Confirm tool permission");
     fs.writeFileSync(first, "new heading\nold at a different location\n");
     await press("y", "File changed. Review the updated preview.");
     expect(fs.readFileSync(first, "utf8")).toBe("new heading\nold at a different location\n");
@@ -184,17 +183,12 @@ it("asks again when a command's working directory changes during approval", asyn
   }
 });
 
-it("retains tool grants on reload and revokes only the command grant when the shell changes", async () => {
-  const fixtureApp = fixture((prompt) => [prompt.startsWith("write")
-    ? call(prompt, "write", { path: `${prompt}.txt`, content: "written\n" })
-    : call(prompt, prompt === "command-second" ? "shell" : "run_command", {
-      command: "echo cooper-approval", description: "Check shell output after approval.",
-    })]);
-  const { root, press, submit, writeConfig } = fixtureApp;
+it("retains the command grant on reload and revokes it when the shell changes", async () => {
+  const fixtureApp = fixture((prompt) => [call(prompt, prompt === "command-second" ? "shell" : "run_command", {
+    command: "echo cooper-approval", description: "Check shell output after approval.",
+  })]);
+  const { press, submit, writeConfig } = fixtureApp;
   try {
-    await submit("write-first", "Waiting for approval · Create file");
-    await press("a", "Confirm tool permission");
-    await press("y", "Finished write-first");
     await submit("command-first", "Waiting for approval · Run command");
     await press("a", "Confirm tool permission");
     await press("y", "Finished command-first");
@@ -207,8 +201,6 @@ it("retains tool grants on reload and revokes only the command grant when the sh
     await submit("/reload", "Configuration reloaded");
     await submit("command-third", "Waiting for approval · Run command");
     await press("n", "Finished command-third");
-    await submit("write-second", "Finished write-second");
-    expect(fs.readFileSync(path.join(root, "write-second.txt"), "utf8")).toBe("written\n");
   } finally {
     await fixtureApp.close();
   }

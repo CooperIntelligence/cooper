@@ -249,6 +249,9 @@ export const readFileTool: Tool<typeof readFileSchema> = {
     "Follow the offsets in the result to continue a partial read, including column_offset for a long line.",
   inputSchema: readFileSchema,
   capabilities: ["read"],
+  actionOf(input) {
+    return { kind: "fs.read", path: input.path };
+  },
   summarize(input) {
     const from = input.offset ? ` from line ${input.offset + 1}` : "";
     if (input.column_offset !== undefined) {
@@ -496,6 +499,9 @@ export const writeFileTool: Tool<typeof writeFileSchema> = {
     "Create or overwrite a workspace file with the given content. Parent directories are created automatically. Prefer edit for small changes to existing files.",
   inputSchema: writeFileSchema,
   capabilities: ["write"],
+  actionOf(input) {
+    return { kind: "fs.write", path: input.path };
+  },
   summarize(input) {
     const lines = input.content.split(/\r?\n/);
     const preview = lines.slice(0, 3).join("\n");
@@ -633,6 +639,9 @@ export const editFileTool: Tool<typeof editFileSchema> = {
     "Replace text in an existing workspace file. old_string must match exactly except for LF/CRLF and be unique unless replace_all is true. Prefer this over write for targeted changes.",
   inputSchema: editFileSchema,
   capabilities: ["write"],
+  actionOf(input) {
+    return { kind: "fs.write", path: input.path };
+  },
   summarize(input) {
     const flag = input.replace_all ? " (all occurrences)" : "";
     return [

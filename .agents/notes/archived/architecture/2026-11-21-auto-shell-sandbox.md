@@ -1,6 +1,7 @@
 # Agent Note: Windows AUTO Shell Sandbox
 
 Status: implemented
+Archived: 2026-11-26
 
 ## Problem
 

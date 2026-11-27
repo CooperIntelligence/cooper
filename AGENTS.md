@@ -1,5 +1,14 @@
 # Cooper — Agent Guidelines
 
+> **Permission rewrite in progress (started 2026-11-27).**
+> `packages/core/src/permissions.ts` is being replaced by
+> `packages/core/src/permission/` (`contain`, `action`, `rules`, `preset`,
+> `floor`, `decide`). Until the migration completes, the permission clauses in
+> hard rules 8, 10, 11, 14, 16, 17 and 18 below are suspended; follow
+> `TICKETS/README.md` instead. Do not add new `capabilities`, `plan/ask/auto`
+> mode branches, or new `PermissionPolicy` dependencies. Remove this block when
+> T7 lands.
+
 ## Stack
 
 - TypeScript, Node.js 22.12.0+, npm workspaces

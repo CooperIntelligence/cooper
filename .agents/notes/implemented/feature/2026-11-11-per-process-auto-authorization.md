@@ -18,6 +18,8 @@ Status: implemented
 本决定接续 [Runtime-Switchable Permission Modes](2026-11-09-runtime-permission-modes.md)
 的恢复约定，收紧新进程可采用的授权来源。
 
+文件工具已不再使用进程级授权，改由规则文件承担；`auto` 预设本身在 [Permission Action Model](../../proposed/architecture/2026-11-26-permission-action-model.md) 中退役。
+
 ## Alternatives considered
 
 **继续接受 `COOPER_MODE=auto`。** 环境变量适合脚本，但进程可能从外层环境

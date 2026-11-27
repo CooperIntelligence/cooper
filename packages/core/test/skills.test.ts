@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, symlink, unlink, writeFile } from "node:fs/promises
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { discoverSkills, readSkill } from "../src/skills.js";
+import { discoverSkills, readSkill, resolveSkill, skillActivation, skillRef } from "../src/skills.js";
 import { createSkillTool } from "../src/tools/skill.js";
 
 let base: string;
@@ -38,16 +38,20 @@ it("discovers native and shared skills, applies precedence, and keeps malformed 
   await addSkill(root, ".cooper/skills", "wrong", "---\nname: other\ndescription: Mismatch\n---\nWrong");
 
   const catalog = await discoverSkills(root, home);
-  expect([...catalog.skills.keys()]).toEqual(["review", "format"]);
-  expect(catalog.skills.get("review")).toMatchObject({ scope: "project", description: "Review code for correctness." });
-  expect(catalog.skills.get("format")).toMatchObject({ scope: "user" });
+  expect([...catalog.skills.keys()]).toEqual(["project:review", "user:review", "user:format"]);
+  expect(catalog.skills.get("project:review")).toMatchObject({
+    scope: "project",
+    source: "cooper",
+    description: "Review code for correctness.",
+  });
+  expect(catalog.skills.get("user:format")).toMatchObject({ scope: "user", source: "agents" });
   expect(catalog.warnings).toHaveLength(4);
   expect(JSON.stringify([...catalog.skills.values()])).not.toContain("Original body");
 
   await writeFile(path.join(project, "SKILL.md"), "---\nname: review\ndescription: Updated\n---\nLatest body");
   const tool = createSkillTool(catalog);
   expect(tool.capabilities).toEqual(["read"]);
-  const result = await tool.execute({ name: "review" }, { root });
+  const result = await tool.execute({ name: "project:review" }, { root });
   expect(JSON.parse(result.content)).toMatchObject({ name: "review", instructions: "Latest body" });
 });
 
@@ -77,8 +81,48 @@ it("rejects a discovered directory link retargeted to another skill", async () =
   await writeFile(path.join(aliasTarget, "SKILL.md"), "---\nname: alias\ndescription: Alias\n---\nOriginal alias");
   await symlink(aliasTarget, alias, linkType);
   const catalog = await discoverSkills(root, home);
-  expect(catalog.skills.has("alias")).toBe(true);
+  expect(catalog.skills.has("project:alias")).toBe(true);
   await unlink(alias);
   await symlink(target, alias, linkType);
   await expect(readSkill(catalog, "alias")).rejects.toThrow(/location changed/);
+});
+
+it("keeps project and user skills with the same name and requires a scope", async () => {
+  await addSkill(root, ".cooper/skills", "deploy", "---\nname: deploy\ndescription: Project deploy\n---\nProject body");
+  await addSkill(home, ".cooper/skills", "deploy", "---\nname: deploy\ndescription: User deploy\n---\nUser body");
+  const catalog = await discoverSkills(root, home);
+  expect([...catalog.skills.keys()]).toEqual(["project:deploy", "user:deploy"]);
+
+  const project = catalog.skills.get("project:deploy")!;
+  expect(skillRef(project, catalog)).toBe("project:deploy");
+  expect(() => resolveSkill(catalog, "deploy")).toThrow(/ambiguous: project:deploy, user:deploy/);
+  expect(resolveSkill(catalog, "user:deploy").scope).toBe("user");
+  expect(JSON.parse(await readSkill(catalog, "project:deploy"))).toMatchObject({ instructions: "Project body" });
+  expect(JSON.parse(await readSkill(catalog, "user:deploy"))).toMatchObject({ instructions: "User body" });
+
+  const activation = await skillActivation(catalog, "user:deploy");
+  expect(activation).toMatchObject({ runtime: "skill" });
+  expect(JSON.parse((activation.content.split("\n")[1] ?? ""))).toMatchObject({
+    ref: "user:deploy",
+    scope: "user",
+    source: "cooper",
+  });
+});
+
+it("lets the Cooper directory shadow the shared directory inside one scope", async () => {
+  await addSkill(root, ".cooper/skills", "deploy", "---\nname: deploy\ndescription: Cooper deploy\n---\nCooper body");
+  await addSkill(root, ".agents/skills", "deploy", "---\nname: deploy\ndescription: Agents deploy\n---\nAgents body");
+  const catalog = await discoverSkills(root, home);
+  expect([...catalog.skills.keys()]).toEqual(["project:deploy"]);
+  expect(catalog.skills.get("project:deploy")).toMatchObject({ source: "cooper" });
+  expect(catalog.warnings.join("\n")).toMatch(/\.agents.*shadowed by/);
+  expect(resolveSkill(catalog, "deploy").source).toBe("cooper");
+});
+
+it("scans once when the workspace is the home directory", async () => {
+  await addSkill(root, ".cooper/skills", "deploy", "---\nname: deploy\ndescription: Only deploy\n---\nBody");
+  const catalog = await discoverSkills(root, root);
+  expect([...catalog.skills.keys()]).toEqual(["project:deploy"]);
+  expect(catalog.warnings).toHaveLength(0);
+  expect(resolveSkill(catalog, "deploy").scope).toBe("project");
 });

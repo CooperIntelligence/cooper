@@ -24,6 +24,8 @@ Status: implemented
 
 工具授权随进程结束而失效，在同一进程切换对话或重载相同 shell 时继续有效。成功应用配置后，如果实际 shell 类型或可执行文件路径发生变化，只撤销 `shell` 的授权，因为相同命令在不同 shell 中可能有不同效果。`PermissionPolicy` 执行权限规则，`plan` 和无交互的 `ask` 拒绝受管控工具。[运行时权限模式](2026-11-09-runtime-permission-modes.md) · [进程级自动授权](2026-11-11-per-process-auto-authorization.md) · [命令 shell](2026-11-11-configurable-command-shell.md) · [配置重载](2026-11-12-reload-user-config.md)
 
+文件工具已不再提供进程级授权（请求携带 `allowProcessGrant: false`），常驻授权改由规则文件承担；shell 等仍走旧路径的工具在迁移完成前按本节执行。见 [Permission Action Model](../../proposed/architecture/2026-11-26-permission-action-model.md)。
+
 ### 让终端历史还原用户决定
 
 终端历史分别记录手动批准与执行结果，沿用进程授权的调用在结果行标注来源，拒绝只留一条记录。审批决定的可回看范围由终端滚动历史决定，会话继续保存工具结果。

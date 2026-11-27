@@ -1,0 +1,141 @@
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { runAgent, type AgentEvent, type ApprovalRequest } from "../src/agent.js";
+import { PermissionPolicy, type ApprovalOutcome, type PermissionPreset } from "../src/permissions.js";
+import type { ChatRequest, Provider } from "../src/provider/types.js";
+import { readFileTool, writeFileTool } from "../src/tools/fs.js";
+import type { Tool } from "../src/tools/tool.js";
+import type { Message, ToolCall } from "../src/types.js";
+
+let base = "";
+let root = "";
+
+beforeAll(async () => {
+  base = await fs.mkdtemp(path.join(os.tmpdir(), "cooper-agent-actions-"));
+  root = path.join(base, "ws");
+  await fs.mkdir(path.join(root, ".git"), { recursive: true });
+  await fs.writeFile(path.join(root, ".git", "config"), "original");
+  await fs.writeFile(path.join(root, ".env"), "SECRET=1");
+  await fs.writeFile(path.join(base, "outside.txt"), "outside");
+});
+
+afterAll(async () => {
+  await fs.rm(base, { recursive: true, force: true }).catch(() => undefined);
+});
+
+function providerFor(call: ToolCall): Provider {
+  let turn = 0;
+  return {
+    async *stream(request: ChatRequest) {
+      void request;
+      turn += 1;
+      yield {
+        type: "done",
+        finishReason: "stop",
+        message: turn === 1
+          ? { content: "", toolCalls: [call] }
+          : { content: "done", toolCalls: [] },
+      };
+    },
+  };
+}
+
+const call = (name: string, args: unknown): ToolCall => ({
+  id: "call-1",
+  name,
+  arguments: JSON.stringify(args),
+});
+
+async function run(
+  tool: Tool,
+  input: unknown,
+  preset: PermissionPreset,
+  approve?: (request: ApprovalRequest) => ApprovalOutcome,
+): Promise<AgentEvent[]> {
+  const events: AgentEvent[] = [];
+  const messages: Message[] = [{ role: "user", content: "go" }];
+  for await (const event of runAgent({
+    provider: providerFor(call(tool.name, input)),
+    model: "test-model",
+    tools: [tool],
+    messages,
+    context: { root },
+    permissions: new PermissionPolicy({ preset, interactive: true }),
+    ...(approve === undefined ? {} : { approve }),
+  })) {
+    events.push(event);
+  }
+  return events;
+}
+
+const toolEnd = (events: AgentEvent[]) => {
+  const event = events.find((entry) => entry.type === "tool-end");
+  if (event?.type !== "tool-end") throw new Error("no tool-end event");
+  return event;
+};
+
+describe("file actions through decide()", () => {
+  it("writes without approval in auto (acceptEdits)", async () => {
+    const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "allow");
+    const events = await run(writeFileTool, { path: "ok.txt", content: "hello" }, "auto", approve);
+    expect(approve).not.toHaveBeenCalled();
+    expect(await fs.readFile(path.join(root, "ok.txt"), "utf8")).toBe("hello");
+    expect(toolEnd(events).denied).toBe(false);
+  });
+
+  it("asks before a write in ask mode and offers no process grant", async () => {
+    const approve = vi.fn((request: ApprovalRequest): ApprovalOutcome => {
+      expect(request.allowProcessGrant).toBe(false);
+      return "allow";
+    });
+    await run(writeFileTool, { path: "asked.txt", content: "yes" }, "ask", approve);
+    expect(approve).toHaveBeenCalledTimes(1);
+    expect(await fs.readFile(path.join(root, "asked.txt"), "utf8")).toBe("yes");
+  });
+
+  it("does not write when the approver denies", async () => {
+    const events = await run(writeFileTool, { path: "denied.txt", content: "no" }, "ask", () => "deny");
+    await expect(fs.readFile(path.join(root, "denied.txt"), "utf8")).rejects.toThrow();
+    expect(toolEnd(events).denied).toBe(true);
+  });
+
+  it("denies writes in plan without asking", async () => {
+    const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "allow");
+    const events = await run(writeFileTool, { path: "plan.txt", content: "no" }, "plan", approve);
+    expect(approve).not.toHaveBeenCalled();
+    await expect(fs.readFile(path.join(root, "plan.txt"), "utf8")).rejects.toThrow();
+    expect(toolEnd(events).denied).toBe(true);
+  });
+
+  it("denies a write into .git through the floor", async () => {
+    const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "allow");
+    const events = await run(writeFileTool, { path: ".git/config", content: "hacked" }, "auto", approve);
+    expect(approve).not.toHaveBeenCalled();
+    expect(await fs.readFile(path.join(root, ".git", "config"), "utf8")).toBe("original");
+    expect(toolEnd(events).denied).toBe(true);
+  });
+
+  it("denies a write outside the workspace", async () => {
+    const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "allow");
+    const outside = path.join("..", "outside.txt");
+    const events = await run(writeFileTool, { path: outside, content: "hacked" }, "auto", approve);
+    expect(approve).not.toHaveBeenCalled();
+    expect(await fs.readFile(path.join(base, "outside.txt"), "utf8")).toBe("outside");
+    expect(toolEnd(events).denied).toBe(true);
+  });
+
+  it("asks before reading .env", async () => {
+    const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "allow");
+    const events = await run(readFileTool, { path: ".env" }, "ask", approve);
+    expect(approve).toHaveBeenCalledTimes(1);
+    expect(toolEnd(events).result.content).toContain("SECRET");
+  });
+
+  it("rejects an allow-session outcome because file actions do not grant processes", async () => {
+    const events = await run(writeFileTool, { path: "granted.txt", content: "no" }, "ask", () => "allow-session");
+    await expect(fs.readFile(path.join(root, "granted.txt"), "utf8")).rejects.toThrow();
+    expect(toolEnd(events).denied).toBe(true);
+  });
+});

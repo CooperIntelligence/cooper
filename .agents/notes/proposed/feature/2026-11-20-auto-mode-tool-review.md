@@ -37,6 +37,10 @@ Linux shell 沙箱为单次调用分配专用临时目录，命令退出后回�
 
 `--mode auto` 和交互模式切换继续由用户显式启用，恢复会话继续按现有规则处理。版本说明明确已存在的 `--mode auto` 从全放行变为逐调用判断，列出脚本在无头模式收到拒绝时的处理方式。TUI、headless 和 Desktop 由同一个 Core 决策入口执行；宿主提供审核请求的 Provider 和人工审批能力。模式通知继续追加到会话，保留现行的前缀缓存行为。[进程级自动授权](../../implemented/feature/2026-11-11-per-process-auto-authorization.md)
 
+## Supersession
+
+`auto` 预设已退役，审核器不再作为独立模式，只作为 `ask` 动作的可选实现。本提案中与逐调用审核、证据组织、两阶段筛查相关的部分仍然适用；预设与平台矩阵部分由 [Permission Action Model](../architecture/2026-11-26-permission-action-model.md) 取代。
+
 ## Alternatives considered
 
 **全放行或只靠命令前缀。** 全放行让每个命令继承用户系统权限。按前缀批准也难以理解脚本入口、复合命令以及本轮用户的限制。窄范围的程序判断适合已知效果的调用，其他调用需要审核实际动作。

@@ -32,8 +32,13 @@ import {
   supportsProcessGrant,
   type ApprovalOutcome,
   type PermissionPolicy,
+  type PermissionPreset,
   type ToolCapability,
 } from "./permissions.js";
+import { resolveAction } from "./permission/action.js";
+import { makeRoots, type CanonicalRoots } from "./permission/contain.js";
+import { decide, type Decision } from "./permission/decide.js";
+import { PRESETS, type Preset } from "./permission/preset.js";
 
 export type ApprovalRequest = {
   call: ToolCall;
@@ -149,6 +154,23 @@ function policyDeniedMessage(policy: PermissionPolicy): string {
   return NO_APPROVER_MESSAGE;
 }
 
+/** Temporary bridge from the old preset enum to the new preset table. */
+function actionPreset(preset: PermissionPreset): Preset {
+  if (preset === "plan") return PRESETS.plan;
+  if (preset === "auto") return PRESETS.acceptEdits;
+  return PRESETS.manual;
+}
+
+function actionDeniedMessage(verdict: Decision): string {
+  if (verdict.by === "ceiling") {
+    return `Permission denied: the path is outside the workspace, or this preset does not allow the action. ${NO_RETRY}`;
+  }
+  if (verdict.by === "floor") {
+    return `Permission denied by a protected-path rule. ${NO_RETRY}`;
+  }
+  return `Permission denied. ${NO_RETRY}`;
+}
+
 const CONTEXT_ERROR_PATTERN =
   /context.{0,24}(length|window)|maximum context|prompt is too long|reduce the length|too many tokens|exceeds the maximum/i;
 
@@ -255,6 +277,15 @@ export async function* runAgent(
     for (const alias of tool.aliases ?? []) {
       if (!toolsByName.has(alias)) toolsByName.set(alias, tool);
     }
+  }
+
+  // Containment needs canonical roots once per run. If they cannot be
+  // resolved, tools that describe an action fall back to the legacy policy.
+  let roots: CanonicalRoots | undefined;
+  try {
+    roots = await makeRoots({ workspace: context.root });
+  } catch {
+    roots = undefined;
   }
 
   const contextConfig =
@@ -464,76 +495,124 @@ export async function* runAgent(
           isError: true,
         };
       } else {
-        const decision = options.permissions.decide(tool);
-        const needsDecision = decision === "prompt" || decision === "review-shell" || decision === "check-edit";
+        const action = tool.actionOf && roots
+          ? await resolveAction(tool.actionOf(input), roots)
+          : undefined;
 
-        if (options.recoveryReadOnly && needsApproval(tool.capabilities)) {
-          denied = true;
-          result = { content: "This continuation is a read-only recovery check. Report what you can verify and ask the user how to proceed.", isError: true };
-        } else if (decision === "deny") {
-          denied = true;
-          result = {
-            content: policyDeniedMessage(options.permissions),
-            isError: true,
-          };
-        } else if (tool.name === "shell" && toolContext.requireShellSandbox && !toolContext.shellSandbox) {
-          denied = true;
-          result = { content: "The shell sandbox is unavailable. No command was started.", isError: true };
-        } else if (needsDecision && (decision !== "prompt" || options.approve)) {
-          let denialReason: string | undefined;
-          const decideCall = async (request: ApprovalRequest): Promise<ApprovalOutcome> => {
-            const platform = options.permissions.sandboxPlatform;
-            if (decision === "check-edit" && platform && await ordinaryWorkspaceEdit(request, toolContext.root)) return "allow";
-            if (decision === "review-shell" && platform) {
-              const verdict = await reviewShellCommand(provider, model, request, messages, {
-                workspace: toolContext.root,
-                network: toolContext.shellNetwork === true,
-              }, toolContext.signal);
-              if (verdict.decision === "allow") return "allow";
-              denialReason = verdict.reason;
-              if (verdict.decision === "deny") return "deny";
-              request = { ...request, reviewReason: verdict.reason };
-            }
-            if (options.approve) {
-              denialReason = undefined;
-              return options.approve(request);
-            }
-            denialReason ??= "This action requires interactive approval.";
-            return "deny";
-          };
-          const response = await requestToolApproval(decideCall, tool, {
-            call, toolName: tool.name, summary, input, capabilities: tool.capabilities,
-            allowProcessGrant: options.permissions.preset === "ask",
-          }, toolContext);
-          if (options.beforeTool) toolContext.signal?.throwIfAborted();
-          if ("error" in response) {
-            denied = response.denied === true;
-            result = { content: `Error: ${response.error}`, isError: true };
-          } else {
-            const { outcome } = response;
-            approvedPreview = response.preview;
-            if (outcome === "deny") {
+        if (action) {
+          // New engine: tools that describe their action go through decide().
+          const verdict = decide(action, actionPreset(options.permissions.preset), []);
+          if (options.recoveryReadOnly && action.kind !== "fs.read") {
+            denied = true;
+            result = { content: "This continuation is a read-only recovery check. Report what you can verify and ask the user how to proceed.", isError: true };
+          } else if (verdict.effect === "deny") {
+            denied = true;
+            result = { content: actionDeniedMessage(verdict), isError: true };
+          } else if (verdict.effect === "ask") {
+            const approver = options.approve;
+            if (approver) {
+              const response = await requestToolApproval(
+                (request) => approver(request),
+                tool,
+                {
+                  call, toolName: tool.name, summary, input, capabilities: tool.capabilities,
+                  allowProcessGrant: false,
+                },
+                toolContext,
+              );
+              if (options.beforeTool) toolContext.signal?.throwIfAborted();
+              if ("error" in response) {
+                denied = response.denied === true;
+                result = { content: `Error: ${response.error}`, isError: true };
+              } else {
+                approvedPreview = response.preview;
+                if (response.outcome !== "allow") {
+                  denied = true;
+                  approval = "user-denied";
+                  result = { content: USER_DENIED_MESSAGE, isError: true };
+                }
+                yield { type: "tool-approval", call, summary, outcome: response.outcome };
+              }
+            } else {
               denied = true;
-              approval = denialReason === undefined ? "user-denied" : undefined;
-              result = { content: denialReason === undefined ? USER_DENIED_MESSAGE :
-                `Permission denied. ${denialReason} ${NO_RETRY}`, isError: true };
-            } else if (outcome === "allow-session") {
-              options.permissions.grantSession(tool.name);
+              result = { content: NO_APPROVER_MESSAGE, isError: true };
             }
-            yield { type: "tool-approval", call, summary, outcome };
           }
-        } else if (decision === "prompt") {
-          denied = true;
-          result = { content: NO_APPROVER_MESSAGE, isError: true };
-        } else if (
-          options.permissions.preset === "ask" && needsApproval(tool.capabilities) &&
-          options.permissions.isSessionAllowed(tool.name)
-        ) {
-          approval = "process-grant";
+        } else {
+          // Legacy path until every tool describes its action (T5).
+          const decision = options.permissions.decide(tool);
+          const needsDecision = decision === "prompt" || decision === "review-shell" || decision === "check-edit";
+
+          if (options.recoveryReadOnly && needsApproval(tool.capabilities)) {
+            denied = true;
+            result = { content: "This continuation is a read-only recovery check. Report what you can verify and ask the user how to proceed.", isError: true };
+          } else if (decision === "deny") {
+            denied = true;
+            result = {
+              content: policyDeniedMessage(options.permissions),
+              isError: true,
+            };
+          } else if (tool.name === "shell" && toolContext.requireShellSandbox && !toolContext.shellSandbox) {
+            denied = true;
+            result = { content: "The shell sandbox is unavailable. No command was started.", isError: true };
+          } else if (needsDecision && (decision !== "prompt" || options.approve)) {
+            let denialReason: string | undefined;
+            const decideCall = async (request: ApprovalRequest): Promise<ApprovalOutcome> => {
+              const platform = options.permissions.sandboxPlatform;
+              if (decision === "check-edit" && platform && await ordinaryWorkspaceEdit(request, toolContext.root)) return "allow";
+              if (decision === "review-shell" && platform) {
+                const verdict = await reviewShellCommand(provider, model, request, messages, {
+                  workspace: toolContext.root,
+                  network: toolContext.shellNetwork === true,
+                }, toolContext.signal);
+                if (verdict.decision === "allow") return "allow";
+                denialReason = verdict.reason;
+                if (verdict.decision === "deny") return "deny";
+                request = { ...request, reviewReason: verdict.reason };
+              }
+              if (options.approve) {
+                denialReason = undefined;
+                return options.approve(request);
+              }
+              denialReason ??= "This action requires interactive approval.";
+              return "deny";
+            };
+            const response = await requestToolApproval(decideCall, tool, {
+              call, toolName: tool.name, summary, input, capabilities: tool.capabilities,
+              allowProcessGrant: options.permissions.preset === "ask",
+            }, toolContext);
+            if (options.beforeTool) toolContext.signal?.throwIfAborted();
+            if ("error" in response) {
+              denied = response.denied === true;
+              result = { content: `Error: ${response.error}`, isError: true };
+            } else {
+              const { outcome } = response;
+              approvedPreview = response.preview;
+              if (outcome === "deny") {
+                denied = true;
+                approval = denialReason === undefined ? "user-denied" : undefined;
+                result = { content: denialReason === undefined ? USER_DENIED_MESSAGE :
+                  `Permission denied. ${denialReason} ${NO_RETRY}`, isError: true };
+              } else if (outcome === "allow-session") {
+                options.permissions.grantSession(tool.name);
+              }
+              yield { type: "tool-approval", call, summary, outcome };
+            }
+          } else if (decision === "prompt") {
+            denied = true;
+            result = { content: NO_APPROVER_MESSAGE, isError: true };
+          } else if (
+            options.permissions.preset === "ask" && needsApproval(tool.capabilities) &&
+            options.permissions.isSessionAllowed(tool.name)
+          ) {
+            approval = "process-grant";
+          }
         }
 
         if (result === undefined) {
-          if (options.permissions.sandboxPlatform && (tool.name === "write" || tool.name === "edit")) {
+          const sandboxWrite = options.permissions.sandboxPlatform !== undefined &&
+            (action ? action.kind === "fs.write" : tool.name === "write" || tool.name === "edit");
+          if (sandboxWrite) {
             try {
               await resolveSandboxProjectRoot(toolContext.root);
             } catch (error) {

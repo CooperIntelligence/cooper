@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { InstructionSource, PermissionPolicy, SkillCatalog } from "@cooper/core";
+import { skillRef, type InstructionSource, type PermissionPolicy, type SkillCatalog } from "@cooper/core";
 
 /** Short label for the startup banner: relative to the workspace when inside it. */
 export function describeInstructions(
@@ -55,8 +55,11 @@ export function buildSystemPrompt(options: {
   if (options.skills && options.skills.skills.size > 0) {
     const catalog: string[] = [];
     let remaining = 16_000;
-    for (const { name, description } of options.skills.skills.values()) {
-      const entry = JSON.stringify({ name, description });
+    for (const skill of options.skills.skills.values()) {
+      const entry = JSON.stringify({
+        name: skillRef(skill, options.skills),
+        description: skill.description,
+      });
       if (entry.length + 1 > remaining) break;
       remaining -= entry.length + 1;
       catalog.push(entry);
