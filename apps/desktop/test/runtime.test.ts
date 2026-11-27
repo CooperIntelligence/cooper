@@ -304,6 +304,7 @@ it("exposes a running approved tool until its matching result is written", async
   testTool = {
     name: "slow_task", description: "A controlled test tool", capabilities: ["execute"],
     inputSchema: runCommandTool.inputSchema, summarize: () => "Run slow task",
+    actionOf: () => ({ kind: "exec", command: "slow task" }),
     async execute() {
       entered();
       await released;

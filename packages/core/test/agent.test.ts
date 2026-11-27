@@ -304,6 +304,7 @@ function makeDangerTool(onExecute: () => void): Tool<typeof dangerSchema> {
     description: "Dangerous tool.",
     inputSchema: dangerSchema,
     capabilities: ["write"],
+    actionOf: () => ({ kind: "fs.write", path: "a.txt" }),
     summarize(input) {
       return `danger ${input.value}`;
     },
@@ -683,39 +684,47 @@ describe("tool approval", () => {
     expect(executed).toBe(false);
     const end = events.find((event) => event.type === "tool-end");
     expect(end?.type === "tool-end" ? end.denied : false).toBe(true);
-    expect(messages[2]?.content).toMatch(/plan mode is read-only/);
+    expect(messages[2]?.content).toMatch(/does not allow the action/);
   });
 
-  it("remembers allow-session for the rest of the process", async () => {
+  it("denies a tool that cannot describe its action", async () => {
     let executed = 0;
     let approvals = 0;
     const messages: Message[] = [{ role: "user", content: "go" }];
-    const permissions = new PermissionPolicy({
-      preset: "ask",
-      interactive: true,
-    });
+    const events: AgentEvent[] = [];
 
-    for await (const _event of runAgent({
+    for await (const event of runAgent({
       provider: new TwoCallProvider(),
       model: "test-model",
-      tools: [
-        makeDangerTool(() => {
+      tools: [{
+        name: "danger",
+        description: "Dangerous tool without an action.",
+        inputSchema: dangerSchema,
+        capabilities: ["execute"],
+        async execute() {
           executed += 1;
-        }),
-      ],
+          return { content: "ran" };
+        },
+      }],
       messages,
       context: { root: process.cwd() },
-      permissions,
+      permissions: new PermissionPolicy({ preset: "ask", interactive: true }),
       approve: () => {
         approvals += 1;
-        return "allow-session";
+        return "allow";
       },
     })) {
-      // Drain.
+      events.push(event);
     }
 
-    expect(executed).toBe(2);
-    expect(approvals).toBe(1);
-    expect(permissions.isSessionAllowed("danger")).toBe(true);
+    expect(executed).toBe(0);
+    expect(approvals).toBe(0);
+    const ends = events.filter((event) => event.type === "tool-end");
+    expect(ends).toHaveLength(2);
+    for (const end of ends) {
+      if (end.type !== "tool-end") continue;
+      expect(end.denied).toBe(true);
+      expect(end.result.content).toMatch(/does not describe its permission action/);
+    }
   });
 });
