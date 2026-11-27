@@ -1309,9 +1309,10 @@ export function App({
         rules: permissionRules.current,
         grants: grants.current,
         resolveAsk: permissions.preset === "auto"
-          ? createShellReviewer(provider, config.model, {
+          ? createShellReviewer(provider, config.reviewModel ?? config.model, {
             workspace: root,
             network: linuxWorkspaceNetwork(root, config.linuxNetworkWorkspaces),
+            isolation: shellSandbox ? "the platform shell sandbox" : "none",
           })
           : undefined,
         contextBudget: config.context,
@@ -1364,7 +1365,9 @@ export function App({
           }
 
           case "tool-approval": {
-            const label = event.outcome === "deny" ? "Denied"
+            const denial = event.review?.decision === "deny" ? event.review.reason : undefined;
+            const label = event.outcome === "deny"
+              ? (denial ? `Denied · ${denial}` : "Denied")
               : event.outcome === "allow-session" ? "Allowed for this session" : "Allowed once";
             const lines = event.summary.split(/\r?\n/);
             const action = event.call.name === runCommandTool.name ? lines[1] ?? lines[0] : lines[0];

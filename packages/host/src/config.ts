@@ -55,6 +55,8 @@ export type Config = Required<ConnectionSettings> & {
   shell: CommandShell;
   /** Raw permission rules from config.json; parsed by @cooper/core when loaded. */
   permissions: readonly unknown[];
+  /** Model used to answer Auto approvals; falls back to `model`. */
+  reviewModel?: string;
   linuxNetworkWorkspaces?: readonly string[];
   webSearch: WebSearchConfig;
   sources: Partial<Record<ConfigKey, ConfigSource>>;
@@ -252,6 +254,7 @@ export function resolveConfig(
     defaultMode: settings?.mode,
     shell: options.windowsShell ?? resolveCommandShell(settings?.shell),
     permissions: settings?.permissions ?? [],
+    reviewModel: settings?.reviewModel,
     linuxNetworkWorkspaces: settings?.linuxNetworkWorkspaces,
     webSearch,
     sources: {

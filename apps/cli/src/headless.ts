@@ -292,9 +292,10 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
       permissions,
       rules,
       resolveAsk: mode === "auto"
-        ? createShellReviewer(provider, config.model, {
+        ? createShellReviewer(provider, config.reviewModel ?? config.model, {
           workspace: root,
           network: linuxWorkspaceNetwork(root, config.linuxNetworkWorkspaces),
+          isolation: options.shellSandbox ? "the platform shell sandbox" : "none",
         })
         : undefined,
       contextBudget: config.context,

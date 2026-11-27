@@ -231,12 +231,16 @@ async function requestToolApproval(
         review = await resolve({ ...request, preview, previewChanged });
       } catch {
         context.signal?.throwIfAborted();
-        review = { decision: "ask", reason: "The automatic reviewer failed." };
+        review = { decision: "deny", reason: "The automatic reviewer failed." };
       }
       context.signal?.throwIfAborted();
       if (review.decision === "allow") return { outcome: "allow", preview, review };
-      if (review.decision === "deny") return { outcome: "deny", review };
-      request = { ...request, reviewReason: review.reason };
+      // The reviewer is the decision maker in Auto: uncertainty is a denial,
+      // never another prompt to the user.
+      const denial: AskReview = review.decision === "deny"
+        ? review
+        : { decision: "deny", reason: review.reason };
+      return { outcome: "deny", review: denial };
     }
 
     let outcome: ApprovalOutcome;
@@ -540,12 +544,17 @@ export async function* runAgent(
             // Approved earlier in this conversation; the grant is memory only.
           } else if (verdict.effect === "ask") {
             const approver = options.approve;
-            const reviewer = MODES[options.permissions.preset].resolver === "reviewer"
-              ? options.resolveAsk
-              : undefined;
-            if (approver || reviewer) {
+            const resolverKind = MODES[options.permissions.preset].resolver;
+            const reviewer = resolverKind === "reviewer" ? options.resolveAsk : undefined;
+            if (resolverKind === "reviewer" && reviewer === undefined) {
+              denied = true;
+              result = {
+                content: `Permission denied: Auto mode needs a configured reviewer, so the action was not run. ${NO_RETRY}`,
+                isError: true,
+              };
+            } else if (reviewer || approver) {
               const response = await requestToolApproval(
-                approver ?? (() => "deny" as const),
+                reviewer ? (() => "deny" as const) : approver!,
                 tool,
                 {
                   call, toolName: tool.name, summary, input, capabilities: tool.capabilities,
@@ -573,8 +582,17 @@ export async function* runAgent(
                   options.grants?.grant(action);
                 } else if (response.outcome !== "allow") {
                   denied = true;
-                  approval = approver ? "user-denied" : undefined;
-                  result = { content: approver ? USER_DENIED_MESSAGE : NO_APPROVER_MESSAGE, isError: true };
+                  if (reviewer) {
+                    result = {
+                      content: `Permission denied by the automatic reviewer${
+                        response.review?.reason ? `: ${response.review.reason}` : ""
+                      }. ${NO_RETRY}`,
+                      isError: true,
+                    };
+                  } else {
+                    approval = "user-denied";
+                    result = { content: USER_DENIED_MESSAGE, isError: true };
+                  }
                 }
                 yield {
                   type: "tool-approval", call, summary, outcome: response.outcome,

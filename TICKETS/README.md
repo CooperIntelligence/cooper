@@ -74,7 +74,8 @@ Rules:
 | T5a-3 | Rule loader, host wiring, rules take effect | done |
 | T5b-1 | Session grants in memory; approval shows "allow for this session" | done |
 | T5b-2 | Headless flags, banner, exit code 2 | pending |
-| T5c | Ask resolver carried by the Auto mode (reviewer, default off) | proposed |
+| T5c | Ask resolver carried by the Auto mode (reviewer, default off) | done |
+| T5c-2 | Extend the reviewer to `net` and `mcp` asks | pending |
 | T6 | Host wiring: remove `auto`, migrate sessions, repair the copy | pending |
 | T7 | Docs, delete `permissions.ts` (keep `shell-review.ts`), archive notes | pending |
 

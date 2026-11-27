@@ -33,6 +33,8 @@ const settingsSchema = z.object({
   model: z.string().trim().min(1).optional(),
   baseURL: z.string().trim().min(1).optional(),
   apiKey: z.string().trim().min(1).optional(),
+  /** Model that answers Auto's approvals; defaults to `model`. */
+  reviewModel: z.string().trim().min(1).optional(),
   maxOutputTokens: z.number().int().positive().optional(),
   showReasoning: z.boolean().optional(),
   mode: z.enum(["plan", "ask", "acceptEdits"]).optional(),
@@ -62,6 +64,7 @@ const KNOWN_SHAPE: Record<string, string[] | true> = {
   model: true,
   baseURL: true,
   apiKey: true,
+  reviewModel: true,
   maxOutputTokens: true,
   showReasoning: true,
   mode: true,

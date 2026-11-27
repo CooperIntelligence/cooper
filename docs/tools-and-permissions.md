@@ -176,10 +176,11 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 reviewer 的约束：
 
 - **独立调用**：单独的提示词与消息历史，只看动作、资源、预览和摘要，看不到当前对话“想做什么”。提案的模型不能给自己批假条。
-- **三态**：拿不准就返回 `ask`，交回人类；不允许默认放行。
+- **它是 Auto 里唯一的决策者**：拿不准就是拒绝。reviewer 可以返回 `ask`，但 Auto 把它当作 `deny`，绝不把问题退回给用户——否则 Auto 就没有解决“别一条条点”的问题。
 - **只能回答 ask**：deny、floor、上限都在它之前，它不能复活一个被拒绝的动作。
-- **只随 Auto 出现**：用户选 Auto 就是在启动它；默认模式不是 Auto，`--resume` 也不恢复 Auto。没有 `/review` 之类的第二开关，避免“模式对了但审查没开”的半状态。
-- **可审计**：每次 reviewer 的 allow / deny 都记录“哪条动作、什么理由、哪个模型”，并出现在本轮记录里。
+- **只随 Auto 出现**：用户选 Auto 就是在启动它；默认模式不是 Auto，`--resume` 也不恢复 Auto。
+- **拒绝要给理由，放行不用解释**：拒绝原因会写进工具结果并显示在界面上；允许只是允许，不要求 reviewer 解释“为什么可以”。
+- **审查模型可指定**：`config.json` 的 `reviewModel`，缺省等于当前对话模型。将来如果训练出专用的 auto-review 模型，这里就是接入点。
 
 与另外两层的关系：
 
@@ -194,9 +195,9 @@ reviewer 的约束：
 shell 没有“工作区内/外”之分——没有沙箱时，任何命令都以宿主用户身份运行。所以：
 
 - [`analyzeShell()`](../packages/core/src/permission/shell.ts) 把命令切成若干简单命令；它只是**匹配辅助**，不是安全边界。
-- 遇到 `$()`、反引号、`${}`、重定向、子 shell、`eval`、解释器、`cd`/`export` 等状态改变、`find -exec`、PowerShell 的 `@`/反引号/`--%`、cmd 的 `%`/`!`/`^` 等，返回 `analyzable: false`，整条命令每次都问，且**不能被规则放行**。
+- 遇到 `$()`、反引号、`${}`、重定向、子 shell、`eval`、解释器、`cd`/`export` 等状态改变、`find -exec`、PowerShell 的 `@`/反引号/`--%`、cmd 的 `%`/`!`/`^` 等，返回 `analyzable: false`：规则不能放行，但 **Auto 的 reviewer 仍然可以**——这正是 Auto 存在的意义，reviewer 承担了“看不懂也要做决定”的责任。
 - 可分析的命令按段匹配规则，取最严的一段。
-- 沙箱（Linux bwrap）只影响“批准之后命令在哪里跑”，不影响“要不要问”；沙箱不可用时在提问之前就拒绝，绝不回退到宿主。
+- 沙箱目前只接了 Linux（MXC Bubblewrap）；Windows 与 macOS 暂无。沙箱只影响“批准之后命令在哪里跑”，不影响“要不要问”；沙箱不可用时在提问之前就拒绝，绝不回退到宿主。reviewer 收到的隔离事实也按此生成，不会在 Windows 上声称有沙箱。
 
 ## skill 与 MCP
 
@@ -227,4 +228,4 @@ shell 没有“工作区内/外”之分——没有沙箱时，任何命令都�
 - headless 的 `--allow` / `--allow-exec` / 退出码 2 / 横幅（T5b-2）；
 - desktop 审批面板还没有“本会话允许”按钮（runtime 传 `grants` 即可接入）；
 - `list_dir` / `grep` 尚未实现 `actionOf`，靠只读兜底放行；
-- reviewer 目前只审 shell；其他动作在 Auto 下会退回人工（无头则拒绝）。
+- reviewer 目前只审 shell；Auto 下 `net` / `mcp` 的 `ask` 会被直接拒绝（不让给用户）。扩展 reviewer 覆盖范围是下一步（T5c-2）。

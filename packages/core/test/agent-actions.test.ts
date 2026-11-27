@@ -289,12 +289,13 @@ describe("ask resolver", () => {
     expect(toolEnd(events).result.content).toContain("Permission denied");
   });
 
-  it("falls back to the user when the reviewer is unsure", async () => {
+  it("treats reviewer uncertainty as a denial, not a user prompt", async () => {
     const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "allow");
     const resolveAsk: AskResolver = async () => ({ decision: "ask", reason: "ambiguous" });
     const events = await run(gitTool, {}, "auto", approve, undefined, undefined, resolveAsk);
-    expect(approve).toHaveBeenCalledTimes(1);
-    expect(toolEnd(events).denied).toBe(false);
+    expect(approve).not.toHaveBeenCalled();
+    expect(toolEnd(events).denied).toBe(true);
+    expect(toolEnd(events).result.content).toContain("denied by the automatic reviewer");
   });
 
   it("is not consulted in Ask mode", async () => {

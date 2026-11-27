@@ -260,7 +260,7 @@ describe("network tool approval", () => {
     { preset: "ask", interactive: true, outcome: "deny", prompts: 2, executions: 0 },
     { preset: "ask", interactive: true, outcome: "allow-session", prompts: 2, executions: 0 },
     { preset: "ask", interactive: true, outcome: "allow", prompts: 2, executions: 2 },
-    { preset: "auto", interactive: false, outcome: "deny", prompts: 2, executions: 0 },
+    { preset: "auto", interactive: false, outcome: "deny", prompts: 0, executions: 0 },
   ] as const)("enforces $preset/$interactive/$outcome in the agent loop", async ({ preset, interactive, outcome, prompts, executions }) => {
     const permissions = new PermissionPolicy({ preset, interactive });
     permissions.grantSession("web_fetch");

@@ -510,9 +510,10 @@ export class DesktopRuntime {
           shellNetwork: linuxWorkspaceNetwork(workspace.root, chat.config.linuxNetworkWorkspaces) }, permissions: chat.permissions,
         rules: permissionRules.rules,
         resolveAsk: chat.permissions.preset === "auto"
-          ? createShellReviewer(chat.provider, chat.config.model, {
+          ? createShellReviewer(chat.provider, chat.config.reviewModel ?? chat.config.model, {
             workspace: workspace.root,
             network: linuxWorkspaceNetwork(workspace.root, chat.config.linuxNetworkWorkspaces),
+            isolation: this.shellSandbox ? "the platform shell sandbox" : "none",
           })
           : undefined,
         contextBudget: chat.config.context, signal,

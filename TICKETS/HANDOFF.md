@@ -44,6 +44,8 @@ TUI 里 `/reload` 后生效；`ask` 模式下命中的命令不再弹审批。
 | T5a-1 | `RunAgentOptions.rules`；`RuleSource` 增加 `local`；exec `git status *` 也匹配 `git status` |
 | T5a-2 | `permission/config.ts`：规则文件解析与合并，项目层 allow 被丢弃并告警 |
 | T5a-3 | `permission/files.ts` 三层加载；host 读 config；CLI/desktop 透传；规则真正生效 |
+| T5b-1 | SessionGrant：本会话精确授权，内存，`/status` 可见 |
+| T5c | 四模式 `permission/mode.ts`；Auto 的 reviewer；`resolveAsk`；`reviewModel` |
 
 ## 已定的决策
 
@@ -65,7 +67,9 @@ TUI 里 `/reload` 后生效；`ask` 模式下命中的命令不再弹审批。
 7. **headless**：`dontAsk` + `--allow` / `--allow-exec`，ask 一律 deny，退出码 2，
    启动横幅列出规则；`--mode auto` 启用 reviewer（T5c）。
 8. **批准只认 approver**：动作类工具不再看 `PermissionPolicy.interactive`。
-9. **reviewer 只能回答 ask**：独立调用、三态、默认关闭、可审计；不能覆盖 deny/floor/上限。
+9. **reviewer 是 Auto 里唯一的决策者**：独立调用；拿不准 = deny，绝不退回用户；
+   只能回答 ask；拒绝给理由、放行不解释；模型由 `config.json` 的 `reviewModel` 指定。
+   目前只审 shell，`net`/`mcp` 的 ask 在 Auto 下直接拒绝（T5c-2 扩展）。
 
 ## 未完成
 
@@ -74,19 +78,14 @@ TUI 里 `/reload` 后生效；`ask` 模式下命中的命令不再弹审批。
 - `--allow <glob>`、`--allow-exec <pattern>` 生成 `prompt` 来源的规则；
 - 退出码 2、stderr 启动横幅列出预设、resolver 与全部生效规则。
 
-### T5c（ask resolver / reviewer）
+### T5c（ask resolver / reviewer）— 已完成（shell）见已完成表
 
-- `RunAgentOptions` 增加 resolver 接口；只在 `ask` 且无 grant 时调用；
-- 复用 `shell-review.ts` 作为第一个 reviewer（独立调用、三态、默认关闭、可审计）；
-- resolver 由模式携带：Auto = `acceptEdits` + reviewer；没有单独的 `/review` 开关；
+### T6（宿主收口 + 文案，剩余部分）
 
-### T6（宿主收口 + 文案）
-
-- `args.ts` / `index.tsx` / `app.tsx` / `runtime.ts` 去掉 `auto` 的平台与沙箱分支；
-- 用户可见名：Plan / Ask / Accept edits（`auto` 预设名从界面与参数退出）；
-- 桌面 `index.html` 的 `Auto · Sandboxed shell` 选项、`renderer.ts`/`main.ts`/`commands.ts` 的文案；
-- 会话里持久化的 `policy: "auto"` 迁移到 `acceptEdits`；
-- `/status` 增加 resolver 与 grant 状态的统一展示。
+- 旧会话 `policy: "auto"` 加载时迁移到 `acceptEdits` 并提示一次；
+- `/status` 显示当前 resolver（Auto · reviewer / Ask · user）；
+- 移除 `autoAvailable` 残留（ipc/renderer/runtime 已不使用）；
+- 桌面文案最后一轮：`Ask · Sandboxed shell` 只在沙箱确实可用时出现。
 
 ### T7（清理与文档）
 
@@ -100,7 +99,7 @@ TUI 里 `/reload` 后生效；`ask` 模式下命中的命令不再弹审批。
 
 - `permissions.ts` 仍被 `session.ts`（持久化 policy）、`runtime-notice.ts`、`tool.ts` 引用，
   T7 才能删；
-- `shell-review.ts` 目前无调用者，但**不删**，T5c 会把它接成 reviewer；
+- reviewer 只审 shell；`net` / `mcp` 的 ask 在 Auto 下直接拒绝（T5c-2）；
 - `list_dir` / `grep` 没有 `actionOf`，靠只读兜底放行；
 - desktop 审批面板只有 allow / deny，还没有 session grant 按钮（runtime 传 grants 即可接入）；
 - Codex 的 `npx` 在 PowerShell 里被 AuthorizationManager 拦截，Codex 会自动改走 `cmd.exe`。
@@ -113,5 +112,5 @@ TUI 里 `/reload` 后生效；`ask` 模式下命中的命令不再弹审批。
 
 ## 下一句话
 
-> 设计以 `docs/tools-and-permissions.md` 为准（已加入 ask resolver）。
-> 下一步二选一：T5b-2（headless flags）或 T5c（reviewer resolver）。
+> 设计以 `docs/tools-and-permissions.md` 为准。下一步：T5b-2（headless flags），
+> 然后 T7 收口；T5c-2（reviewer 覆盖 net/mcp）可随后。

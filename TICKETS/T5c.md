@@ -31,19 +31,25 @@ covers the action:
 2. `decide()` → `allow` → execute. The resolver is never called.
 3. `decide()` → `ask`:
    a. a session grant matches → execute;
-   b. else the mode's resolver runs. `allow` → execute, `deny` → deny,
-      `ask` → fall through to the human approver (or deny when there is none);
-   c. no resolver (Ask in headless) → deny.
+   b. else the mode's resolver runs. In Auto the reviewer is the **only**
+      decision maker: `allow` → execute, everything else (including `ask`) →
+      deny. The question never bounces back to the user.
+   c. Ask / Accept edits use the human approver; a headless Ask has nobody and
+      denies.
 
 ## Reviewer constraints
 
 - **Independent call.** Its own prompt and message list: the action, the
   resource, the preview and the summary. It never sees the conversation's
   intent, and the proposing model cannot answer its own request.
-- **Three-state.** Uncertainty returns `ask`, never an implicit allow.
+- **Uncertainty is denial.** The reviewer may return `ask` internally, but Auto
+  converts it to `deny`; the user is never re-prompted, or Auto would not solve
+  the problem it exists for.
 - **Never above `decide()`.** It cannot turn deny/floor/ceiling into allow.
-- **Auditable.** Each reviewer allow/deny records the action, the reason and
-  the model, and appears in the run transcript.
+- **Denials explain themselves; allows do not.** The reason travels with the
+  denial; an allow needs no justification.
+- **Model:** `config.json` `reviewModel`, defaulting to the conversation model;
+  this is where a purpose-trained auto-review model would plug in.
 
 ## Implementation
 
@@ -64,5 +70,7 @@ covers the action:
 
 ## Status
 
-Proposed. The resolver interface can land before T5b-2; the headless flag
-wiring depends on it.
+Implemented for shell. `permission/ask.ts` defines the resolver, Auto installs
+`createShellReviewer`, and uncertainty denies. `net` / `mcp` are not reviewed
+yet, so Auto denies their `ask` — extending the reviewer to those actions is
+T5c-2.
