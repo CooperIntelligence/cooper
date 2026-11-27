@@ -69,8 +69,8 @@ Rules:
 | T4c-2b-1 | Hand-written fail-closed shell analyzer | done |
 | T4c-2b-2 | `shell.actionOf`, exec analysis, sandbox precondition | done |
 | T4c-2b-3 | Delete the legacy agent branch; fail closed for untyped tools | done |
-| T5a-1 | `RunAgentOptions.rules`, `local` source, exec ` *` matching | in review |
-| T5a-2 | Rule file parser and merger (user / local / project) | pending |
+| T5a-1 | `RunAgentOptions.rules`, `local` source, exec ` *` matching | done |
+| T5a-2 | Rule file parser and merger (user / local / project) | done |
 | T5a-3 | Host loader and surfaces pass the rules through | pending |
 | T5b | "Always allow" writes the local layer; headless flags and banner | pending |
 | T5 | Headless contract: `--allow`, `--allow-exec`, `--review` | pending |
