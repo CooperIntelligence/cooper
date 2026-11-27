@@ -46,6 +46,7 @@ import {
   isModeCommand,
   modeDescription,
   modeForCommand,
+  describeApprover,
   parseCommand,
   type ParsedCommand,
 } from "./commands.js";
@@ -985,6 +986,7 @@ export function App({
           `Instructions: ${describeInstructions(instructions.sources, root)}`,
           sessionInfo,
           `Standing rules: ${permissionRules.current.length}`,
+          `Approver: ${describeApprover(modeState)}`,
           ...(grants.current.list().length === 0
             ? []
             : [`Session grants: ${grants.current.list().join(", ")}`]),

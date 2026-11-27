@@ -47,6 +47,13 @@ export function modeDescription(mode: ApprovalMode): string {
   return "ask (approve writes, commands, and web requests)";
 }
 
+/** Who answers approval prompts in this mode. */
+export function describeApprover(mode: ApprovalMode): string {
+  if (mode === "plan") return "nobody: read-only";
+  if (mode === "auto") return "the automatic reviewer";
+  return "you";
+}
+
 export function commandHelp(mode: ApprovalMode): string {
   const width = Math.max(...COMMANDS.map((spec) => spec.usage.length));
   const lines = [`Commands · current mode: ${modeDescription(mode)}`];

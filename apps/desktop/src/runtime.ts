@@ -723,7 +723,6 @@ export class DesktopRuntime {
       model: chat.config.model,
       expandReasoning: chat.config.showReasoning,
       mode: chat.permissions.preset,
-      autoAvailable: this.shellSandbox !== undefined,
       ...(this.sandboxPlatform === "linux" ? { linuxShellStatus: this.shellSandbox ? "available" : "unavailable" } : {}),
       sessionId: chat.sessionId,
       draft: this.readDraft(workspace, chat),

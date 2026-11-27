@@ -42,7 +42,6 @@ export type DesktopState = {
   model: string;
   expandReasoning: boolean;
   mode: DesktopMode;
-  autoAvailable: boolean;
   linuxShellStatus?: "available" | "unavailable";
   sessionId: string | null;
   sessions: { id: string; title: string }[];
