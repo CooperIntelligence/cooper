@@ -70,7 +70,6 @@ covers the action:
 
 ## Status
 
-Implemented for shell. `permission/ask.ts` defines the resolver, Auto installs
-`createShellReviewer`, and uncertainty denies. `net` / `mcp` are not reviewed
-yet, so Auto denies their `ask` — extending the reviewer to those actions is
-T5c-2.
+Implemented. `permission/ask.ts` defines the resolver; `reviewer.ts`'s
+`createAutoReviewer` judges `exec`, `net`, `mcp`, plus any `fs` / `read` action
+that a rule or the floor turned into `ask`. Auto treats `ask` as a denial.

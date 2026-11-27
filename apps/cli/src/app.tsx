@@ -8,7 +8,7 @@ import {
   SessionGrants,
   SessionWriter,
   createRunCommandTool,
-  createShellReviewer,
+  createAutoReviewer,
   contextInputBudget,
   estimateContextTokens,
   listSessions,
@@ -1309,7 +1309,7 @@ export function App({
         rules: permissionRules.current,
         grants: grants.current,
         resolveAsk: permissions.preset === "auto"
-          ? createShellReviewer(provider, config.reviewModel ?? config.model, {
+          ? createAutoReviewer(provider, config.reviewModel ?? config.model, {
             workspace: root,
             network: linuxWorkspaceNetwork(root, config.linuxNetworkWorkspaces),
             isolation: shellSandbox ? "the platform shell sandbox" : "none",

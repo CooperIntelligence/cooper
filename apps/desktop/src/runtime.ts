@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
-  PermissionPolicy, SessionWriter, createRunCommandTool, createShellReviewer, createSkillTool, diffText, discoverSkills,
+  PermissionPolicy, SessionWriter, createRunCommandTool, createAutoReviewer, createSkillTool, diffText, discoverSkills,
   hasSessionLocks, isRuntimeNotice, latestRuntimeNotice, listSessions, loadPermissionRules, loadProjectInstructions, loadSession, newSessionId, permissionModeNotice,
   resumeSession, runAgent, sessionWriterBusy, sessionsDir, workspaceKey,
   type ApprovalOutcome, type ApprovalRequest, type CommandShell, type LoadedSession, type Message,
@@ -510,7 +510,7 @@ export class DesktopRuntime {
           shellNetwork: linuxWorkspaceNetwork(workspace.root, chat.config.linuxNetworkWorkspaces) }, permissions: chat.permissions,
         rules: permissionRules.rules,
         resolveAsk: chat.permissions.preset === "auto"
-          ? createShellReviewer(chat.provider, chat.config.reviewModel ?? chat.config.model, {
+          ? createAutoReviewer(chat.provider, chat.config.reviewModel ?? chat.config.model, {
             workspace: workspace.root,
             network: linuxWorkspaceNetwork(workspace.root, chat.config.linuxNetworkWorkspaces),
             isolation: this.shellSandbox ? "the platform shell sandbox" : "none",

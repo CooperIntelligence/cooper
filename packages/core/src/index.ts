@@ -16,7 +16,7 @@ export * from "./permission/preset.js";
 export * from "./permission/rules.js";
 export * from "./permission/decide.js";
 export * from "./permission/contain.js";
-export * from "./shell-review.js";
+export * from "./reviewer.js";
 export * from "./runtime-notice.js";
 export * from "./model-selection.js";
 export * from "./provider/types.js";

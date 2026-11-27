@@ -1,6 +1,6 @@
 import {
   createBuiltinTools,
-  createShellReviewer,
+  createAutoReviewer,
   loadPermissionRules,
   PermissionPolicy,
   permissionModeNotice,
@@ -292,7 +292,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
       permissions,
       rules,
       resolveAsk: mode === "auto"
-        ? createShellReviewer(provider, config.reviewModel ?? config.model, {
+        ? createAutoReviewer(provider, config.reviewModel ?? config.model, {
           workspace: root,
           network: linuxWorkspaceNetwork(root, config.linuxNetworkWorkspaces),
           isolation: options.shellSandbox ? "the platform shell sandbox" : "none",

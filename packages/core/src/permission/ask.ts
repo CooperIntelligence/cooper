@@ -15,13 +15,17 @@ export type AskReview = {
  * It only ever sees one proposed action plus the evidence needed to judge it;
  * it cannot see the conversation's intent beyond recent user messages, and it
  * cannot turn a `deny` from `decide()` into an allow. `ask` means "I cannot
- * decide" and falls back to the human, or to a denial when there is none.
+ * decide" and Auto treats it as a denial, never as a prompt to the user.
  */
 export type AskResolver = (input: AskResolverInput) => Promise<AskReview>;
 
 export type AskResolverInput = {
   callId: string;
   toolName: string;
+  /** Human-readable description produced by the tool's summarize(). */
+  summary: string;
+  /** Parsed tool input, capped before it reaches the reviewer. */
+  input: unknown;
   action: Action;
   preview?: ToolPreview;
   messages: readonly Message[];

@@ -69,7 +69,7 @@ TUI 里 `/reload` 后生效；`ask` 模式下命中的命令不再弹审批。
 8. **批准只认 approver**：动作类工具不再看 `PermissionPolicy.interactive`。
 9. **reviewer 是 Auto 里唯一的决策者**：独立调用；拿不准 = deny，绝不退回用户；
    只能回答 ask；拒绝给理由、放行不解释；模型由 `config.json` 的 `reviewModel` 指定。
-   目前只审 shell，`net`/`mcp` 的 ask 在 Auto 下直接拒绝（T5c-2 扩展）。
+   目前覆盖 shell / 网页 / MCP / 文件动作；拿不准即拒绝。
 
 ## 未完成
 
@@ -99,7 +99,6 @@ TUI 里 `/reload` 后生效；`ask` 模式下命中的命令不再弹审批。
 
 - `permissions.ts` 仍被 `session.ts`（持久化 policy）、`runtime-notice.ts`、`tool.ts` 引用，
   T7 才能删；
-- reviewer 只审 shell；`net` / `mcp` 的 ask 在 Auto 下直接拒绝（T5c-2）；
 - `list_dir` / `grep` 没有 `actionOf`，靠只读兜底放行；
 - desktop 审批面板只有 allow / deny，还没有 session grant 按钮（runtime 传 grants 即可接入）；
 - Codex 的 `npx` 在 PowerShell 里被 AuthorizationManager 拦截，Codex 会自动改走 `cmd.exe`。

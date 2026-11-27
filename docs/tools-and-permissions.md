@@ -217,7 +217,7 @@ shell 没有“工作区内/外”之分——没有沙箱时，任何命令都�
 
 - `permission/{contain,action,rules,floor,preset,decide,shell,config,files,grants,mode,ask}.ts`；
 - 四种模式 Plan / Ask / Accept edits / Auto；模式由 `permission/mode.ts` 定义为（预设 + resolver）；
-- Auto 使用独立 reviewer（`createShellReviewer`），三态、默认关闭、只在 Auto 出现；
+- Auto 使用独立 reviewer（`createAutoReviewer`），覆盖 shell / 网页 / MCP / 文件动作；拿不准即拒绝，绝不退回用户；
 - 五类动作（fs / exec / net / mcp / skill.read / mcp.read）全部接入 `describe → decide`；
 - 三层规则文件、`/reload`、`/status` 的 grant 列表、session grant；
 - 没有 `actionOf` 的写类工具的拒绝兜底。
@@ -228,4 +228,4 @@ shell 没有“工作区内/外”之分——没有沙箱时，任何命令都�
 - headless 的 `--allow` / `--allow-exec` / 退出码 2 / 横幅（T5b-2）；
 - desktop 审批面板还没有“本会话允许”按钮（runtime 传 `grants` 即可接入）；
 - `list_dir` / `grep` 尚未实现 `actionOf`，靠只读兜底放行；
-- reviewer 目前只审 shell；Auto 下 `net` / `mcp` 的 `ask` 会被直接拒绝（不让给用户）。扩展 reviewer 覆盖范围是下一步（T5c-2）。
+- reviewer 覆盖全部动作类型：shell 命令、网页请求、MCP 工具调用，以及被 floor 或规则改成 `ask` 的文件读写。证据按类型生成（命令与分段、URL 与主机、server + tool + 参数、文件路径），拿不准就是拒绝。

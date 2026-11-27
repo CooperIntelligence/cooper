@@ -566,6 +566,8 @@ export async function* runAgent(
                   : (request) => reviewer({
                     callId: call.id,
                     toolName: tool.name,
+                    summary,
+                    input,
                     action,
                     ...(request.preview === undefined ? {} : { preview: request.preview }),
                     messages,

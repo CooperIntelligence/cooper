@@ -346,7 +346,7 @@ describe("runHeadless", () => {
       // verdict, so the reviewer denies and the command never runs.
       expect(requests[1]?.tools).toEqual([]);
       expect(requests[1]?.messages[0]).toMatchObject({
-        role: "system", content: expect.stringContaining("Review one proposed shell tool call"),
+        role: "system", content: expect.stringContaining("Review one proposed action"),
       });
       expect(requests.at(-1)?.messages).toContainEqual(expect.objectContaining({
         role: "tool", toolCallId: "command", content: expect.stringContaining("automatic reviewer"),
