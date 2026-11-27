@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { runAgent, type AgentEvent, type ApprovalRequest } from "../src/agent.js";
+import type { Rule } from "../src/permission/rules.js";
 import { PermissionPolicy, type ApprovalOutcome, type PermissionPreset } from "../src/permissions.js";
 import type { ChatRequest, Provider } from "../src/provider/types.js";
 import { readFileTool, writeFileTool } from "../src/tools/fs.js";
@@ -54,6 +55,7 @@ async function run(
   input: unknown,
   preset: PermissionPreset,
   approve?: (request: ApprovalRequest) => ApprovalOutcome,
+  rules?: readonly Rule[],
 ): Promise<AgentEvent[]> {
   const events: AgentEvent[] = [];
   const messages: Message[] = [{ role: "user", content: "go" }];
@@ -65,6 +67,7 @@ async function run(
     context: { root },
     permissions: new PermissionPolicy({ preset, interactive: true }),
     ...(approve === undefined ? {} : { approve }),
+    ...(rules === undefined ? {} : { rules }),
   })) {
     events.push(event);
   }
@@ -189,5 +192,41 @@ describe("actionOf failures and read-only recovery", () => {
     expect(toolEnd(events).result.isError).toBe(true);
     expect(toolEnd(events).result.content).toContain("Invalid URL");
     expect(toolEnd(events).result.content).not.toContain("must not run");
+  });
+});
+
+const gitTool: Tool = {
+  name: "fake_git",
+  description: "Runs git status.",
+  inputSchema: emptyInput,
+  capabilities: ["execute"],
+  actionOf: () => ({
+    kind: "exec",
+    command: "git status",
+    analysis: { analyzable: true, segments: ["git status"] },
+  }),
+  async execute() {
+    return { content: "clean" };
+  },
+};
+
+describe("standing rules", () => {
+  it("runs an action matched by a rule without approval", async () => {
+    const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "allow");
+    const events = await run(gitTool, {}, "ask", approve, [
+      { action: "exec", resource: "git status *", effect: "allow", source: "user" },
+    ]);
+    expect(approve).not.toHaveBeenCalled();
+    expect(toolEnd(events).denied).toBe(false);
+    expect(toolEnd(events).result.content).toBe("clean");
+  });
+
+  it("still asks when no rule matches", async () => {
+    const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "deny");
+    const events = await run(gitTool, {}, "ask", approve, [
+      { action: "exec", resource: "git push *", effect: "allow", source: "user" },
+    ]);
+    expect(approve).toHaveBeenCalledTimes(1);
+    expect(toolEnd(events).denied).toBe(true);
   });
 });

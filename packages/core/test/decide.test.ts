@@ -166,6 +166,14 @@ describe("exec", () => {
     const action = exec('node -e "x"', [], false);
     expect(decide(action, PRESETS.manual, [deny]).effect).toBe("deny");
   });
+
+  it("matches a trailing star against the bare command", () => {
+    const allow = rule("exec", "git status *", "allow");
+    expect(decide(exec("git status", ["git status"]), PRESETS.manual, [allow]).effect).toBe("allow");
+    expect(decide(exec("git status --short", ["git status --short"]), PRESETS.manual, [allow]).effect)
+      .toBe("allow");
+    expect(decide(exec("git push", ["git push"]), PRESETS.manual, [allow]).effect).toBe("ask");
+  });
 });
 
 describe("read-only actions", () => {

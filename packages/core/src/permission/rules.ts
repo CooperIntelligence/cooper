@@ -2,7 +2,7 @@ import { platform } from "node:process";
 import type { ActionKind } from "./action.js";
 
 export type Effect = "allow" | "ask" | "deny";
-export type RuleSource = "builtin" | "user" | "project" | "prompt";
+export type RuleSource = "builtin" | "user" | "local" | "project" | "prompt";
 
 export type Rule = {
   action: ActionKind;
@@ -35,7 +35,9 @@ export function matchResource(kind: ActionKind, pattern: string, value: string):
   }
   if (kind === "exec") {
     // A command segment can contain slashes in its arguments.
-    return matchGlob(pattern, value, false, "[\\s\\S]*");
+    const star = "[\\s\\S]*";
+    return matchGlob(pattern, value, false, star) ||
+      (pattern.endsWith(" *") && matchGlob(pattern.slice(0, -2), value, false, star));
   }
   return globMatch(pattern, value);
 }

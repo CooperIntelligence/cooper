@@ -38,6 +38,7 @@ import { isReadOnlyAction, resolveAction, type Action } from "./permission/actio
 import { makeRoots, type CanonicalRoots } from "./permission/contain.js";
 import { decide, type Decision } from "./permission/decide.js";
 import { PRESETS, type Preset } from "./permission/preset.js";
+import type { Rule } from "./permission/rules.js";
 
 export type ApprovalRequest = {
   call: ToolCall;
@@ -110,6 +111,7 @@ export type RunAgentOptions = {
    * running them unattended.
    */
   permissions: PermissionPolicy;
+  rules?: readonly Rule[];
   maxTurns?: number;
   signal?: AbortSignal;
   /**
@@ -500,7 +502,7 @@ export async function* runAgent(
           result = { content: "The shell sandbox is unavailable. No command was started.", isError: true };
         } else if (action) {
           // New engine: tools that describe their action go through decide().
-          const verdict = decide(action, actionPreset(options.permissions.preset), []);
+          const verdict = decide(action, actionPreset(options.permissions.preset), options.rules ?? []);
           if (options.recoveryReadOnly && !isReadOnlyAction(action.kind)) {
             denied = true;
             result = { content: "This continuation is a read-only recovery check. Report what you can verify and ask the user how to proceed.", isError: true };
