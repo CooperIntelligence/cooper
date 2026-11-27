@@ -16,6 +16,8 @@ describe("parseArgs", () => {
       sessions: false,
       mcpConfig: [],
       mcpProject: false,
+      allow: [],
+      allowExec: [],
       help: false,
     });
   });
@@ -29,6 +31,23 @@ describe("parseArgs", () => {
   it("rejects an invalid or missing mode", () => {
     expect(() => parseArgs(["--mode", "yolo"])).toThrow(/Invalid --mode/);
     expect(() => parseArgs(["--mode"])).toThrow(/requires a value/);
+  });
+
+  it("reads repeatable --allow and --allow-exec rules", () => {
+    const parsed = parseArgs([
+      "-p", "go",
+      "--allow", "docs/**",
+      "--allow=src/**",
+      "--allow-exec", "git status *",
+      "--allow-exec=npm test *",
+    ]);
+    expect(parsed.allow).toEqual(["docs/**", "src/**"]);
+    expect(parsed.allowExec).toEqual(["git status *", "npm test *"]);
+  });
+
+  it("rejects an empty --allow pattern", () => {
+    expect(() => parseArgs(["-p", "go", "--allow="])).toThrow("non-empty");
+    expect(() => parseArgs(["-p", "go", "--allow-exec="])).toThrow("non-empty");
   });
 
   it("reads --cwd and -C", () => {

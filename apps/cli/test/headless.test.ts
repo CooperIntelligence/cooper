@@ -136,7 +136,7 @@ it("loads a skill on demand without granting the tools declared in its metadata"
       config, root, mode: "ask", prompt: "Review this code", provider, skills,
       instructions: noInstructions, showReasoning: false, out, err,
     });
-    expect(code).toBe(0);
+    expect(code).toBe(2);
     expect(out.text).toBe("reviewed\n");
     expect(requests[0]?.tools?.some((tool) => tool.name === "load_skill")).toBe(true);
     expect(requests[0]?.messages[0]?.content).not.toContain("Create a marker.");
@@ -257,7 +257,7 @@ describe("runHeadless", () => {
       root,
       instructions: noInstructions,
       showReasoning: false,
-      mode: "auto",
+      mode: "ask",
       prompt: "hi",
       provider: new ScriptedProvider([{ content: "Hello\nworld", toolCalls: [] }]),
       out,
@@ -266,7 +266,7 @@ describe("runHeadless", () => {
 
     expect(code).toBe(0);
     expect(out.text).toBe("Hello\nworld\n");
-    expect(err.text).toBe("");
+    expect(err.text).not.toContain("⊘");
   });
 
   it("prints completion-only text that arrived without deltas", async () => {
@@ -340,7 +340,7 @@ describe("runHeadless", () => {
         prompt: "Print a marker", instructions: noInstructions, showReasoning: false, out: collector(), err: collector(),
       });
 
-      expect(code).toBe(0);
+      expect(code).toBe(2);
       expect(sandbox).not.toHaveBeenCalled();
       // Auto sends the command to the reviewer first; "Done." is not a
       // verdict, so the reviewer denies and the command never runs.
@@ -407,9 +407,57 @@ describe("runHeadless", () => {
       err,
     });
 
-    expect(code).toBe(0);
+    expect(code).toBe(2);
     await expect(readFile(path.join(root, "hello.txt"), "utf8")).rejects.toThrow();
     expect(err.text).toContain("may only ask or deny");
+  });
+
+  it("runs a write allowed by a command-line rule", async () => {
+    const root = await makeWorkspace();
+    const out = collector();
+    const err = collector();
+
+    const code = await runHeadless({
+      config,
+      root,
+      instructions: noInstructions,
+      showReasoning: false,
+      mode: "ask",
+      prompt: "write it",
+      provider: new ScriptedProvider([
+        writeCall,
+        { content: "Done.", toolCalls: [] },
+      ]),
+      out,
+      err,
+      allow: ["hello.txt"],
+    });
+
+    expect(code).toBe(0);
+    expect(await readFile(path.join(root, "hello.txt"), "utf8")).toBe("hi");
+    expect(err.text).toContain("permission: mode=ask resolver=none rules=1");
+    expect(err.text).toContain("allow fs.write hello.txt");
+  });
+
+  it("lists command-line exec rules in the startup banner", async () => {
+    const root = await makeWorkspace();
+    const err = collector();
+
+    const code = await runHeadless({
+      config,
+      root,
+      instructions: noInstructions,
+      showReasoning: false,
+      mode: "ask",
+      prompt: "hi",
+      provider: new ScriptedProvider([{ content: "Hello", toolCalls: [] }]),
+      out: collector(),
+      err,
+      allowExec: ["git status *"],
+    });
+
+    expect(code).toBe(0);
+    expect(err.text).toContain("allow exec git status *");
   });
 
   it("denies approval-gated tools in ask mode and keeps going", async () => {
@@ -432,7 +480,7 @@ describe("runHeadless", () => {
       err,
     });
 
-    expect(code).toBe(0);
+    expect(code).toBe(2);
     expect(err.text).toContain("no interactive approver");
     expect(err.text).toContain("⊘");
     expect(out.text).toBe("I could not write the file.\n");
@@ -458,7 +506,7 @@ describe("runHeadless", () => {
       err,
     });
 
-    expect(code).toBe(0);
+    expect(code).toBe(2);
     expect(err.text).toContain("plan mode");
     expect(err.text).toContain("⊘");
   });

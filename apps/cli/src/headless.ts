@@ -2,6 +2,7 @@ import {
   createBuiltinTools,
   createAutoReviewer,
   loadPermissionRules,
+  MODES,
   PermissionPolicy,
   permissionModeNotice,
   runAgent,
@@ -46,6 +47,10 @@ export type HeadlessOptions = {
   signal?: AbortSignal;
   /** Persists the conversation. Omitted by tests and `--no-session` runs. */
   session?: SessionWriter | null;
+  /** Extra fs.write allow rules from the command line, source "prompt". */
+  allow?: readonly string[];
+  /** Extra exec allow rules from the command line, source "prompt". */
+  allowExec?: readonly string[];
   /** Conversation to continue, when `--resume` was used. */
   resumed?: LoadedSession | null;
   /** Built-in plus MCP tools; defaults to the built-ins for tests. */
@@ -153,8 +158,26 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
       workspace: root,
       user: { file: config.settingsFile ?? "config.json", value: config.permissions ?? [] },
     });
-    rules = loaded.rules;
+    const flagRules: Rule[] = [
+      ...(options.allow ?? []).map((resource) => ({
+        action: "fs.write" as const, resource, effect: "allow" as const, source: "prompt" as const,
+      })),
+      ...(options.allowExec ?? []).map((resource) => ({
+        action: "exec" as const, resource, effect: "allow" as const, source: "prompt" as const,
+      })),
+    ];
+    rules = [...loaded.rules, ...flagRules];
     for (const warning of loaded.warnings) err.write(`permission rule: ${warning}\n`);
+    // Only explain the policy when there is something to explain: rules or an
+    // active reviewer. A plain read-only run stays quiet on stderr.
+    // A headless run has no human, so a "human" resolver is effectively none.
+    const resolver = MODES[mode].resolver === "human" ? "none" : MODES[mode].resolver;
+    if (rules.length > 0 || resolver === "reviewer") {
+      err.write(`permission: mode=${mode} resolver=${resolver} rules=${rules.length}\n`);
+      for (const rule of rules) {
+        err.write(`  ${rule.effect} ${rule.action} ${rule.resource}\n`);
+      }
+    }
   } catch (error) {
     err.write(`permission rules: ${error instanceof Error ? error.message : String(error)}\n`);
     return 1;
@@ -275,6 +298,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
   };
 
   let sawToolStart = false;
+  let denied = false;
   let run: CliSessionRun | undefined;
   const onStop = () => warnSession(run?.requestStop() ?? null);
   try {
@@ -341,6 +365,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 
         case "tool-end": {
           endTextLine();
+          if (event.denied) denied = true;
           if (!sawToolStart) err.write(`→ ${event.call.name} ${oneLine(event.summary)}\n`);
           sawToolStart = false;
           const icon = event.denied
@@ -396,5 +421,6 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
   }
 
   if (wroteText && !atLineStart) out.write("\n");
-  return 0;
+  // 2 tells scripts "a tool was denied", distinct from 1 (the run failed).
+  return denied ? 2 : 0;
 }

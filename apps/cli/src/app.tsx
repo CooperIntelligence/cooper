@@ -304,6 +304,7 @@ export function App({
   modeNotice,
   session,
   resumed,
+  rules: flagRules,
 }: {
   config: Config;
   root: string;
@@ -328,6 +329,8 @@ export function App({
   session: SessionWriter | null;
   /** Previously saved conversation to restore, if `--resume` was used. */
   resumed: LoadedSession | null;
+  /** Command-line allow rules (--allow / --allow-exec), applied last. */
+  rules?: readonly Rule[];
 }) {
   const { exit } = useApp();
   const active = useRef({
@@ -654,7 +657,7 @@ export function App({
       workspace: root,
       user: { file: config.settingsFile ?? "config.json", value: config.permissions ?? [] },
     });
-    permissionRules.current = loaded.rules;
+    permissionRules.current = [...loaded.rules, ...(flagRules ?? [])];
     return loaded;
   };
 

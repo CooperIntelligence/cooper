@@ -23,6 +23,10 @@ export type ParsedArgs = {
   mcpConfig: string[];
   /** Allow loading <workspace>/.cooper/mcp.json. */
   mcpProject: boolean;
+  /** Extra fs.write allow rules from the command line (workspace-relative globs). */
+  allow: string[];
+  /** Extra exec allow rules from the command line (command patterns). */
+  allowExec: string[];
   help: boolean;
   version?: true;
 };
@@ -58,6 +62,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
     sessions: false,
     mcpConfig: [],
     mcpProject: false,
+    allow: [],
+    allowExec: [],
     help: false,
   };
 
@@ -120,6 +126,22 @@ export function parseArgs(argv: string[]): ParsedArgs {
           index += 1;
         }
         parsed.mode = parseModeValue(value);
+        break;
+      }
+
+      case "--allow": {
+        const value = inline ?? takeValue(index, name);
+        if (inline === undefined) index += 1;
+        if (value.trim() === "") throw new Error("--allow requires a non-empty pattern.");
+        parsed.allow.push(value);
+        break;
+      }
+
+      case "--allow-exec": {
+        const value = inline ?? takeValue(index, name);
+        if (inline === undefined) index += 1;
+        if (value.trim() === "") throw new Error("--allow-exec requires a non-empty pattern.");
+        parsed.allowExec.push(value);
         break;
       }
 
