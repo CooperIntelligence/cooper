@@ -10,6 +10,7 @@ import {
   contextInputBudget,
   estimateContextTokens,
   listSessions,
+  loadPermissionRules,
   loadSession,
   permissionModeNotice,
   prepareContext,
@@ -27,6 +28,7 @@ import {
   type Message,
   type ModelTier,
   type Provider,
+  type Rule,
   type ShellSandbox,
   type SkillCatalog,
   type Tool,
@@ -362,6 +364,8 @@ export function App({
   ]);
   const abortRef = useRef<AbortController | null>(null);
   const busyRef = useRef(false);
+  // Loaded at startup and on /reload; every turn reads this ref.
+  const permissionRules = useRef<readonly Rule[]>([]);
   const preserveFittingHistory = useRef(false);
   const modelConfirmationRef = useRef<ModelConfirmation | null>(null);
   const [modelConfirmation, setModelConfirmation] = useState<ModelConfirmation | null>(null);
@@ -645,11 +649,22 @@ export function App({
     }
   };
 
+  const reloadRules = async (config: Config) => {
+    const loaded = await loadPermissionRules({
+      workspace: root,
+      user: { file: config.settingsFile ?? "config.json", value: config.permissions ?? [] },
+    });
+    permissionRules.current = loaded.rules;
+    return loaded;
+  };
+
   const reloadConfig = async () => {
     try {
       const config = selectModelTier(loadConfig({ showReasoning: showReasoningFlag, windowsShell }),
         active.current.config.modelSelection?.tier);
+      const rules = await reloadRules(config);
       if (await applyModelConfig(prepareConfig(config))) reportConfig(config, "reloaded");
+      for (const warning of rules.warnings) notice(`Permission rule: ${warning}`);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       notice(`Could not reload configuration. Still using the previous settings. ${detail}`, "error");
@@ -997,6 +1012,8 @@ export function App({
       const { config } = active.current;
       const original = history.current;
       try {
+        const loadedRules = await reloadRules(config);
+        for (const warning of loadedRules.warnings) notice(`Permission rule: ${warning}`);
         const effective = resumed
           ? await prepareModelHistory(active.current, original, needsResumeBudgetCheck(config, resumed.modelSelection))
           : original;
@@ -1282,6 +1299,7 @@ export function App({
         messages: history.current,
         context: { root, shellSandbox, shellNetwork: linuxWorkspaceNetwork(root, config.linuxNetworkWorkspaces) },
         permissions,
+        rules: permissionRules.current,
         contextBudget: config.context,
         useProviderEstimate: Boolean(config.modelSelection?.tier),
         preserveFittingInitialHistory: preserve,

@@ -36,6 +36,9 @@ const settingsSchema = z.object({
   maxOutputTokens: z.number().int().positive().optional(),
   showReasoning: z.boolean().optional(),
   mode: z.enum(["plan", "ask"]).optional(),
+  // Validated by @cooper/core when the effective rules are loaded, so the
+  // permission error names the rule path instead of "invalid settings".
+  permissions: z.array(z.unknown()).optional(),
   linuxNetworkWorkspaces: z.array(z.string().startsWith("/")).optional(),
   shell: z.object({
     kind: z.enum(commandShellKinds),
@@ -62,6 +65,7 @@ const KNOWN_SHAPE: Record<string, string[] | true> = {
   maxOutputTokens: true,
   showReasoning: true,
   mode: true,
+  permissions: true,
   linuxNetworkWorkspaces: true,
   shell: ["kind", "executable"],
   context: ["window", "reserveOutputTokens", "compact", "summaryModel"],

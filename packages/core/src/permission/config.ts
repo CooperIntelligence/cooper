@@ -27,16 +27,17 @@ export function parseRuleFile(text: string, source: RuleSource): RuleFile {
     }
   }
 
-  const rules: Rule[] = [];
-  const warnings: string[] = [];
-  if (!Object.hasOwn(config, "permissions")) {
-    return { rules, warnings };
-  }
-  if (!Array.isArray(config.permissions)) {
+  return parseRuleList(Object.hasOwn(config, "permissions") ? config.permissions : [], source);
+}
+
+export function parseRuleList(value: unknown, source: RuleSource): RuleFile {
+  if (!Array.isArray(value)) {
     throw new RuleConfigError("$.permissions: Expected an array");
   }
 
-  for (const [index, entry] of config.permissions.entries()) {
+  const rules: Rule[] = [];
+  const warnings: string[] = [];
+  for (const [index, entry] of value.entries()) {
     const path = `$.permissions[${index}]`;
     if (!isObject(entry)) {
       throw new RuleConfigError(`${path}: Expected an object`);

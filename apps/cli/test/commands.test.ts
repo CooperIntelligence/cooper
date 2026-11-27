@@ -271,6 +271,7 @@ describe("formatStatus", () => {
     showReasoning: false,
     defaultMode: undefined,
     shell: { kind: "sh", executable: "/bin/sh" },
+    permissions: [],
     webSearch: {},
     sources: {
       protocol: "config",

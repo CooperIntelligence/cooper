@@ -193,6 +193,9 @@ it("confirms an overflowing TUI switch, then restores the tier and compacted his
   };
   try {
     await vi.waitFor(() => expect(stdin.setRawMode).toHaveBeenCalledWith(true));
+    // The start effect also appends the policy row and the mode notice; wait
+    // for it to settle so the snapshot is not taken mid-write.
+    await vi.waitFor(() => expect(fs.readFileSync(writer.file, "utf8")).toContain('"policy"'));
     const before = fs.readFileSync(writer.file, "utf8");
     await switchToSmall();
     await press("n", "Ask Cooper");

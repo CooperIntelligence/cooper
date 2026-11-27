@@ -1,5 +1,6 @@
 import {
   createBuiltinTools,
+  loadPermissionRules,
   PermissionPolicy,
   permissionModeNotice,
   runAgent,
@@ -7,6 +8,7 @@ import {
   type LoadedSession,
   type Message,
   type Provider,
+  type Rule,
   type SessionWriter,
   type ShellSandbox,
   type SkillCatalog,
@@ -144,6 +146,19 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
     interactive: false,
   });
 
+  let rules: readonly Rule[];
+  try {
+    const loaded = await loadPermissionRules({
+      workspace: root,
+      user: { file: config.settingsFile ?? "config.json", value: config.permissions ?? [] },
+    });
+    rules = loaded.rules;
+    for (const warning of loaded.warnings) err.write(`permission rule: ${warning}\n`);
+  } catch (error) {
+    err.write(`permission rules: ${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
+  }
+
   let sessionWarned = false;
   const warnSession = (error: Error | null) => {
     if (error === null || sessionWarned) return;
@@ -274,6 +289,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
       messages,
       context: { root, shellSandbox: options.shellSandbox, shellNetwork: linuxWorkspaceNetwork(root, config.linuxNetworkWorkspaces) },
       permissions,
+      rules,
       contextBudget: config.context,
       useProviderEstimate: Boolean(config.modelSelection?.tier),
       preserveFittingInitialHistory: resumed !== null && resumed !== undefined && needsResumeBudgetCheck(config, resumed.modelSelection),

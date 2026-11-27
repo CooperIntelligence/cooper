@@ -33,6 +33,7 @@ const config: Config = {
   showReasoning: false,
   defaultMode: undefined,
   shell: resolveCommandShell(),
+  permissions: [],
   webSearch: {},
   sources: {},
   settingsWarnings: [],
@@ -347,6 +348,64 @@ describe("runHeadless", () => {
       }));
     },
   );
+
+  it("runs a write allowed by a user rule in ask mode", async () => {
+    const root = await makeWorkspace();
+    const out = collector();
+    const err = collector();
+
+    const code = await runHeadless({
+      config: {
+        ...config,
+        permissions: [{ action: "fs.write", resource: "hello.txt", effect: "allow" }],
+      },
+      root,
+      instructions: noInstructions,
+      showReasoning: false,
+      mode: "ask",
+      prompt: "write it",
+      provider: new ScriptedProvider([
+        writeCall,
+        { content: "Done.", toolCalls: [] },
+      ]),
+      out,
+      err,
+    });
+
+    expect(code).toBe(0);
+    expect(await readFile(path.join(root, "hello.txt"), "utf8")).toBe("hi");
+    expect(out.text).toBe("Done.\n");
+    expect(err.text).not.toContain("⊘");
+  });
+
+  it("ignores an allow rule from the project layer", async () => {
+    const root = await makeWorkspace();
+    const out = collector();
+    const err = collector();
+    await mkdir(path.join(root, ".cooper"), { recursive: true });
+    await writeFile(path.join(root, ".cooper", "permissions.json"), JSON.stringify({
+      permissions: [{ action: "fs.write", resource: "hello.txt", effect: "allow" }],
+    }));
+
+    const code = await runHeadless({
+      config,
+      root,
+      instructions: noInstructions,
+      showReasoning: false,
+      mode: "ask",
+      prompt: "write it",
+      provider: new ScriptedProvider([
+        writeCall,
+        { content: "I could not write the file.", toolCalls: [] },
+      ]),
+      out,
+      err,
+    });
+
+    expect(code).toBe(0);
+    await expect(readFile(path.join(root, "hello.txt"), "utf8")).rejects.toThrow();
+    expect(err.text).toContain("may only ask or deny");
+  });
 
   it("denies approval-gated tools in ask mode and keeps going", async () => {
     const root = await makeWorkspace();

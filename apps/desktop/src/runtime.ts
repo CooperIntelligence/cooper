@@ -4,7 +4,7 @@ import { stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
   PermissionPolicy, SessionWriter, createRunCommandTool, createSkillTool, diffText, discoverSkills,
-  hasSessionLocks, isRuntimeNotice, latestRuntimeNotice, listSessions, loadProjectInstructions, loadSession, newSessionId, permissionModeNotice,
+  hasSessionLocks, isRuntimeNotice, latestRuntimeNotice, listSessions, loadPermissionRules, loadProjectInstructions, loadSession, newSessionId, permissionModeNotice,
   resumeSession, runAgent, sessionWriterBusy, sessionsDir, workspaceKey,
   type ApprovalOutcome, type ApprovalRequest, type CommandShell, type LoadedSession, type Message,
   type PermissionPreset, type Provider, type RunPhase, type ShellSandbox, type SkillCatalog, type StopCause, type Tool, type ToolCall,
@@ -498,10 +498,15 @@ export class DesktopRuntime {
         this.active = { writer, run, phase: "model" };
         this.emit({ type: "run", run });
       }
+      const permissionRules = await loadPermissionRules({
+        workspace: workspace.root,
+        user: { file: chat.config.settingsFile ?? "config.json", value: chat.config.permissions ?? [] },
+      });
       for await (const event of runAgent({
         provider: chat.provider, model: chat.config.model, tools: workspace.tools,
         messages: chat.messages, context: { root: workspace.root, shellSandbox: this.shellSandbox,
           shellNetwork: linuxWorkspaceNetwork(workspace.root, chat.config.linuxNetworkWorkspaces) }, permissions: chat.permissions,
+        rules: permissionRules.rules,
         contextBudget: chat.config.context, signal,
         useProviderEstimate: Boolean(chat.config.modelSelection?.tier),
         preserveFittingInitialHistory: chat.preserveFittingHistory,

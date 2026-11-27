@@ -53,6 +53,8 @@ export type Config = Required<ConnectionSettings> & {
   showReasoning: boolean;
   defaultMode: Settings["mode"];
   shell: CommandShell;
+  /** Raw permission rules from config.json; parsed by @cooper/core when loaded. */
+  permissions: readonly unknown[];
   linuxNetworkWorkspaces?: readonly string[];
   webSearch: WebSearchConfig;
   sources: Partial<Record<ConfigKey, ConfigSource>>;
@@ -249,6 +251,7 @@ export function resolveConfig(
     showReasoning: options.showReasoning || (settings?.showReasoning ?? false),
     defaultMode: settings?.mode,
     shell: options.windowsShell ?? resolveCommandShell(settings?.shell),
+    permissions: settings?.permissions ?? [],
     linuxNetworkWorkspaces: settings?.linuxNetworkWorkspaces,
     webSearch,
     sources: {
