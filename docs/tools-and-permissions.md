@@ -25,7 +25,7 @@
 | ① 上限 | 这个动作允许发生吗？ | [`contain.ts`](../packages/core/src/permission/contain.ts) + [`preset.ts`](../packages/core/src/permission/preset.ts) |
 | ② 规则 | 用户事先说过可以吗？ | [`rules.ts`](../packages/core/src/permission/rules.ts) |
 | ③ 默认 | 没有规则时要不要问？ | [`preset.ts`](../packages/core/src/permission/preset.ts) |
-| ④ 回答者 | 要问的时候，谁回答？ | [`agent.ts`](../packages/core/src/agent.ts) 的 resolver |
+| ④ 回答者 | 要问的时候，谁回答？ | 当前**模式**（mode）决定 |
 
 前三层汇入唯一一个函数 [`decide()`](../packages/core/src/permission/decide.ts)：
 
@@ -34,6 +34,22 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 ```
 
 第四层只在结果是 `ask` 时介入，而且**只能回答 ask**：它不能把 deny 改成 allow，也不能绕过上限。
+
+### 用户只选一样东西：模式
+
+上面四层是内部结构，不是四个开关。用户界面里只有**一个**选择——当前模式。一个模式就是把“上限 + 默认值 + 回答者”打包起来并起个名字：
+
+| 模式 | 上限/默认 | 回答 `ask` 的人 | 用户看到的行为 |
+| --- | --- | --- | --- |
+| **Plan** | `plan` | 没人（直接拒） | 只读，什么都不改 |
+| **Ask** | `manual` | 用户 | 写文件、跑命令、发请求都问 |
+| **Accept edits** | `acceptEdits` | 用户 | 改文件不问，命令与网络仍然问 |
+| **Auto** | `acceptEdits` | reviewer | 改文件不问，命令由独立 reviewer 审 |
+
+- **Auto 由用户显式启动**：`/auto`、`--mode auto`、桌面下拉框，三者都是在选同一个模式。没有别的入口，也没有隐藏的“开启审查”开关。
+- **Auto 永远不会隐式出现**：默认不是 Auto，会话恢复也不恢复 Auto（和旧规则一致），headless 不传 `--mode auto` 就没有 reviewer。
+- `dontAsk` 不是界面模式，只用于无头与规则驱动的运行（见“无头运行”）。
+- 选择模式是**进程级、当下有效**的决定；它不写规则、不写会话，退出即消失。
 
 ### 术语
 
@@ -91,9 +107,9 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 | `acceptEdits` | 工作区 | allow | allow | ask | ask | ask | allow |
 | `dontAsk` | 工作区 | allow | deny | deny | deny | deny | allow |
 
-预设只决定“默认值”，不决定“谁来回答”。用户界面上 `manual` 显示为 **Ask**，`acceptEdits` 显示为 **Accept edits**。
+预设只决定“默认值”，不决定“谁来回答”。预设是内部构件；用户看到的是上面那张模式表：Ask = `manual`，Accept edits = `acceptEdits`，Auto = `acceptEdits` + reviewer。
 
-历史上还有一个 `auto` 模式。它其实混了两根轴：既把文件写入设成自动接受（这是 `acceptEdits`），又让一个分类器替用户回答 `ask`（这是 resolver）。把 `auto` 当预设删掉之后，只剩下了前者，“少点几次 yes”的功能反而丢了。现在把它拆开：`acceptEdits` 照旧是预设，分类器回到它本来的位置——`ask` 的回答者（见下一节）。当前宿主里 `auto` 仍作为预设名映射到 `acceptEdits`，T6 会清理这层遗留。
+`auto` 曾经被同时当成预设和回答者，混淆就在于：它既把文件写入设成自动接受，又让分类器替用户回答 `ask`。现在拆成两半——`acceptEdits` 负责前者，**Auto 模式**负责后者（见“用户只选一样东西：模式”）。宿主里 `auto` 这个预设名暂时还映射到 `acceptEdits`，T6 会连同界面命名一起清理。
 
 ### 规则的匹配语义
 
@@ -149,21 +165,21 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 
 ## 谁回答 ask
 
-`ask` 只是“需要有人回答”；回答者（resolver）有三种：
+`ask` 只是“需要有人回答”；回答者（resolver）有三种，由当前模式决定，没有独立开关：
 
-| resolver | 场景 | 行为 |
+| resolver | 出现在哪个模式 | 行为 |
 | --- | --- | --- |
-| 人 | TUI 默认 | 弹出审批面板，等待按键 |
-| reviewer | 显式开启（TUI 的 `/review`、headless 的 `--review`） | 独立的一次模型调用，返回 allow / deny / ask |
-| 没人 | headless 默认 | `ask` 直接按拒绝处理 |
+| 人 | Ask、Accept edits | 弹出审批面板，等待按键 |
+| reviewer | Auto | 独立的一次模型调用，返回 allow / deny / ask |
+| 没人 | Plan、headless | `ask` 直接按拒绝处理 |
 
 reviewer 的约束：
 
 - **独立调用**：单独的提示词与消息历史，只看动作、资源、预览和摘要，看不到当前对话“想做什么”。提案的模型不能给自己批假条。
 - **三态**：拿不准就返回 `ask`，交回人类；不允许默认放行。
 - **只能回答 ask**：deny、floor、上限都在它之前，它不能复活一个被拒绝的动作。
-- **默认关闭**：开启是显式动作（`/review on` 或 `--review`），状态在 `/status` 里可见。
-- **可审计**：每次 reviewer 放行都记录“哪条动作、什么理由、哪个模型”，用户能查。
+- **只随 Auto 出现**：用户选 Auto 就是在启动它；默认模式不是 Auto，`--resume` 也不恢复 Auto。没有 `/review` 之类的第二开关，避免“模式对了但审查没开”的半状态。
+- **可审计**：每次 reviewer 的 allow / deny 都记录“哪条动作、什么理由、哪个模型”，并出现在本轮记录里。
 
 与另外两层的关系：
 
@@ -190,7 +206,7 @@ shell 没有“工作区内/外”之分——没有沙箱时，任何命令都�
 
 ## 无头运行
 
-目标契约（T5b-2，尚未实现）：预设 `dontAsk`、默认没有回答者、`ask` 即拒绝；`--allow <glob>`（fs.write）与 `--allow-exec <pattern>`（exec）生成 `prompt` 来源的规则；`--review` 把回答者换成 reviewer（三态，拿不准仍然拒绝）；任何被拒的工具让退出码为 2；stderr 启动横幅列出预设、resolver 与全部生效规则。
+目标契约（T5b-2，尚未实现）：`--allow <glob>`（fs.write）与 `--allow-exec <pattern>`（exec）生成 `prompt` 来源的规则；默认模式仍是 Ask（没有回答者，`ask` 即拒绝）；`--mode auto` 才启用 reviewer，拿不准时仍然拒绝；任何被拒的工具让退出码为 2；stderr 启动横幅列出模式、resolver 与全部生效规则。
 
 当前行为：headless 读同样的三层规则文件，坏文件以退出码 1 结束；没有 flags，没有退出码 2，也没有 reviewer。
 
@@ -208,6 +224,6 @@ shell 没有“工作区内/外”之分——没有沙箱时，任何命令都�
 - `permissions.ts`（旧 `PermissionPolicy`）仍在，被 `session.ts`（持久化 policy）、`runtime-notice.ts`、`tool.ts` 引用；T7 删除；
 - `shell-review.ts` 目前没有调用者，但**不删**：T5c 把它改造成 reviewer resolver；
 - `auto` 仍出现在宿主参数、界面和持久化会话里（映射到 `acceptEdits`），T6 清理并迁移文案；
-- headless 的 flags / 退出码 2 / 横幅 / `--review`（T5b-2、T5c）；
+- headless 的 flags / 退出码 2 / 横幅 / `--mode auto`（T5b-2、T5c）；
 - desktop 审批面板还没有“本会话允许”按钮（runtime 传 `grants` 即可接入）；
 - `list_dir` / `grep` 尚未实现 `actionOf`，靠只读兜底放行。

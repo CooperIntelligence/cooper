@@ -63,7 +63,7 @@ TUI 里 `/reload` 后生效；`ask` 模式下命中的命令不再弹审批。
 6. **没有“总是允许”**：审批只有一次、本会话、拒绝；session grant 只存内存、精确匹配、
    `/clear` 与 `/resume` 清空、进程退出即失效，绝不写会话文件（resume 不恢复）。
 7. **headless**：`dontAsk` + `--allow` / `--allow-exec`，ask 一律 deny，退出码 2，
-   启动横幅列出规则；`--review` 安装 reviewer（T5c）。
+   启动横幅列出规则；`--mode auto` 启用 reviewer（T5c）。
 8. **批准只认 approver**：动作类工具不再看 `PermissionPolicy.interactive`。
 9. **reviewer 只能回答 ask**：独立调用、三态、默认关闭、可审计；不能覆盖 deny/floor/上限。
 
@@ -78,7 +78,7 @@ TUI 里 `/reload` 后生效；`ask` 模式下命中的命令不再弹审批。
 
 - `RunAgentOptions` 增加 resolver 接口；只在 `ask` 且无 grant 时调用；
 - 复用 `shell-review.ts` 作为第一个 reviewer（独立调用、三态、默认关闭、可审计）；
-- headless `--review`、TUI `/review on|off`、`/status` 显示状态。
+- resolver 由模式携带：Auto = `acceptEdits` + reviewer；没有单独的 `/review` 开关；
 
 ### T6（宿主收口 + 文案）
 
