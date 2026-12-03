@@ -46,8 +46,8 @@
 
 [`runHeadless()`](../apps/cli/src/headless.ts)把回答写 stdout，其余一律 stderr：工具进度、会话状态与 id、模式提示、指令来源、MCP 状态、诊断，以及 `--show-reasoning` 打开时的推理。stdout 保持「只有回答」，才能安全地重定向给脚本。
 
-- 退出码：成功 `0`；请求错误、空提示、Skill 解析失败或达到轮次上限 `1`；被中断 `130`。
-- 无人可审批，宿主创建 `PermissionPolicy({ preset, interactive: false })`。`ask` 与 `plan` 对受管控工具一律拒绝。Linux 的 `auto` 允许通过检查的普通工作区编辑和通过审核的沙箱命令，凡需人工审批的调用都会被拒绝。
+- 退出码：成功 `0`；请求错误、空提示、Skill 解析失败或达到轮次上限 `1`；运行正常结束且期间有工具被拒绝 `2`；被中断 `130`。
+- 无人可审批：`plan` 直接拒绝写、命令、网络与 MCP；`ask` 模式下 `ask` 一律拒绝；`acceptEdits` 只自动放行工作区文件写入；`auto` 由 reviewer 回答 `ask`（拿不准即拒绝）。规则、`--allow` 与 `--allow-exec` 可以放行对应动作，但不能放宽 `plan` 的上限；被拒绝的工具让退出码为 2（若之后达到轮次上限、失败或被中断，仍为 1 或 130）。
 - 会话写入失败只报告 `session not saved: …`，不改变退出码；恢复会话时会报出修复的无效行数。
 - 中断通过 `SIGINT` 触发同一个 `AbortSignal`，同时终止模型请求与可取消的工具。
 
@@ -73,6 +73,6 @@
 
 ## 模式选择
 
-[`resolveModeForSession()`](../apps/cli/src/args.ts) 实现优先级：显式 `--mode` > 会话保存的 `plan`/`ask` > 配置的 `plan`/`ask` > `ask`。会话里保存过 `auto` 而没有显式旗标时不会被恢复，入口据此生成 `modeNotice`（TUI 显示、无头写 stderr）。配置文件与环境变量都不能选择 `auto`。系统提示里的权限文案来自同一策略实例，模式本身由[运行时通知](../packages/core/src/runtime-notice.ts)携带，见 [架构总览](architecture.md)。
+[`resolveStartupMode()`](../apps/cli/src/args.ts) 的优先级是 `--mode` > `config.json` 的 `mode` > `ask`；配置只接受 `plan`、`ask`、`acceptEdits`。会话从不保存或恢复模式：恢复会话时入口生成 `modeNotice`，说明当前进程实际使用的模式（TUI 显示、无头写 stderr）。配置文件与环境变量都不能选择 `auto`，它只能来自 `--mode auto` 或界面里的显式选择。系统提示保持模式中立，模式由[运行时通知](../packages/core/src/runtime-notice.ts)携带，见 [架构总览](architecture.md)。
 
 相关测试：[参数](../apps/cli/test/args.test.ts)、[配置](../apps/cli/test/config.test.ts)、[设置](../apps/cli/test/settings.test.ts)、[无头](../apps/cli/test/headless.test.ts)、[引导](../apps/cli/test/onboarding.test.ts)、[热更新](../apps/cli/test/reload.test.tsx)、[流式行](../apps/cli/test/stream-lines.test.ts)、[恢复视图](../apps/cli/test/session-view.test.ts)。

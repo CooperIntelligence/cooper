@@ -4,10 +4,10 @@ Cooper Code 是 AI 编码助手，提供终端界面和 Windows 桌面预览。�
 
 ## 它能做什么
 
-- **先看方案，再动手。** `plan` 模式可以只读地梳理代码。`ask` 模式由你批准文件改动、命令和网络请求。Linux 可显式启用 `auto`，在工作区校验普通文件改动，对 shell 命令进行独立审核。 [权限模式](USAGE.md#权限模式)
+- **先看方案，再动手。** `plan` 模式只读地梳理代码；`ask` 由你批准文件改动、命令、网络请求和 MCP 调用；`acceptEdits` 自动接受工作区文件改动；`auto` 让独立 reviewer 审核命令、网络与 MCP，拿不准即拒绝。 [权限模式](USAGE.md#权限模式)
 - **从对话到脚本。** 在交互界面跟进多步任务；用 `-p` 发起单次请求，stdout 只有模型的回答，工具进度和诊断走 stderr，可以直接重定向给脚本。
 - **接着上次做。** 会话按工作区保存，重开终端后用 `--resume` 继续；`--sessions` 列出当前工作区的会话。
-- **接自己的模型。** 支持 OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages 三种协议，模型 ID、服务地址和 API 密钥由你配置；实验性的模型档位（`sera`、`cher`、`thr`）可在多个模型之间随时切换。
+- **接自己的模型。** 支持 OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages 三种协议，模型 ID、服务地址和 API 密钥由你配置；实验性的模型档位（`sera`、`cher`、`thr`）可在多个模型档位之间切换（预算不足时会先确认压缩）。
 - **按需扩展。** Skills 让模型按需加载你写的工作流；MCP 接入外部工具服务器；内置网页抓取与搜索。
 
 ## 快速开始
@@ -28,7 +28,7 @@ npm install -g @cooper-intelligence/cooper-code
 cooper
 ```
 
-npm 版需要 Node.js 22.12.0 或更高版本。Windows 上需要由 Cooper 运行命令时，请使用原生安装包。 [各平台的命令支持](USAGE.md#权限模式)
+npm 版需要 Node.js 22.12.0 或更高版本。Windows 上由 Cooper 运行命令时使用系统 PowerShell；随包 PowerShell 7 只包含在原生安装包中。 [权限模式与沙箱](USAGE.md#权限模式)
 
 ### 从源码运行
 
@@ -54,7 +54,7 @@ npm run dev -- --resume <id>                        # 继续已有会话
 
 在仓库根目录运行 `npm run dev:desktop`。首次启动会下载 Electron 运行时。Desktop 与 CLI 共用 `~/.cooper/config.json`，缺少模型配置时会在打开工作区前提供引导。之后可从侧栏的 **Model settings** 修改连接。
 
-在窗口中选择工作区即可发送消息，也可从侧栏恢复相同工作区的既有会话。Windows 的 `Ask` 经用户批准后，以当前用户权限运行宿主 PowerShell。Linux 检测到沙箱助手后可开启 `Auto`，恢复会话时需要重新开启。 [权限模式](USAGE.md#权限模式)
+在窗口中选择工作区即可发送消息，也可从侧栏恢复相同工作区的既有会话。窗口内可在 `plan`、`ask`、`acceptEdits` 和 `auto` 之间切换；`auto` 与沙箱无关，所有平台都可用。审批面板提供本次允许、本会话允许和拒绝。会话授权只保存在内存中，新建会话、执行 `/clear` 或 `/resume`、重启应用时都会清空。恢复会话不会恢复模式。 [权限模式](USAGE.md#权限模式)
 
 本地 Windows 开发默认可用系统 PowerShell。如需使用安装包同款的 PowerShell 7，可通过 `COOPER_WINDOWS_RUNTIME_DIR` 指定运行时。 [开发运行时布局](docs/cli.md#windows-原生安装包构建)
 

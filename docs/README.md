@@ -33,7 +33,8 @@ packages/host/            CLI 和 Desktop 共用的 Node.js 装配
   src/config.ts           有效配置计算，src/settings.ts 读写 config.json
 packages/core/            内核：不依赖 Ink/React，不直接读写终端
   src/agent.ts            Agent 循环与事件
-  src/permissions.ts      权限策略与 fail-closed 决策
+  src/permission/         动作、规则、预设、floor、模式与 fail-closed 决策
+  src/reviewer.ts         Auto 模式的独立审查者
   src/provider/           Provider 接口、三个协议适配器、续传
   src/tools/              工具契约与内置工具（fs / shell / skill / web）
   src/context/            token 估算、分组、剪枝与压缩

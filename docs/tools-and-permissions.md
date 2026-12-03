@@ -12,8 +12,9 @@
 [`Tool`](../packages/core/src/tools/tool.ts) 声明 `name`、`description`、`inputSchema`（zod）、可选的 `capabilities`、`summarize()`、`preview()`，以及 `actionOf(input)`。`actionOf` 把已经解析、校验过的输入翻译成一个 [`Action`](../packages/core/src/permission/action.ts)，**模型永远不产生动作或资源字符串，工具才产生**。
 
 - 有 `actionOf` 的工具走新引擎。
+- `grep` 和 `list_dir` 在遍历目录时用宿主的 `readDecision` 逐一检查工作区相对路径。结果为 `ask` 或 `deny` 的路径会跳过，并在结果里报告跳过数量，无需逐路径发起审批。`grep` 直接指定单个文件时，由外层根据 `actionOf` 作出的权限决定授权。
 - 没有 `actionOf` 的工具：只读（`capabilities` 全为 `read`）直接放行；只要声明了 `write` / `execute` / `network`，一律拒绝并提示“该工具没有描述自己的权限动作”。这是迁移期的兜底，也是新工具忘记实现 `actionOf` 时的失败方向。
-- `summarize()` 是审批面板与状态行展示的内容；`preview()` 必须无副作用、不抛异常，无法给出有意义预览时可以返回 `undefined`。`diff` / `command` 预览带 `revalidate()`：批准后、执行前再校验一次，文件或工作目录变了就重新生成预览并再次询问。
+- `summarize()` 是审批面板与状态行展示的内容；`preview()` 必须无副作用、不抛异常，无法给出有意义预览时可以返回 `undefined`。`diff` / `command` 预览带 `revalidate()`：批准后、执行前再校验一次，文件或工作目录变了就重新生成预览并再次询问（人工）或再次审查（reviewer）。
 - 工具的别名（如 `run_command`）在分发层归一到规范名，权限按规范名检查。
 
 ## 三个问题，加一个回答者
@@ -42,13 +43,13 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 | 模式 | 上限/默认 | 回答 `ask` 的人 | 用户看到的行为 |
 | --- | --- | --- | --- |
 | **Plan** | `plan` | 没人（直接拒） | 只读，什么都不改 |
-| **Ask** | `manual` | 用户 | 写文件、跑命令、发请求都问 |
-| **Accept edits** | `acceptEdits` | 用户 | 改文件不问，命令与网络仍然问 |
-| **Auto** | `acceptEdits` | reviewer | 改文件不问，命令由独立 reviewer 审 |
+| **Ask** | `manual` | 用户 | 写文件、跑命令、发请求、调 MCP 都问 |
+| **Accept edits** | `acceptEdits` | 用户 | 改文件不问，命令、网络与 MCP 仍然问 |
+| **Auto** | `acceptEdits` | reviewer | 改文件不问，命令、网络与 MCP 由独立 reviewer 审 |
 
 - **Auto 由用户显式启动**：`/auto`、`--mode auto`、桌面下拉框，三者都是在选同一个模式。没有别的入口，也没有隐藏的“开启审查”开关。
 - **Auto 永远不会隐式出现**：默认不是 Auto，会话恢复也不恢复 Auto（和旧规则一致），headless 不传 `--mode auto` 就没有 reviewer。
-- `dontAsk` 不是界面模式，只用于无头与规则驱动的运行（见“无头运行”）。
+- `dontAsk` 是内部保留的预设，目前没有生产入口使用它。
 - 选择模式是**进程级、当下有效**的决定；它不写规则、不写会话，退出即消失。
 
 ### 术语
@@ -59,7 +60,7 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 | 边界（containment） | 文件动作是否在工作区内；`outside` / `unknown` 一律拒绝 |
 | floor | 内置四条底线，只能加严 |
 | 规则（rule） | 有序的 `action + resource + effect` 条目，最后匹配赢 |
-| grant | 本会话内用户亲手批准过的**精确动作**，只存内存 |
+| grant | 本会话内用户亲手批准过的**资源键**（不是完整调用），只存内存 |
 | resolver | `ask` 的回答者：人、reviewer，或没人（拒绝） |
 | preset | 上限与默认值的组合，纯数据 |
 
@@ -109,7 +110,7 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 
 预设只决定“默认值”，不决定“谁来回答”。预设是内部构件；用户看到的是上面那张模式表：Ask = `manual`，Accept edits = `acceptEdits`，Auto = `acceptEdits` + reviewer。
 
-`auto` 曾经被同时当成预设和回答者，混淆就在于：它既把文件写入设成自动接受，又让分类器替用户回答 `ask`。现在拆成两半——`acceptEdits` 负责前者，**Auto 模式**负责后者（见“用户只选一样东西：模式”）。宿主里 `auto` 这个预设名暂时还映射到 `acceptEdits`，T6 会连同界面命名一起清理。
+`auto` 曾经被同时当成预设和回答者，混淆就在于：它既把文件写入设成自动接受，又让分类器替用户回答 `ask`。现在拆成两半——`acceptEdits` 负责前者，**Auto 模式**负责后者（见“用户只选一样东西：模式”）。
 
 ### 规则的匹配语义
 
@@ -129,7 +130,8 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 | 项目 | `<workspace>/.cooper/permissions.json` | **只能 ask / deny**，allow 被丢弃并警告 |
 
 - 合并顺序是 **用户 → 本地 → 项目**，配合“最后匹配赢”，项目层永远能加严，但拿不到放行权。
-- 文件写错（未知 action、未知 effect、空 resource、非法 JSON）是**启动失败**，不是静默跳过——静默忽略一条 deny 比拒绝启动危险。
+- 本地层当前允许 `allow`，但文件位于工作区内；在没有“工作区信任”机制前，它不能被视为可信来源（见文末遗留）。
+- 文件写错（未知 action、未知 effect、空 resource、非法 JSON）是**启动失败**（desktop 是该轮运行失败），不是静默跳过——静默忽略一条 deny 比拒绝启动危险。
 - 读取时机：TUI 启动与 `/reload`；headless 启动前；desktop 每轮开始前。
 
 示例：
@@ -155,7 +157,7 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 | `a` | 允许这一次，并记住**同一个动作**直到会话结束（内存） |
 | `n` / `Esc` | 拒绝 |
 
-- grant 的键是精确资源：`exec:git status`、`fs.write:src/app.ts`、`net:example.com`、`mcp:server__tool`。`git status --short` 不会被 `git status` 的 grant 覆盖。
+- grant 的键是资源而不是完整调用：`exec:git status`、`fs.write:src/app.ts`、`net:example.com`、`mcp:server__tool`。`git status --short` 不会被 `git status` 的 grant 覆盖；但 `exec` 不含 cwd、`net` 只到主机（不含路径）、`mcp` 只到 `server__tool`（不含参数），同键的后续调用会复用这次授权。
 - grant **只能把 ask 变成 allow**；deny、floor、上限都在它之前生效。
 - grant 只在内存：`/clear` 与新会话清空，进程内 `/resume` 清空，退出后 `--resume` 不恢复。会话文件里没有任何授权记录。
 - `/status` 会列出当前进程的 grant，避免又出现“用户看不见的隐式状态”。
@@ -175,7 +177,7 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 
 reviewer 的约束：
 
-- **独立调用**：单独的提示词与消息历史，只看动作、资源、预览和摘要，看不到当前对话“想做什么”。提案的模型不能给自己批假条。
+- **独立调用**：单独的提示词与消息列表，只看这次动作、资源、预览、摘要，加上最近几条用户消息、最近工具调用的名称与参数（有长度上限），以及工作区、隔离和网络边界；看不到完整的对话与推理历史。提案的模型不能给自己批假条。
 - **它是 Auto 里唯一的决策者**：拿不准就是拒绝。reviewer 可以返回 `ask`，但 Auto 把它当作 `deny`，绝不把问题退回给用户——否则 Auto 就没有解决“别一条条点”的问题。
 - **只能回答 ask**：deny、floor、上限都在它之前，它不能复活一个被拒绝的动作。
 - **只随 Auto 出现**：用户选 Auto 就是在启动它；默认模式不是 Auto，`--resume` 也不恢复 Auto。
@@ -186,9 +188,9 @@ reviewer 的约束：
 
 - 和规则：规则是**事先**授权，reviewer 是**当下**判断；规则命中 allow / deny 时根本轮不到 reviewer。
 - 和 grant：grant 是用户自己回答过一次的记忆，reviewer 是替用户回答；两者都只作用于 `ask`，都不落盘。
-- 和 `acceptEdits`：`acceptEdits` 只是把 `fs.write` 的默认值改成 allow；命令仍然要问，问的时候才轮到 resolver。
+- 和 `acceptEdits`：`acceptEdits` 只是把 `fs.write` 的默认值改成 allow；命令、网络与 MCP 仍然要问，问的时候才轮到 resolver。
 
-当前实现只有“人”和“没人”；reviewer 尚未接入（T5c）。旧的 [`shell-review.ts`](../packages/core/src/shell-review.ts) 会改造成第一个 reviewer 实现，而不是删除。
+reviewer 已接入（T5c）：[`reviewer.ts`](../packages/core/src/reviewer.ts) 的 `createAutoReviewer` 覆盖 `exec`、`net`、`mcp`，以及被规则或 floor 抬成 `ask` 的任何 `fs` / 读取动作；文件写入的证据包含预览中的 diff（有长度上限）。拿不准一律拒绝。旧的 `shell-review.ts` 已由它取代。
 
 ## shell 的特殊性
 
@@ -197,7 +199,7 @@ shell 没有“工作区内/外”之分——没有沙箱时，任何命令都�
 - [`analyzeShell()`](../packages/core/src/permission/shell.ts) 把命令切成若干简单命令；它只是**匹配辅助**，不是安全边界。
 - 遇到 `$()`、反引号、`${}`、重定向、子 shell、`eval`、解释器、`cd`/`export` 等状态改变、`find -exec`、PowerShell 的 `@`/反引号/`--%`、cmd 的 `%`/`!`/`^` 等，返回 `analyzable: false`：规则不能放行，但 **Auto 的 reviewer 仍然可以**——这正是 Auto 存在的意义，reviewer 承担了“看不懂也要做决定”的责任。
 - 可分析的命令按段匹配规则，取最严的一段。
-- 沙箱目前只接了 Linux（MXC Bubblewrap）；Windows 与 macOS 暂无。沙箱只影响“批准之后命令在哪里跑”，不影响“要不要问”；沙箱不可用时在提问之前就拒绝，绝不回退到宿主。reviewer 收到的隔离事实也按此生成，不会在 Windows 上声称有沙箱。
+- 沙箱目前只接了 Linux（MXC Bubblewrap）；Windows 与 macOS 暂无。沙箱不改变规则与审批的判断，只决定“批准之后命令在哪里跑”，并在写入前校验沙箱项目根；沙箱不可用或项目根校验失败时在提问/执行之前就拒绝，绝不回退到宿主。reviewer 收到的隔离事实也按此生成，不会在 Windows 上声称有沙箱。
 
 ## skill 与 MCP
 
@@ -217,12 +219,14 @@ shell 没有“工作区内/外”之分——没有沙箱时，任何命令都�
 - 四种模式 Plan / Ask / Accept edits / Auto；模式 = preset + resolver；
 - Auto 的 reviewer 覆盖 shell / 网页 / MCP / 文件动作，拿不准即拒绝；
 - 七类动作全部接入 `actionOf → resolveAction → decide`；
-- 三层规则文件、`/reload`、`/status`（模式、审批者、规则数、grant 列表）、session grant；
+- 三层规则文件、`/reload`、`/status`（模式、审批者、规则数、grant 列表），以及 CLI 和 Desktop 的 session grant；
+- `list_dir` 和 `grep` 遍历时通过 `readDecision` 逐路径检查读取权限；
 - headless 的 `--allow` / `--allow-exec` / 退出码 2 / 启动横幅；
-- 模式不落盘、`--resume` 不恢复；旧 `policy` 行加载时忽略。
+- 模式不作为可恢复状态保存、`--resume` 不恢复；会话只保留给模型看的运行时通知，旧 `policy` 行加载时忽略。
 
 遗留：
 
-- desktop 审批面板还没有“本会话允许”按钮（runtime 传 `grants` 即可接入）；
-- `list_dir` / `grep` 尚未实现 `actionOf`，靠只读兜底放行；
-- reviewer 只有一个 `reviewModel`，尚未按动作类型分流到不同模型。
+- reviewer 只有一个 `reviewModel`，尚未按动作类型分流到不同模型；
+- 本地规则层 `<workspace>/.cooper/permissions.local.json` 位于工作区内且允许 `allow`：克隆来的仓库可以自带放行规则，信任边界待定；
+- grant 的粒度是资源键而不是完整调用：`exec` 不含 cwd、`net` 不含路径、`mcp` 不含参数；是否收紧待定；
+- 清理目前没有生产入口的内部预设 `dontAsk`。

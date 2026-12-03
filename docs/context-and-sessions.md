@@ -53,22 +53,21 @@ limit     = floor(budget * 0.92)
 | `session` | 头部：版本、id、绝对工作区路径、初始模型、创建时间 |
 | `message` | 用户、assistant、工具消息与宿主运行时通知；工具消息附带展示元数据 |
 | `checkpoint` | 压缩或模型切换后的有效历史快照（不含 system） |
-| `policy` | 生效的权限预设；进程内授权从不落盘 |
 | `model-selection` | 生效的模型选择 |
 
 写入规则：
 
 - system 消息**从不存储**——恢复时按当前工作区重新生成，存下来的必然过期。
-- 事件只有 `assistant-done`、`tool-end`、`context-compacted` 三类落盘；展示推理与文本增量不落盘。用户消息、模式通知与 `policy` 记录由宿主在对应时机单独追加。checkpoint 在每次压缩之后写入，模型切换改写历史时写 `model-switch` checkpoint。
+- 事件只有 `assistant-done`、`tool-end`、`context-compacted` 三类落盘；展示推理与文本增量不落盘。用户消息与模式通知由宿主在对应时机单独追加。权限模式没有可恢复的记录：会话只保存模型可见的 `<cooper-runtime>` 通知文本，加载时不据此选择模式；旧版的 `policy` 记录被忽略。checkpoint 在每次压缩之后写入，模型切换改写历史时写 `model-switch` checkpoint。
 - 加载从**最后一个 checkpoint** 起算，其后的消息再逐条回放；更早的记录只作审计。
 - 写入失败只报告一次 `session not saved`，不中断对话；例外是模型切换的 checkpoint 写失败会中止该次切换。
 
 恢复规则：
 
-- 坏 JSON 行、未知记录类型、非法 policy/model-selection 一律跳过并计数；**缺头部或版本不符是硬错误**，绝不静默恢复垃圾。
+- 坏 JSON 行、未知记录类型、非法 `model-selection` 或旧 `policy` 记录一律跳过并计数；**缺头部或版本不符是硬错误**，绝不静默恢复垃圾。
 - [`repairEntries()`](../packages/core/src/session.ts) 修复尾部不完整组：进程可能死在「记录 assistant 调用」与「记录结果」之间，缺结果的调用组与孤立的工具结果会被整段丢弃，否则回放会让后续所有请求失败。
 - 恢复视图过滤运行时通知、压缩占位与续传数据，只呈现可见内容；展示推理与进程内授权只存在于运行中。
-- `--resume` 只带回 `plan` / `ask`，保存过的 `auto` 不会隐式恢复；新进程要 `--mode auto`，TUI 也可空闲时 `/auto`。
+- `--resume` 不恢复权限模式：一律从 `--mode`、`config.json` 的 `mode` 或默认 `ask` 开始；Auto 也不会隐式恢复，需要显式选择。
 - 恢复后若档位变化导致预算不足：无头模式报告原因并以退出码 1 结束（不发请求、不改会话文件），TUI 弹确认、压缩成功后才提交切换。
 
-相关测试：[估算](../packages/core/test/estimator.test.ts)、[分组](../packages/core/test/groups.test.ts)、[压缩与预算](../packages/core/test/context.test.ts)、[会话与恢复](../packages/core/test/session.test.ts)、[恢复视图](../apps/cli/test/session-view.test.ts)、[模式恢复](../apps/cli/test/args.test.ts)、[无头存档往返](../apps/cli/test/headless.test.ts)。
+相关测试：[估算](../packages/core/test/estimator.test.ts)、[分组](../packages/core/test/groups.test.ts)、[压缩与预算](../packages/core/test/context.test.ts)、[会话与恢复](../packages/core/test/session.test.ts)、[恢复视图](../apps/cli/test/session-view.test.ts)、[启动模式](../apps/cli/test/args.test.ts)、[无头存档往返](../apps/cli/test/headless.test.ts)。
