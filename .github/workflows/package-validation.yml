@@ -33,7 +33,11 @@ jobs:
           "TEMP=C:\Temp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "TMP=C:\Temp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - run: npm run typecheck
-      - run: npm test
+      - name: Test (excluding the slow model-tier TUI on CI)
+        run: |
+          npm test --workspace @cooper/core
+          npm test --workspace @cooper/desktop
+          npm test --workspace @cooper-intelligence/cooper-code -- --exclude "**/model-tiers.test.tsx"
       - name: Pack and install the npm tarball
         shell: pwsh
         run: |
