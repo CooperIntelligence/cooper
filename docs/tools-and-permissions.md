@@ -126,11 +126,11 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 | 层 | 位置 | 允许的 effect |
 | --- | --- | --- |
 | 用户 | `~/.cooper/config.json` 的 `permissions` | allow / ask / deny |
-| 本地 | `<workspace>/.cooper/permissions.local.json` | allow / ask / deny |
+| 本地 | `<workspace>/.cooper/permissions.local.json` | **只能 ask / deny**，allow 被丢弃并警告 |
 | 项目 | `<workspace>/.cooper/permissions.json` | **只能 ask / deny**，allow 被丢弃并警告 |
 
-- 合并顺序是 **用户 → 本地 → 项目**，配合“最后匹配赢”，项目层永远能加严，但拿不到放行权。
-- 本地层当前允许 `allow`，但文件位于工作区内；在没有“工作区信任”机制前，它不能被视为可信来源（见文末遗留）。
+- 合并顺序是 **用户 → 本地 → 项目**，配合“最后匹配赢”，本地层和项目层永远能加严，但都拿不到放行权；放行只能来自用户层。
+- 本地层位于工作区内，即使不提交也不能视为可信来源；它的 `allow` 在加载时与项目层一样被丢弃。
 - 文件写错（未知 action、未知 effect、空 resource、非法 JSON）是**启动失败**（desktop 是该轮运行失败），不是静默跳过——静默忽略一条 deny 比拒绝启动危险。
 - 读取时机：TUI 启动与 `/reload`；headless 启动前；desktop 每轮开始前。
 
@@ -224,11 +224,11 @@ shell 没有“工作区内/外”之分——没有沙箱时，任何命令都�
 
 ## 待决问题登记
 
-以下四项是当前实现已知、但还没有决定处理方式的问题。编号固定；做出决定后，在对应条目里记录结论、日期和影响，不要把已经决定的内容留在这里。最后更新：2026-12-03。
+以下四项是当前实现已知的边界问题。编号固定；已决定的条目保留结论和日期，未决定的继续讨论，不要把已经决定的内容重新写成待定。最后更新：2026-12-03。
 
 | ID | 问题 | 当前行为 | 已知影响 | 状态 |
 | --- | --- | --- | --- | --- |
-| **P1** | 本地规则层的信任边界 | 自动读取 `<workspace>/.cooper/permissions.local.json`，local 允许 `allow` | 克隆仓库可自带放行规则；`.gitignore` 只能防误提交 | 待定 |
+| **P1** | 本地规则层的信任边界 | 自动读取 `<workspace>/.cooper/permissions.local.json`，但 local 只能 `ask`/`deny` | 克隆仓库不能自带放行规则；`.gitignore` 仍用于防误提交 | **已决定：A**（2026-12-03） |
 | **P2** | grant 的粒度 | 资源键：`exec` 不含 cwd、`net` 只到主机、`mcp` 不含参数 | 同键后续调用复用一次授权，范围可能大于用户理解 | 待定 |
 | **P3** | reviewer 的模型选择 | 只有一个 `reviewModel`，不按动作类型分流 | 无法为 shell / 网页 / MCP 使用不同成本或能力的模型 | 待定 |
 | **P4** | `dontAsk` 预设 | 有定义和测试，但生产路径没有入口 | 文档和代码保留一个不会被选择的预设 | 待定 |
@@ -236,10 +236,8 @@ shell 没有“工作区内/外”之分——没有沙箱时，任何命令都�
 ### P1 — 本地规则层的信任边界
 
 - 读取点：[`files.ts`](../packages/core/src/permission/files.ts) 在启动、`/reload`、headless 启动前和 Desktop 每轮开始前读取 local 层。
-- 问题：local 文件位于工作区内；一个克隆下来的仓库只要带着这个文件，就能把自己不提交到项目层的 `allow` 规则塞进用户进程。`.gitignore` 只能避免本机误提交，不能阻止恶意仓库跟踪该文件。
+- 原问题：local 文件位于工作区内；一个克隆下来的仓库只要带着这个文件，就能把自己不提交到项目层的 `allow` 规则塞进用户进程；因为 local 排在 user 之后，还能覆盖用户的 `deny`。`.gitignore` 只能避免本机误提交，不能阻止恶意仓库跟踪该文件。
 - 约束：用户层 `~/.cooper/config.json` 必须保留放行能力；项目层已经只能 `ask`/`deny`；local 层原本是为了“本机手写、不提交”的规则，但当前没有 workspace-trust 机制来证明“这个文件是本机用户写的”。
-- 可选方向：
-  1. **local 降为只能 `ask`/`deny`**：和项目层一样，放行只能来自用户层。改动小，立即堵住克隆仓库自带放行；代价是 local 不能再做“本工作区免问”。
-  2. **引入 workspace trust**：首次打开工作区时询问是否信任本地规则；信任后 local 可 `allow`。体验最好，但要新增持久信任状态和 UI/CLI 交互。
-  3. **删除 local 层**：减少一层来源；本机规则写进用户配置，项目收紧写进项目层。最简单，但失去“按工作区、不提交”的 deny/ask 规则。
-- 推荐：先做 1（安全默认），把 2 作为后续独立能力；如果近期没有 workspace-trust 计划，3 也可接受。
+- 决定（A）：local 层降为只能 `ask`/`deny`，和项目层一样；`allow` 在加载时丢弃并告警。放行只能来自用户层。实现位于 [`config.ts`](../packages/core/src/permission/config.ts) 的 `parseRuleList()`。
+- 理由：克隆仓库不能靠工作区文件给自己放行；规则顺序保持单调收紧，local 的旧 `allow` 也不能再覆盖用户层 `deny`。代价是 local 不能再做“本工作区免问”，需要免问就写用户配置。
+- 考虑过但未采用：workspace trust（需要持久信任状态和 UI/CLI 交互；对当前“不用工作区配置”的使用方式收益有限）、删除 local 层（会失去按工作区 `ask`/`deny` 的能力）。

@@ -60,8 +60,11 @@ export function parseRuleList(value: unknown, source: RuleSource): RuleFile {
       throw new RuleConfigError(`${path}.effect: Expected allow, ask, or deny`);
     }
 
-    if (source === "project" && effect === "allow") {
-      warnings.push(`${path}.effect: Ignored allow because project rules may only ask or deny`);
+    if ((source === "local" || source === "project") && effect === "allow") {
+      warnings.push(
+        `${path}.effect: Ignored allow because ${source} rules may only ask or deny; ` +
+          "put allow rules in the user-level configuration",
+      );
       continue;
     }
     rules.push({ action, resource, effect, source });

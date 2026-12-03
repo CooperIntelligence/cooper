@@ -68,7 +68,7 @@ Status: implemented
 
 ### 规则与底线
 
-规则是有序的 `{action, resource, effect, source}`，后匹配覆盖前匹配。三层来源按 用户 → 本地 → 项目 合并：项目层（仓库内提交）**只能 ask/deny**，`allow` 在加载时丢弃并告警；本地层（`.cooper/permissions.local.json`，不提交）与用户层可以放行。规则文件写错是启动失败，不是静默跳过。
+规则是有序的 `{action, resource, effect, source}`，后匹配覆盖前匹配。三层来源按 用户 → 本地 → 项目 合并：用户层可以放行；本地层（`.cooper/permissions.local.json`，不提交）和项目层（仓库内提交）**只能 ask/deny**，`allow` 在加载时丢弃并告警。这样放行只能来自用户配置，规则顺序保持单调收紧。规则文件写错是启动失败，不是静默跳过。
 
 底线在规则之后运行，只能收紧（`allow → ask/deny`），当前包含 `.git`、`.cooper`、`.env*`、`AGENTS.md`。用户写 `fs.write ** allow` 也压不过底线。
 
@@ -104,7 +104,7 @@ Auto 的 reviewer 是一次独立的 provider 调用：自己的提示词与消�
 - **Auto 每次判定多一次模型调用。** 这是它替代人工审批的代价；`reviewModel` 允许换成更便宜的专用模型。
 - **reviewer 的能力上限就是模型本身。** 它可能错放或错拒；错拒是可以接受的失败方向，错放不是。审计只保留拒绝理由，放行不解释。
 - **grant 不跨进程。** 恢复会话后，之前的“本会话允许”全部失效，必须重新批准；这是有意的，授权不能靠恢复会话悄悄回来。
-- **项目层不能放行。** 仓库无法为自己开白名单，代价是团队不能把“这个仓库里 `npm test` 免问”写进配置；要放开必须引入 workspace-trust 弹窗。
+- **工作区层不能放行。** 本地层和项目层都只能 ask/deny，仓库无法为自己开白名单；代价是团队不能把“这个仓库里 `npm test` 免问”写进工作区配置，放行只能来自用户层，或在未来引入 workspace-trust 后另行设计。
 - **agent 接收 `mode` 与 `sandboxPlatform`。** 旧的 `PermissionPolicy` 载体已删除，模式不再是可变的 policy 对象，而是每次 `runAgent()` 的一个参数；切换模式由宿主更新自己的状态。
 - **桌面审批已有“本会话允许”。** 和 CLI 一样只存内存；新建、`/clear`、`/resume` 或重启后清空。
 - **`list_dir` / `grep` 不再是只读兜底。** 两者都有 `actionOf`；遍历时通过 `readDecision` 逐路径复核，跳过并报告非 `allow` 的条目。

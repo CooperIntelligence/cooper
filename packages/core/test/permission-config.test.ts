@@ -53,6 +53,20 @@ describe("parseRuleFile", () => {
     expect(parsed.rules).toHaveLength(1);
     expect(parsed.warnings).toEqual([]);
   });
+
+  it("drops local allow rules and points at the user configuration", () => {
+    const parsed = parseRuleFile(file([
+      { action: "exec", resource: "*", effect: "allow" },
+      { action: "exec", resource: "rm *", effect: "deny" },
+    ]), "local");
+    expect(parsed.rules).toEqual([
+      { action: "exec", resource: "rm *", effect: "deny", source: "local" },
+    ]);
+    expect(parsed.warnings).toHaveLength(1);
+    expect(parsed.warnings[0]).toMatch(/local/i);
+    expect(parsed.warnings[0]).toMatch(/allow/i);
+    expect(parsed.warnings[0]).toMatch(/user-level/i);
+  });
 });
 
 describe("mergeRuleFiles", () => {

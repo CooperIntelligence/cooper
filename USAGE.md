@@ -115,7 +115,7 @@ echo "列出行数最多的文件" | npm run dev -- -p
 - 受保护路径由内置 floor 决定：`.git/**` 与 `.cooper/**` 的写入直接拒绝，`AGENTS.md` 的写入与 `.env*` 的读取需要确认。floor 只能加严，任何 allow 规则都不能把它放松。
 - **授权只限本次或本会话**：审批面板的 `y` 只允许这一次，`a` 允许同一个**资源键**直到会话结束。键是 `exec:命令`、`fs.write:路径`、`net:主机`、`mcp:server__tool`、`mcp.read:server`、`skill.read:ref`，不包含 cwd、MCP 参数或 URL 路径，所以同一键的后续调用会复用这次授权。授权只存在内存，`/clear` 与 `/resume` 会清空，进程退出后 `--resume` 不会恢复。没有“总是允许并写规则”的选项。
 - `auto` 的 reviewer 是一次独立模型调用：它只看这次动作、资源、预览、摘要，加上最近几条用户消息、最近工具调用的名称与参数（有长度上限），以及工作区、隔离和网络边界；它不能推翻 `deny`、floor 或上限，拿不准就是拒绝，不会把问题退回给你。审查模型由 `reviewModel` 指定，缺省等于当前对话模型。
-- 规则分三层：用户 `~/.cooper/config.json` 的 `permissions`（allow/ask/deny）、工作区 `.cooper/permissions.local.json`（手写，allow/ask/deny）、工作区 `.cooper/permissions.json`（只能 ask/deny，allow 会被丢弃并警告）。合并顺序是用户 → 本地 → 项目，最后匹配赢。TUI 与 headless 在启动时读取规则，desktop 在每轮开始前读取；规则文件写错会让启动（或 desktop 的该轮运行）失败。本地层放在工作区里，只适合本机手写调整，不要随仓库提交。
+- 规则分三层：用户 `~/.cooper/config.json` 的 `permissions`（allow/ask/deny）、工作区 `.cooper/permissions.local.json`（只能 ask/deny，allow 会被丢弃并警告）、工作区 `.cooper/permissions.json`（只能 ask/deny，allow 会被丢弃并警告）。合并顺序是用户 → 本地 → 项目，最后匹配赢；放行只能来自用户层。TUI 与 headless 在启动时读取规则，desktop 在每轮开始前读取；规则文件写错会让启动（或 desktop 的该轮运行）失败。本地层放在工作区里，只适合本机手写调整，不要随仓库提交。
 - 模式不作为可恢复状态保存，也不会随 `--resume` 恢复；会话里只有给模型看的 `<cooper-runtime>` 通知文本，启动时不会据此选择模式。启动顺序是 `--mode` > `config.json` 的 `mode` > `ask`；`auto` 只能通过 `--mode auto` 或界面显式选择。配置默认只接受 `plan`、`ask`、`acceptEdits`。
 - Linux 的 shell 沙箱不改变规则与审批的判断，只决定“批准之后命令在哪里跑”。例外是宿主要求沙箱而沙箱不可用：命令会在审批前被直接拒绝，不会退回宿主；Linux 上的文件写入还会在批准后校验沙箱项目根，校验失败同样拒绝。Auto 与沙箱无关，所有平台都可用。
 - `plan` 会直接拒绝仍需审批的读取，例如读取尚未获得会话授权的 `.env`。

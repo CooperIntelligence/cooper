@@ -72,6 +72,25 @@ describe("loadPermissionRules", () => {
     expect(loaded.warnings[0]).toContain("permissions.json");
   });
 
+  it("drops local allow rules and keeps local ask/deny rules", async () => {
+    const root = await workspace("local-allow");
+    await write(root, "permissions.local.json", {
+      permissions: [
+        { action: "exec", resource: "*", effect: "allow" },
+        { action: "exec", resource: "npm publish *", effect: "ask" },
+        { action: "fs.write", resource: "src/**", effect: "deny" },
+      ],
+    });
+    const loaded = await loadPermissionRules({ workspace: root });
+    expect(loaded.rules.map((rule) => [rule.source, rule.resource, rule.effect])).toEqual([
+      ["local", "npm publish *", "ask"],
+      ["local", "src/**", "deny"],
+    ]);
+    expect(loaded.warnings).toHaveLength(1);
+    expect(loaded.warnings[0]).toContain("permissions.local.json");
+    expect(loaded.warnings[0]).toMatch(/allow/i);
+  });
+
   it("rejects an invalid file and names it", async () => {
     const root = await workspace("invalid");
     await fs.writeFile(path.join(root, ".cooper", "permissions.json"), "{");
