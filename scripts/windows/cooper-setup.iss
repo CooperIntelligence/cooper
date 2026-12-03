@@ -68,7 +68,7 @@ function EditUserPath(Action: String): Boolean;
 var
   ExitCode: Integer;
 begin
-  Log('Cooper user PATH ' + Action + ' for ' + ManagedBin);
+  Log('Cooper user PATH ' + Action + ' requested.');
   Result := False;
   if (SetChildVariable('COOPER_SETUP_PATH_ACTION', Action) = 0) or
      (SetChildVariable('COOPER_SETUP_BIN', ManagedBin) = 0) then
