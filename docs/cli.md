@@ -19,6 +19,8 @@
 ./scripts/build-desktop-setup.ps1 -Version '0.2.0-alpha.2'
 ```
 
+SEA 打包需要 Node 26 或更新版本（ESM `mainFormat`）；npm 包本身仍可在 Node 22.12+ 运行。CI 和发布构建使用 Node 26。
+
 两个安装包都包含完整的 `powershell/` 运行时。构建脚本使用官方 PowerShell 7 发布包并校验 SHA-256。源码调试可运行 `./scripts/build-windows-runtime.ps1`，将输出目录赋给 `COOPER_WINDOWS_RUNTIME_DIR`。这个环境变量只由未打包的入口读取。 [Windows 宿主执行](../.agents/notes/implemented/architecture/2026-11-26-windows-host-shell.md)
 
 ### Windows 内部构建
