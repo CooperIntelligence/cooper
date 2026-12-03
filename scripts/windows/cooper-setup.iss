@@ -64,6 +64,18 @@ var
 function SetChildVariable(Name, Value: String): Integer;
   external 'SetEnvironmentVariableW@kernel32.dll stdcall';
 
+function PortableBinPath(Path: String): String;
+var
+  LocalAppData, Prefix: String;
+begin
+  LocalAppData := ExpandConstant('{localappdata}');
+  Prefix := AddBackslash(LocalAppData);
+  if CompareText(Copy(Path, 1, Length(Prefix)), Prefix) = 0 then
+    Result := '%LOCALAPPDATA%\' + Copy(Path, Length(Prefix) + 1, Length(Path))
+  else
+    Result := Path;
+end;
+
 function EditUserPath(Action: String): Boolean;
 var
   ExitCode: Integer;
@@ -71,7 +83,7 @@ begin
   Log('Cooper user PATH ' + Action + ' requested.');
   Result := False;
   if (SetChildVariable('COOPER_SETUP_PATH_ACTION', Action) = 0) or
-     (SetChildVariable('COOPER_SETUP_BIN', ManagedBin) = 0) then
+     (SetChildVariable('COOPER_SETUP_BIN', PortableBinPath(ManagedBin)) = 0) then
     Exit;
   if Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
       '-NoProfile -NonInteractive -EncodedCommand {#PathScript}', '', SW_HIDE,

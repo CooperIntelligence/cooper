@@ -27,7 +27,9 @@ local path remains in a shipped artifact.
 - `scripts/build-linux-sandbox.mjs` applies the same remapping for the shipped
   Linux helper, using `$HOME` and the checkout path.
 - `scripts/windows/cooper-setup.iss` logs only the PATH action, not the
-  expanded install location.
+  expanded install location. The PATH helper receives
+  `%LOCALAPPDATA%\...` instead of an expanded `{app}` path when the install is
+  under local app data; PowerShell expands the placeholder in its own process.
 - Debug symbols and Cargo target files are not installer inputs; only the
   launcher, SEA payload, PowerShell runtime, and icon are staged.
 
