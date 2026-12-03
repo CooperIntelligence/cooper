@@ -33,28 +33,28 @@ export const MODES: Record<ModeName, ModeSpec> = {
     preset: "plan",
     resolver: "none",
     label: "Plan",
-    description: "read-only: no writes, commands, or web requests",
+    description: "read-only: no writes, commands, web requests, or MCP calls",
   },
   ask: {
     name: "ask",
     preset: "manual",
     resolver: "human",
     label: "Ask",
-    description: "writes, commands, and web requests need approval",
+    description: "writes, commands, web requests, and MCP calls need approval",
   },
   acceptEdits: {
     name: "acceptEdits",
     preset: "acceptEdits",
     resolver: "human",
     label: "Accept edits",
-    description: "workspace file edits are accepted; commands and web requests still need approval",
+    description: "accept workspace edits; commands, web requests, and MCP calls need approval",
   },
   auto: {
     name: "auto",
     preset: "acceptEdits",
     resolver: "reviewer",
     label: "Auto",
-    description: "file edits are accepted; commands are reviewed by an independent model",
+    description: "accept edits; an independent model reviews commands, web requests, and MCP calls",
   },
 };
 

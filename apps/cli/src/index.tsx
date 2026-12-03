@@ -74,16 +74,17 @@ Options:
   -h, --help          show this help
 
 Modes:
-  plan          read-only: inspect files, deny writes, commands, and web requests
-  ask           ask before file writes, commands, and web requests
-  acceptEdits   accept workspace file edits; commands and web requests still ask
-  auto          accept edits and let an independent reviewer answer command approvals
+  plan          read-only: inspect files, deny writes, commands, web requests, and MCP calls
+  ask           ask before file writes, commands, web requests, and MCP calls
+  acceptEdits   accept workspace file edits; commands, web requests, and MCP calls still ask
+  auto          accept edits; an independent reviewer judges commands, web requests, and MCP calls
 
   With -p nobody can answer an approval prompt, so ask denies anything a
   standing rule does not allow. auto adds a reviewer for every ask; anything
   the reviewer cannot decide is denied. --allow and --allow-exec add rules for
   this run. A denied tool exits with code 2 (1 means the run failed).
-  Startup precedence: --mode > saved plan/ask/acceptEdits > config.json mode > ask.
+  Startup precedence: --mode > config.json mode > ask. A session never
+  restores its mode.
   Config defaults accept plan, ask, and acceptEdits. In the TUI, /plan, /ask,
   /accept-edits and /auto switch the mode while idle.
 
@@ -181,7 +182,7 @@ async function main(): Promise<void> {
   if (args.mode === "auto" && args.prompt !== null) {
     // Headless auto uses the reviewer, which needs a configured model; it is
     // allowed, but make the consequence visible.
-    console.error("auto with -p: commands are reviewed by the model; anything it cannot decide is denied.");
+    console.error("auto with -p: commands, web requests, and MCP calls are reviewed by the model; anything it cannot decide is denied.");
   }
 
   let root: string;

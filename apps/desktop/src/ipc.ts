@@ -1,4 +1,4 @@
-import type { ModeName } from "@cooper/core";
+import type { ApprovalOutcome, ModeName } from "@cooper/core";
 import type { OnboardingResult } from "@cooper/host";
 
 export type ConnectionInput = Omit<OnboardingResult, "apiKey" | "contextWindow"> & { apiKey?: string };
@@ -101,7 +101,7 @@ export type DesktopApi = {
   submit(key: string, input: string): Promise<DesktopSubmission>;
   continueTurn(turnId: string, confirmReview?: boolean): Promise<DesktopState>;
   stop(runId?: string): Promise<void>;
-  approve(id: string, allowed: boolean): Promise<void>;
+  approve(id: string, outcome: ApprovalOutcome): Promise<void>;
   openLink(url: string): Promise<void>;
   subscribe(listener: (event: DesktopEvent) => void): () => void;
 };

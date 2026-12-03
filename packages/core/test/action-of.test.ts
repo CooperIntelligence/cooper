@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { resolveAction } from "../src/permission/action.js";
 import { makeRoots, type CanonicalRoots } from "../src/permission/contain.js";
-import { editFileTool, readFileTool, writeFileTool } from "../src/tools/fs.js";
+import { editFileTool, grepTool, listDirTool, readFileTool, writeFileTool } from "../src/tools/fs.js";
 
 let base = "";
 let workspace = "";
@@ -30,6 +30,17 @@ describe("tool actionOf", () => {
       kind: "fs.read",
       path: "src/app.ts",
     });
+  });
+
+  it("maps list_dir to a read action on its target or the workspace root", () => {
+    expect(listDirTool.actionOf?.({ path: "src" })).toEqual({ kind: "fs.read", path: "src" });
+    expect(listDirTool.actionOf?.({})).toEqual({ kind: "fs.read", path: "." });
+  });
+
+  it("maps grep to a read action on its target or the workspace root", () => {
+    expect(grepTool.actionOf?.({ pattern: "x", path: "src/app.ts" }))
+      .toEqual({ kind: "fs.read", path: "src/app.ts" });
+    expect(grepTool.actionOf?.({ pattern: "x" })).toEqual({ kind: "fs.read", path: "." });
   });
 
   it("maps write to a write action", () => {

@@ -18,7 +18,7 @@ const cooper: DesktopApi = {
   submit: (key, input) => ipcRenderer.invoke("cooper:submit", key, input),
   continueTurn: (turnId, confirmReview) => ipcRenderer.invoke("cooper:continue", turnId, confirmReview),
   stop: (runId) => ipcRenderer.invoke("cooper:stop", runId),
-  approve: (id, allowed) => ipcRenderer.invoke("cooper:approve", id, allowed),
+  approve: (id, outcome) => ipcRenderer.invoke("cooper:approve", id, outcome),
   openLink: (url) => ipcRenderer.invoke("cooper:link", url),
   subscribe(listener) {
     const forward = (_event: Electron.IpcRendererEvent, value: DesktopEvent) => listener(value);

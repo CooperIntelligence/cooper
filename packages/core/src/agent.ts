@@ -216,6 +216,7 @@ async function requestToolApproval(
   | { error: string; denied?: boolean }
 > {
   let previewChanged = false;
+  let reviewerPreviewRejections = 0;
   for (;;) {
     let preview: ToolPreview | undefined;
     try {
@@ -235,7 +236,28 @@ async function requestToolApproval(
         review = { decision: "deny", reason: "The automatic reviewer failed." };
       }
       context.signal?.throwIfAborted();
-      if (review.decision === "allow") return { outcome: "allow", preview, review };
+      if (review.decision === "allow") {
+        // The reviewer approved the preview it was shown. If the file or
+        // working directory changed since then, review the new preview
+        // instead of executing an effect nobody approved.
+        if (
+          (preview?.kind !== "diff" && preview?.kind !== "command") ||
+          !preview.revalidate || await preview.revalidate()
+        ) {
+          context.signal?.throwIfAborted();
+          return { outcome: "allow", preview, review };
+        }
+        context.signal?.throwIfAborted();
+        reviewerPreviewRejections += 1;
+        if (reviewerPreviewRejections >= 3) {
+          return {
+            outcome: "deny",
+            review: { decision: "deny", reason: "The preview kept changing during review." },
+          };
+        }
+        previewChanged = true;
+        continue;
+      }
       // The reviewer is the decision maker in Auto: uncertainty is a denial,
       // never another prompt to the user.
       const denial: AskReview = review.decision === "deny"
@@ -302,6 +324,17 @@ export async function* runAgent(
   } catch {
     roots = undefined;
   }
+  toolContext.readDecision = async (relativePath) => {
+    if (!roots) return "deny";
+    try {
+      const action = await resolveAction({ kind: "fs.read", path: relativePath }, roots);
+      const { effect } = decide(action, actionPreset(options.mode), options.rules ?? []);
+      if (effect === "ask" && options.grants?.allows(action)) return "allow";
+      return effect;
+    } catch {
+      return "deny";
+    }
+  };
 
   const contextConfig =
     options.contextBudget === false
@@ -538,11 +571,18 @@ export async function* runAgent(
             result = { content: actionDeniedMessage(verdict), isError: true };
           } else if (verdict.effect === "ask" && options.grants?.allows(action)) {
             // Approved earlier in this conversation; the grant is memory only.
+            approval = "process-grant";
           } else if (verdict.effect === "ask") {
             const approver = options.approve;
             const resolverKind = MODES[options.mode].resolver;
             const reviewer = resolverKind === "reviewer" ? options.resolveAsk : undefined;
-            if (resolverKind === "reviewer" && reviewer === undefined) {
+            if (resolverKind === "none") {
+              denied = true;
+              result = {
+                content: `Permission denied: Plan mode cannot approve this action, so the tool was not executed. ${NO_RETRY}`,
+                isError: true,
+              };
+            } else if (resolverKind === "reviewer" && reviewer === undefined) {
               denied = true;
               result = {
                 content: `Permission denied: Auto mode needs a configured reviewer, so the action was not run. ${NO_RETRY}`,

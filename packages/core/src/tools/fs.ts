@@ -43,6 +43,10 @@ function toPosix(relativePath: string): string {
   return relativePath.split(path.sep).join("/");
 }
 
+function permissionSkipNote(skipped: number): string {
+  return skipped > 0 ? `\n\n[${skipped} path(s) skipped by the permission policy]` : "";
+}
+
 function oneLine(text: string, max = 80): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
@@ -54,15 +58,16 @@ async function walkDirectory(
   dir: string,
   depthLeft: number,
   entries: string[],
-): Promise<void> {
-  if (entries.length >= MAX_LIST_ENTRIES) return;
+  readDecision: ToolContext["readDecision"],
+): Promise<number> {
+  if (entries.length >= MAX_LIST_ENTRIES) return 0;
 
   let dirents;
   try {
-    if (await resolveInRoot(root, dir) !== dir) return;
+    if (await resolveInRoot(root, dir) !== dir) return 0;
     dirents = await fs.readdir(dir, { withFileTypes: true });
   } catch {
-    return;
+    return 0;
   }
 
   dirents.sort(
@@ -71,18 +76,24 @@ async function walkDirectory(
       a.name.localeCompare(b.name),
   );
 
+  let skipped = 0;
   for (const dirent of dirents) {
-    if (entries.length >= MAX_LIST_ENTRIES) return;
+    if (entries.length >= MAX_LIST_ENTRIES) break;
     if (dirent.isDirectory() && IGNORED_DIRS.has(dirent.name)) continue;
 
     const fullPath = path.join(dir, dirent.name);
+    if (readDecision && await readDecision(toPosix(path.relative(root, fullPath))) !== "allow") {
+      skipped += 1;
+      continue;
+    }
     const rel = toPosix(path.relative(base, fullPath));
     entries.push(dirent.isDirectory() ? `${rel}/` : rel);
 
     if (dirent.isDirectory() && depthLeft > 1) {
-      await walkDirectory(root, base, fullPath, depthLeft - 1, entries);
+      skipped += await walkDirectory(root, base, fullPath, depthLeft - 1, entries, readDecision);
     }
   }
+  return skipped;
 }
 
 async function collectFiles(
@@ -143,6 +154,9 @@ export const listDirTool: Tool<typeof listDirSchema> = {
     "List files and directories in the workspace. Directories end with '/'. Common build and dependency directories are skipped.",
   inputSchema: listDirSchema,
   capabilities: ["read"],
+  actionOf(input) {
+    return { kind: "fs.read", path: input.path ?? "." };
+  },
   summarize(input) {
     return `List ${input.path ?? "."} (depth ${input.depth ?? 2})`;
   },
@@ -150,15 +164,15 @@ export const listDirTool: Tool<typeof listDirSchema> = {
     const base = await resolveInRoot(ctx.root, input.path ?? ".");
     const depth = input.depth ?? 2;
     const entries: string[] = [];
-    await walkDirectory(await fs.realpath(ctx.root), base, base, depth, entries);
+    const root = await fs.realpath(ctx.root);
+    const skipped = await walkDirectory(root, base, base, depth, entries, ctx.readDecision);
 
-    if (entries.length === 0) return { content: "(empty directory)" };
-
+    const empty = skipped > 0 ? "(no readable entries)" : "(empty directory)";
     const suffix =
       entries.length >= MAX_LIST_ENTRIES
         ? `\n\n[truncated at ${MAX_LIST_ENTRIES} entries]`
         : "";
-    return { content: entries.join("\n") + suffix };
+    return { content: (entries.join("\n") || empty) + suffix + permissionSkipNote(skipped) };
   },
 };
 
@@ -351,6 +365,9 @@ export const grepTool: Tool<typeof grepSchema> = {
     "Search file contents in the workspace with a regular expression. Returns file:line: content matches.",
   inputSchema: grepSchema,
   capabilities: ["read"],
+  actionOf(input) {
+    return { kind: "fs.read", path: input.path ?? "." };
+  },
   summarize(input) {
     const scope = input.include ? ` in ${input.include}` : "";
     return `Search /${input.pattern}/${scope}`;
@@ -369,9 +386,10 @@ export const grepTool: Tool<typeof grepSchema> = {
     const root = await fs.realpath(ctx.root);
     const requestedPath = path.resolve(ctx.root, input.path ?? ".");
     const stat = await fs.stat(target);
+    const isDirectory = stat.isDirectory();
     const files: string[] = [];
 
-    if (stat.isDirectory()) {
+    if (isDirectory) {
       await collectFiles(root, target, target, input.include, files);
     } else if (stat.isFile()) {
       files.push(target);
@@ -381,9 +399,17 @@ export const grepTool: Tool<typeof grepSchema> = {
 
     const maxResults = input.maxResults ?? 100;
     const matches: string[] = [];
+    let skipped = 0;
 
     for (const file of files) {
       if (matches.length >= maxResults) break;
+      if (
+        isDirectory && ctx.readDecision &&
+        await ctx.readDecision(toPosix(path.relative(root, file))) !== "allow"
+      ) {
+        skipped += 1;
+        continue;
+      }
 
       let text: string;
       try {
@@ -406,11 +432,12 @@ export const grepTool: Tool<typeof grepSchema> = {
       }
     }
 
+    const policyNote = permissionSkipNote(skipped);
     if (matches.length === 0) {
       return {
         content: `No matches for /${input.pattern}/ in ${toPosix(
           path.relative(ctx.root, requestedPath) || ".",
-        )} (${files.length} file(s) searched)`,
+        )} (${files.length - skipped} file(s) searched)${policyNote}`,
       };
     }
 
@@ -418,7 +445,7 @@ export const grepTool: Tool<typeof grepSchema> = {
       matches.length >= maxResults
         ? `\n\n[truncated at ${maxResults} matches]`
         : "";
-    return { content: matches.join("\n") + suffix };
+    return { content: matches.join("\n") + suffix + policyNote };
   },
 };
 

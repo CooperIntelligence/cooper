@@ -9,7 +9,7 @@ import type { Rule } from "../src/permission/rules.js";
 import type { AskResolver, ApprovalOutcome } from "../src/permission/ask.js";
 import type { ModeName } from "../src/permission/mode.js";
 import type { ChatRequest, Provider } from "../src/provider/types.js";
-import { readFileTool, writeFileTool } from "../src/tools/fs.js";
+import { grepTool, readFileTool, writeFileTool } from "../src/tools/fs.js";
 import type { Tool } from "../src/tools/tool.js";
 import type { Message, ToolCall } from "../src/types.js";
 
@@ -141,6 +141,8 @@ describe("file actions through decide()", () => {
 
     expect(approve).toHaveBeenCalledTimes(1);
     expect(events.filter((event) => event.type === "tool-end")).toHaveLength(2);
+    expect(events.filter((event) => event.type === "tool-end" && event.approval === "process-grant"))
+      .toHaveLength(1);
     expect(await fs.readFile(path.join(root, "session-grant.txt"), "utf8")).toBe("second");
     expect(grants.list()).toEqual(["fs.write:session-grant.txt"]);
   });
@@ -194,6 +196,45 @@ describe("file actions through decide()", () => {
     const events = await run(readFileTool, { path: ".env" }, "ask", approve);
     expect(approve).toHaveBeenCalledTimes(1);
     expect(toolEnd(events).result.content).toContain("SECRET");
+  });
+
+  it("honors one-time approval when grep directly targets .env", async () => {
+    const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "allow");
+    const events = await run(grepTool, { path: ".env", pattern: "SECRET" }, "ask", approve);
+
+    expect(approve).toHaveBeenCalledTimes(1);
+    expect(toolEnd(events).result.content).toBe(".env:1: SECRET=1");
+  });
+
+  it("skips grep results for files blocked by a user rule or the floor", async () => {
+    await fs.writeFile(path.join(root, "secret.txt"), "SECRET=denied");
+    await fs.writeFile(path.join(root, "public.txt"), "SECRET=public");
+    const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "allow");
+    const events = await run(grepTool, { pattern: "SECRET" }, "ask", approve, [
+      { action: "fs.read", resource: "secret.txt", effect: "deny", source: "user" },
+    ]);
+
+    expect(approve).not.toHaveBeenCalled();
+    expect(toolEnd(events).result.content).toBe(
+      "public.txt:1: SECRET=public\n\n[2 path(s) skipped by the permission policy]",
+    );
+  });
+
+  it("honors a session grant when grep checks the approved file", async () => {
+    const grants = new SessionGrants();
+    const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "allow-session");
+    const events = await run(grepTool, { path: ".env", pattern: "SECRET" }, "ask", approve, undefined, grants);
+
+    expect(approve).toHaveBeenCalledTimes(1);
+    expect(toolEnd(events).result.content).toBe(".env:1: SECRET=1");
+  });
+
+  it("denies reading .env in plan without asking", async () => {
+    const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "allow");
+    const events = await run(readFileTool, { path: ".env" }, "plan", approve);
+    expect(approve).not.toHaveBeenCalled();
+    expect(toolEnd(events).denied).toBe(true);
+    expect(toolEnd(events).result.content).not.toContain("SECRET");
   });
 
   it("denies an ask decision when no approver exists", async () => {
@@ -269,6 +310,31 @@ const gitTool: Tool = {
   },
 };
 
+function previewWriteTool(
+  revalidate: () => Promise<boolean>,
+  execute: () => Promise<{ content: string }>,
+): Tool {
+  return {
+    name: "write_probe",
+    description: "Writes a probe file.",
+    inputSchema: z.object({ path: z.string() }),
+    capabilities: ["write"],
+    actionOf: ({ path }) => ({ kind: "fs.write", path }),
+    summarize: () => "write probe",
+    async preview() {
+      return {
+        kind: "diff",
+        path: "probe.txt",
+        before: "",
+        after: "new",
+        createsFile: true,
+        revalidate,
+      };
+    },
+    execute,
+  };
+}
+
 describe("ask resolver", () => {
   it("lets the reviewer allow without prompting the user", async () => {
     const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "deny");
@@ -278,6 +344,48 @@ describe("ask resolver", () => {
     expect(approve).not.toHaveBeenCalled();
     expect(toolEnd(events).denied).toBe(false);
     expect(toolEnd(events).result.content).toBe("clean");
+  });
+
+  it("re-reviews when the preview changed after the reviewer allowed it", async () => {
+    const revalidate = vi.fn<() => Promise<boolean>>()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    const execute = vi.fn(async () => ({ content: "written" }));
+    const resolveAsk = vi.fn<AskResolver>(async () => ({ decision: "allow", reason: "small file" }));
+    const events = await run(
+      previewWriteTool(revalidate, execute),
+      { path: "probe.txt" },
+      "auto",
+      undefined,
+      [{ action: "fs.write", resource: "**", effect: "ask", source: "user" }],
+      undefined,
+      resolveAsk,
+    );
+
+    expect(resolveAsk).toHaveBeenCalledTimes(2);
+    expect(revalidate).toHaveBeenCalledTimes(2);
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(toolEnd(events).denied).toBe(false);
+  });
+
+  it("denies when the preview keeps changing during review", async () => {
+    const revalidate = vi.fn(async () => false);
+    const execute = vi.fn(async () => ({ content: "written" }));
+    const resolveAsk = vi.fn<AskResolver>(async () => ({ decision: "allow", reason: "small file" }));
+    const events = await run(
+      previewWriteTool(revalidate, execute),
+      { path: "probe.txt" },
+      "auto",
+      undefined,
+      [{ action: "fs.write", resource: "**", effect: "ask", source: "user" }],
+      undefined,
+      resolveAsk,
+    );
+
+    expect(resolveAsk).toHaveBeenCalledTimes(3);
+    expect(execute).not.toHaveBeenCalled();
+    expect(toolEnd(events).denied).toBe(true);
+    expect(toolEnd(events).result.content).toContain("kept changing");
   });
 
   it("lets the reviewer deny without prompting the user", async () => {

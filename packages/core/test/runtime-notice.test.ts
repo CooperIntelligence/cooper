@@ -35,7 +35,7 @@ describe("permissionModeNotice", () => {
     expect(auto.content).toContain("reviewed by an independent reviewer");
     const accept = permissionModeNotice("acceptEdits");
     if (accept.role !== "user") throw new Error("unreachable");
-    expect(accept.content).toContain("Commands and web requests still require approval");
+    expect(accept.content).toContain("Commands, web requests, and MCP calls still require approval");
   });
 });
 

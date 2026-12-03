@@ -20,6 +20,8 @@ const rules = [
 const DEFAULT_CALL_TIMEOUT_MS = 30_000;
 const MAX_EVIDENCE_CHARS = 32_000;
 const MAX_FIELD_CHARS = 1_500;
+/** A file diff is the reviewer's main evidence for a write; keep enough to judge it. */
+const MAX_PREVIEW_EVIDENCE_CHARS = 6_000;
 
 export type ReviewerBoundary = {
   workspace: string;
@@ -72,6 +74,35 @@ function describeAction(input: AskResolverInput): Record<string, unknown> {
   }
 }
 
+function describePreview(input: AskResolverInput): Record<string, unknown> | undefined {
+  const preview = input.preview;
+  if (preview === undefined) return undefined;
+  switch (preview.kind) {
+    case "diff":
+      return {
+        kind: "diff",
+        path: preview.path,
+        createsFile: preview.createsFile === true,
+        before: cap(preview.before, MAX_PREVIEW_EVIDENCE_CHARS),
+        after: cap(preview.after, MAX_PREVIEW_EVIDENCE_CHARS),
+        truncated: preview.before.length > MAX_PREVIEW_EVIDENCE_CHARS ||
+          preview.after.length > MAX_PREVIEW_EVIDENCE_CHARS,
+      };
+    case "text":
+      return {
+        kind: "text",
+        title: preview.title,
+        text: cap(preview.text, MAX_PREVIEW_EVIDENCE_CHARS),
+      };
+    case "unavailable":
+      return { kind: "unavailable", reason: preview.reason };
+    case "command":
+    case "invalid":
+      // A command preview is already described by `describeAction`.
+      return undefined;
+  }
+}
+
 function buildEvidence(input: AskResolverInput, boundary: ReviewerBoundary): string {
   const userMessages = input.messages
     .filter((message: Message) => message.role === "user" && !message.runtime)
@@ -82,10 +113,16 @@ function buildEvidence(input: AskResolverInput, boundary: ReviewerBoundary): str
     .filter(({ id }) => id !== input.callId)
     .slice(-8)
     .map(({ name, arguments: args }) => ({ name, arguments: cap(args) }));
+  const preview = describePreview(input);
 
   return JSON.stringify({
     userMessages,
-    action: { tool: input.toolName, summary: cap(input.summary, 600), ...describeAction(input) },
+    action: {
+      tool: input.toolName,
+      summary: cap(input.summary, 600),
+      ...describeAction(input),
+      ...(preview === undefined ? {} : { preview }),
+    },
     boundary: {
       isolation: boundary.isolation,
       writableWorkspace: boundary.workspace,

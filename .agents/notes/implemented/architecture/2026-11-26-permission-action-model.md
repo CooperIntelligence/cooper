@@ -51,6 +51,8 @@ Status: implemented
 
 工具在解析入参后产出 `ToolAction`，宿主用 `resolveAction()` 接上 `contain()`。模型永远不参与动作或资源字符串的生成。没有 `actionOf` 的工具只有在 `capabilities` 全为只读时放行，否则拒绝；`capabilities` 只是兜底，不是决定。
 
+只读遍历工具（`grep`、`list_dir`）不把每个子路径当成一次审批。宿主提供 `readDecision`，工具在读取或列出前逐路径调用 `decide()`；不是 `allow` 的路径会被跳过并在结果里报告。`grep` 直接指定单个文件时，外层 `actionOf` 的决定就是该文件的授权，不再重复询问。
+
 ### 模式
 
 模式是（preset，resolver）的命名组合，用户只选这一个东西：
@@ -62,7 +64,7 @@ Status: implemented
 | Accept edits | `acceptEdits` | 用户 |
 | Auto | `acceptEdits` | reviewer |
 
-`Auto` 是唯一使用 reviewer 的模式，永远不是默认值，`--resume` 也不恢复它。`dontAsk` 保留为无头/规则驱动的内部 preset，不出现在界面模式里。
+`Auto` 是唯一使用 reviewer 的模式，永远不是默认值，`--resume` 也不恢复它。`dontAsk` 是内部预留的 preset，目前没有生产入口选择它；无头 `ask` 由 `manual` 加上“没有 approver”实现同样的拒绝效果。
 
 ### 规则与底线
 
@@ -72,7 +74,7 @@ Status: implemented
 
 ### 会话授权
 
-审批面板只有三种结果：一次允许、本会话允许、拒绝。grant 以精确动作资源为键（`exec:git status`、`fs.write:src/app.ts`），只存内存；`/clear` 与 `/resume` 清空，进程退出即失效。它只能把 `ask` 变成 `allow`，压不过 deny、底线或上限。会话文件里没有任何授权记录。
+CLI 和 Desktop 的审批面板都只有三种结果：一次允许、本会话允许、拒绝。grant 以精确动作资源为键（`exec:git status`、`fs.write:src/app.ts`），只存内存；`/clear` 与 `/resume` 清空，进程退出即失效。它只能把 `ask` 变成 `allow`，压不过 deny、底线或上限。会话文件里没有任何授权记录。
 
 ### reviewer
 
@@ -104,8 +106,8 @@ Auto 的 reviewer 是一次独立的 provider 调用：自己的提示词与消�
 - **grant 不跨进程。** 恢复会话后，之前的“本会话允许”全部失效，必须重新批准；这是有意的，授权不能靠恢复会话悄悄回来。
 - **项目层不能放行。** 仓库无法为自己开白名单，代价是团队不能把“这个仓库里 `npm test` 免问”写进配置；要放开必须引入 workspace-trust 弹窗。
 - **agent 接收 `mode` 与 `sandboxPlatform`。** 旧的 `PermissionPolicy` 载体已删除，模式不再是可变的 policy 对象，而是每次 `runAgent()` 的一个参数；切换模式由宿主更新自己的状态。
-- **桌面审批还没有“本会话允许”。** CLI 已有；桌面只有允许/拒绝。
-- **`list_dir` / `grep` 仍靠只读兜底。** 它们尚未实现 `actionOf`。
+- **桌面审批已有“本会话允许”。** 和 CLI 一样只存内存；新建、`/clear`、`/resume` 或重启后清空。
+- **`list_dir` / `grep` 不再是只读兜底。** 两者都有 `actionOf`；遍历时通过 `readDecision` 逐路径复核，跳过并报告非 `allow` 的条目。
 - **沙箱只在 Linux。** Windows/macOS 的 shell 以宿主用户身份运行，reviewer 收到的隔离事实会如实写明“没有沙箱”。
 - **模式不落盘。** 会话文件只保留对话与 runtime notice；旧 `policy` 行在加载时被忽略，`--resume` 不恢复任何模式。
 
@@ -124,6 +126,8 @@ Auto 的 reviewer 是一次独立的 provider 调用：自己的提示词与消�
 **让 reviewer 拿不准时退回用户。** 那等于 Auto 仍然会打断用户，只是多绕一次模型调用；`ask` 在 Auto 里按拒绝处理。
 
 **“总是允许”时把规则写进磁盘（Claude/OpenCode 式）。** 一次点击变成持久授权，用户在最想快点过关时做的是政策决定。保留为内存 grant，持久授权只能由用户主动编辑规则文件。
+
+**让遍历工具自己匹配规则或硬编码保护路径。** 会把策略复制进工具，新的规则或 floor 条目不会自动生效；改为宿主注入 `readDecision`，让 `grep` / `list_dir` 仍然只向唯一的 `decide()` 提问。
 
 **项目层也允许 `allow`。** 克隆下来的仓库就能给自己开白名单；项目层改为只能加严。
 

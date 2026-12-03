@@ -141,7 +141,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
         "Add rules under \"permissions\" in config.json to allow specific actions.\n",
     );
   } else if (mode === "plan") {
-    err.write("plan mode: writes, commands, and web requests will be denied.\n");
+    err.write("plan mode: writes, commands, web requests, and MCP calls will be denied.\n");
   }
 
   let rules: readonly Rule[];

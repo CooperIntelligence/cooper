@@ -22,19 +22,19 @@ export const BUILTIN_COMMANDS = [
     name: "ask",
     aliases: [],
     usage: "/ask",
-    description: "approve writes, commands, and web requests",
+    description: "approve writes, commands, web requests, and MCP calls",
   },
   {
     name: "accept-edits",
     aliases: [],
     usage: "/accept-edits",
-    description: "accept workspace edits; commands and web requests still need approval",
+    description: "accept workspace edits; commands, web requests, and MCP calls still need approval",
   },
   {
     name: "auto",
     aliases: [],
     usage: "/auto",
-    description: "accept edits and let an independent reviewer answer command approvals",
+    description: "accept edits and let an independent reviewer judge commands, web requests, and MCP calls",
   },
   {
     name: "clear",

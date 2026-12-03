@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
-  SessionWriter, createRunCommandTool, createAutoReviewer, createSkillTool, diffText, discoverSkills,
+  SessionGrants, SessionWriter, createRunCommandTool, createAutoReviewer, createSkillTool, diffText, discoverSkills,
   hasSessionLocks, isRuntimeNotice, latestRuntimeNotice, listSessions, loadPermissionRules, loadProjectInstructions, loadSession, newSessionId, permissionModeNotice,
   resumeSession, runAgent, sessionWriterBusy, sessionsDir, workspaceKey,
   type ApprovalOutcome, type ApprovalRequest, type CommandShell, type LoadedSession, type Message,
@@ -32,6 +32,7 @@ type Chat = {
   config: Config;
   provider: Provider;
   mode: DesktopMode;
+  grants: SessionGrants;
   messages: Message[];
   writer: SessionWriter | null;
   sessionId: string | null;
@@ -220,6 +221,7 @@ export class DesktopRuntime {
     }
     return {
       messages, config, provider, mode, notice, preserveFittingHistory,
+      grants: new SessionGrants(),
       writer: saved?.header.version === 1 ? SessionWriter.from(saved) : null,
       sessionId: saved?.header.id ?? null,
       saved,
@@ -496,6 +498,7 @@ export class DesktopRuntime {
         messages: chat.messages, context: { root: workspace.root, shellSandbox: this.shellSandbox,
           shellNetwork: linuxWorkspaceNetwork(workspace.root, chat.config.linuxNetworkWorkspaces) }, mode: chat.mode, sandboxPlatform: this.sandboxPlatform,
         rules: permissionRules.rules,
+        grants: chat.grants,
         resolveAsk: chat.mode === "auto"
           ? createAutoReviewer(chat.provider, chat.config.reviewModel ?? chat.config.model, {
             workspace: workspace.root,
@@ -590,13 +593,14 @@ export class DesktopRuntime {
     });
   }
 
-  approve(id: string, allowed: boolean): void {
+  approve(id: string, outcome: ApprovalOutcome): void {
     const pending = this.approval;
     if (!pending || pending.event.id !== id) throw new Error("This approval is no longer active.");
+    if (outcome !== "allow" && outcome !== "allow-session" && outcome !== "deny") throw new Error("Invalid approval.");
     this.approval = undefined;
-    this.preparingTool = allowed;
-    this.emit({ type: "approval-closed", id, ...(allowed ? { preparing: true } : {}) });
-    pending.resolve(allowed ? "allow" : "deny");
+    this.preparingTool = outcome !== "deny";
+    this.emit({ type: "approval-closed", id, ...(this.preparingTool ? { preparing: true } : {}) });
+    pending.resolve(outcome);
   }
 
   private startTool(tool: Pick<ActiveTool, "callId" | "summary">): void {
@@ -619,7 +623,7 @@ export class DesktopRuntime {
         this.emit({ type: "draft-error", key: this.draftKey(workspace, chat), message: `Could not record stop request: ${error.message}` });
       }
     }
-    if (this.approval) this.approve(this.approval.event.id, false);
+    if (this.approval) this.approve(this.approval.event.id, "deny");
   }
 
   async dispose(): Promise<void> {

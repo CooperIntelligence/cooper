@@ -15,6 +15,8 @@ export function toolHasEffects(capabilities: readonly ToolCapability[] | undefin
 export type ToolContext = {
   /** Absolute path of the workspace the tools are allowed to touch. */
   root: string;
+  /** Host policy for read-only tools that touch many workspace-relative paths. Only "allow" is readable. */
+  readDecision?: (relativePath: string) => Promise<"allow" | "ask" | "deny">;
   /** Aborts in-flight work when the user interrupts or the host shuts down. */
   signal?: AbortSignal;
   shellSandbox?: ShellSandbox;

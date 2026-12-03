@@ -205,7 +205,7 @@ it.each(hasSessionLocks() ? [1, 2] : [1])("restores the tool results in a v%i co
   expect(pending.preview).toContain("-old");
   expect(pending.preview).toContain("+new");
   await expect(readFile(target, "utf8")).resolves.toBe("old\r\n");
-  runtime.approve(pending.id, true);
+  runtime.approve(pending.id, "allow");
 
   const state = await sending;
   await expect(readFile(target, "utf8")).resolves.toBe("new\r\n");
@@ -235,6 +235,28 @@ it.each(hasSessionLocks() ? [1, 2] : [1])("restores the tool results in a v%i co
   expect(runtime.newChat(state.sessionId!).mode).toBe("ask");
 });
 
+it("asks only once for identical writes approved for the session", async () => {
+  runtime.setMode("ask");
+  const write = { name: "write", arguments: '{"path":"target.txt","content":"new\\n"}' };
+  replies = [
+    { content: "", toolCalls: [{ ...write, id: "first-write" }] },
+    { content: "", toolCalls: [{ ...write, id: "second-write" }] },
+    done,
+  ];
+
+  const sending = runtime.send("Write the same content twice");
+  const pending = await approval;
+  runtime.approve(pending.id, "allow-session");
+  await sending;
+
+  expect(events.filter(({ type }) => type === "approval")).toEqual([pending]);
+  expect(events.filter(({ type }) => type === "tool")).toMatchObject([
+    { callId: "first-write", isError: false },
+    { callId: "second-write", isError: false },
+  ]);
+  await expect(readFile(target, "utf8")).resolves.toBe("new\n");
+});
+
 it("restores a legacy tool result without display metadata", () => {
   const session = SessionWriter.create({ cwd: root, home, model: "test-model", version: 1 });
   expect(session.appendMessage({ role: "user", content: "Show the file" })).toBeNull();
@@ -259,7 +281,7 @@ it("shows the shell description with the command before approval", async () => {
     expect(pending.preview).toContain(`Purpose: ${input.description}`);
     expect(pending.preview).toContain(input.command);
   } finally {
-    runtime.approve(pending.id, false);
+    runtime.approve(pending.id, "deny");
     await sending;
   }
 });
@@ -312,7 +334,7 @@ it("exposes a running approved tool until its matching result is written", async
   try {
     const pending = await approval;
     expect(runtime.getState()?.activeTool).toBeUndefined();
-    runtime.approve(pending.id, true);
+    runtime.approve(pending.id, "allow");
     await started;
     const start = events.find(({ type }) => type === "tool-start");
     expect(start).toMatchObject({ callId: "slow-call", summary: "Run slow task", startedAt: expect.any(Number) });
@@ -428,13 +450,13 @@ it.each(["deny", "stop"])("keeps the file intact when the approval is closed wit
   const sending = runtime.send("Update the file");
   const pending = await approval;
   if (action === "stop") runtime.stop();
-  else runtime.approve(pending.id, false);
+  else runtime.approve(pending.id, "deny");
   const result = await sending;
 
   await expect(readFile(target, "utf8")).resolves.toBe("old\r\n");
   expect(events).toContainEqual({ type: "approval-closed", id: pending.id });
   expect(events.some(({ type }) => type === "tool-start")).toBe(false);
-  expect(() => runtime.approve(pending.id, true)).toThrow("no longer active");
+  expect(() => runtime.approve(pending.id, "allow")).toThrow("no longer active");
   const saved = resumeSession({ cwd: root, home, id: result.sessionId! });
   if (saved.header.version === 1) return;
   if (action === "stop") {
@@ -516,7 +538,7 @@ itWithLocks("requires a read-only review and separate confirmation after an unce
   replies = [edit, done];
   const continuing = runtime.continueTurn("turn", true);
   const pending = await approval;
-  runtime.approve(pending.id, true);
+  runtime.approve(pending.id, "allow");
   expect((await continuing).run).toMatchObject({ status: "completed", needsReview: false });
   await expect(readFile(target, "utf8")).resolves.toBe("new\r\n");
   await expect(runtime.send("An independent turn")).rejects.toThrow("No response scripted");
@@ -564,7 +586,7 @@ itWithLocks("stops after an approved edit when its result cannot be written", as
   });
   try {
     const sending = runtime.send("Update the file");
-    runtime.approve((await approval).id, true);
+    runtime.approve((await approval).id, "allow");
     await expect(sending).rejects.toThrow("Could not save tool result");
     expect(requests).toHaveLength(1);
     await expect(readFile(target, "utf8")).resolves.toBe("new\r\n");

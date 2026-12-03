@@ -42,9 +42,9 @@ export function modeForCommand(name: ModeCommandName): ApprovalMode {
 
 export function modeDescription(mode: ApprovalMode): string {
   if (mode === "plan") return "plan (read-only)";
-  if (mode === "acceptEdits") return "accept edits (commands still need approval)";
-  if (mode === "auto") return "auto (commands are reviewed by an independent model)";
-  return "ask (approve writes, commands, and web requests)";
+  if (mode === "acceptEdits") return "accept edits (commands, web requests, and MCP calls still need approval)";
+  if (mode === "auto") return "auto (commands, web requests, and MCP calls are reviewed by an independent model)";
+  return "ask (writes, commands, web requests, and MCP calls need approval)";
 }
 
 /** Who answers approval prompts in this mode. */

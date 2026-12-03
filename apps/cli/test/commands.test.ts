@@ -110,9 +110,9 @@ describe("command registry", () => {
 
   it("describes modes and renders help for every registered command", () => {
     expect(modeDescription("plan")).toBe("plan (read-only)");
-    expect(modeDescription("auto")).toBe("auto (commands are reviewed by an independent model)");
-    expect(modeDescription("acceptEdits")).toBe("accept edits (commands still need approval)");
-    expect(modeDescription("ask")).toBe("ask (approve writes, commands, and web requests)");
+    expect(modeDescription("auto")).toBe("auto (commands, web requests, and MCP calls are reviewed by an independent model)");
+    expect(modeDescription("acceptEdits")).toBe("accept edits (commands, web requests, and MCP calls still need approval)");
+    expect(modeDescription("ask")).toBe("ask (writes, commands, web requests, and MCP calls need approval)");
 
     const help = commandHelp("plan");
     expect(help).toContain("current mode: plan (read-only)");

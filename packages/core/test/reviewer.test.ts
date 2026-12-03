@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AskResolverInput } from "../src/permission/ask.js";
-import { execAction, mcpAction, netAction, type Action } from "../src/permission/action.js";
+import { execAction, fileAction, mcpAction, netAction, type Action } from "../src/permission/action.js";
 import type { ChatRequest, Provider } from "../src/provider/types.js";
 import { createAutoReviewer } from "../src/reviewer.js";
 
@@ -69,6 +69,39 @@ describe("createAutoReviewer", () => {
     expect(evidence).toContain("github");
     expect(evidence).toContain("create_issue");
     expect(evidence).toContain("bug");
+  });
+
+  it("sends the file diff as evidence for a write", async () => {
+    const requests: ChatRequest[] = [];
+    const reviewer = createAutoReviewer(
+      providerReturning('{"decision":"deny","reason":"removes the body"}', requests),
+      "m",
+      boundary,
+    );
+    const action = fileAction("fs.write", {
+      verdict: "inside",
+      canonical: "/ws/src/app.ts",
+      root: "/ws",
+    });
+    const review = await reviewer(input(action, {
+      toolName: "write",
+      summary: "Write src/app.ts (8 chars)\nnew body",
+      input: { path: "src/app.ts", content: "new body" },
+      preview: {
+        kind: "diff",
+        path: "src/app.ts",
+        before: "the old body that must survive",
+        after: "new body",
+        createsFile: false,
+        revalidate: async () => true,
+      },
+    }));
+
+    expect(review.decision).toBe("deny");
+    const evidence = requests[0]?.messages[1]?.content ?? "";
+    expect(evidence).toContain('"kind":"diff"');
+    expect(evidence).toContain("the old body that must survive");
+    expect(evidence).toContain("new body");
   });
 
   it("returns ask when the reviewer answer is not a verdict", async () => {
