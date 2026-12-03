@@ -1,0 +1,162 @@
+name: Package validation
+
+on:
+  push:
+    branches:
+      - main
+      - refactor/permission-hardening
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  npm-package:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.12.0"
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Pack and install the npm tarball
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content apps/cli/package.json -Raw | ConvertFrom-Json).version
+          $packDir = Join-Path $env:RUNNER_TEMP 'pack'
+          New-Item -ItemType Directory -Path $packDir -Force | Out-Null
+          npm pack --workspace @cooper-intelligence/cooper-code --pack-destination $packDir --json | Out-Null
+          $tgz = Get-ChildItem -LiteralPath $packDir -Filter '*.tgz' | Select-Object -First 1
+          if (-not $tgz) { throw 'npm pack produced no tarball.' }
+
+          $prefix = Join-Path $env:RUNNER_TEMP 'npm-prefix'
+          npm install -g --prefix $prefix $tgz.FullName
+          $cooper = Join-Path $prefix 'cooper.cmd'
+          $actual = & $cooper --version
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $version) {
+            throw "Unexpected npm CLI version: '$actual' (expected '$version')."
+          }
+          & $cooper --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'npm CLI --help failed.' }
+
+          $artifactDir = Join-Path $env:GITHUB_WORKSPACE 'artifacts'
+          New-Item -ItemType Directory -Path $artifactDir -Force | Out-Null
+          Copy-Item -LiteralPath $tgz.FullName -Destination $artifactDir
+      - name: Build and smoke the SEA executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content apps/cli/package.json -Raw | ConvertFrom-Json).version
+          $env:COOPER_BUILD_VERSION = $version
+          npm run package
+          $actual = & .\dist\cooper.exe --version
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $version) {
+            throw "Unexpected SEA version: '$actual' (expected '$version')."
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-windows
+          path: |
+            artifacts/*.tgz
+            dist/cooper.exe
+          if-no-files-found: error
+
+  inno-installers:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.12.0"
+          cache: npm
+      - run: npm ci
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Inno Setup 7
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe'
+          $expected = '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup-7.1.1-x64.exe'
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $installer
+          $actual = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -cne $expected) { throw "Inno Setup download hash mismatch: $actual" }
+          Start-Process -FilePath $installer `
+            -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait
+
+          $iscc = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 7\ISCC.exe'),
+            'C:\Program Files\Inno Setup 7\ISCC.exe',
+            'C:\Program Files (x86)\Inno Setup 7\ISCC.exe'
+          ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $iscc) { throw 'ISCC.exe was not found after installing Inno Setup 7.' }
+          "ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Cache the bundled PowerShell runtime
+        uses: actions/cache@v4
+        with:
+          path: dist/tools
+          key: cooper-powershell-7.7.0
+      - name: Build CLI and Desktop installers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content apps/cli/package.json -Raw | ConvertFrom-Json).version
+          ./scripts/build-native-setup.ps1 -Version $version -InnoCompiler $env:ISCC
+          ./scripts/build-desktop-setup.ps1 -Version $version -InnoCompiler $env:ISCC
+      - name: Install and uninstall the CLI package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content apps/cli/package.json -Raw | ConvertFrom-Json).version
+          $setup = Get-ChildItem -LiteralPath 'dist/native-setup' -Filter 'CooperSetup-*.exe' |
+            Select-Object -First 1
+          if (-not $setup) { throw 'CLI installer was not produced.' }
+          $install = Join-Path $env:RUNNER_TEMP 'cooper-cli-install'
+          Start-Process -FilePath $setup.FullName `
+            -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$install") -Wait
+          $launcher = Join-Path $install 'bin\cooper.exe'
+          if (-not (Test-Path -LiteralPath $launcher)) { throw 'Installed CLI launcher is missing.' }
+          $actual = & $launcher --version
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $version) {
+            throw "Unexpected installed CLI version: '$actual' (expected '$version')."
+          }
+          $uninstall = Join-Path $install 'unins000.exe'
+          if (Test-Path -LiteralPath $uninstall) {
+            Start-Process -FilePath $uninstall `
+              -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait
+          }
+      - name: Install and uninstall the Desktop package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem -LiteralPath 'dist/desktop-setup' -Filter 'CooperDesktopSetup-*.exe' |
+            Select-Object -First 1
+          if (-not $setup) { throw 'Desktop installer was not produced.' }
+          $install = Join-Path $env:RUNNER_TEMP 'cooper-desktop-install'
+          Start-Process -FilePath $setup.FullName `
+            -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$install") -Wait
+          $desktop = Join-Path $install 'Cooper Desktop.exe'
+          if (-not (Test-Path -LiteralPath $desktop)) { throw 'Installed Desktop executable is missing.' }
+          $uninstall = Join-Path $install 'unins000.exe'
+          if (Test-Path -LiteralPath $uninstall) {
+            Start-Process -FilePath $uninstall `
+              -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installers
+          path: |
+            dist/native-setup/*.exe
+            dist/desktop-setup/*.exe
+          if-no-files-found: error
