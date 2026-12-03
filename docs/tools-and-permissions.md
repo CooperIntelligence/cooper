@@ -211,9 +211,7 @@ shell 没有“工作区内/外”之分——没有沙箱时，任何命令都�
 
 `-p` 没有审批者：`ask` 一律拒绝，除非规则或 `--allow <glob>`（fs.write）/ `--allow-exec <pattern>`（exec）放行。`--mode auto` 安装 reviewer，reviewer 拿不准同样拒绝。被拒绝的工具让退出码为 2，运行失败为 1。stderr 在存在规则或 reviewer 时打印 `permission: mode=… resolver=… rules=N` 与每条生效规则；规则文件写错以退出码 1 结束。
 
-## 现状与遗留
-
-已实现：
+## 现状
 
 - `permission/{contain,action,rules,floor,preset,decide,shell,config,files,grants,mode,ask}.ts` 与 `reviewer.ts`；
 - 四种模式 Plan / Ask / Accept edits / Auto；模式 = preset + resolver；
@@ -224,9 +222,24 @@ shell 没有“工作区内/外”之分——没有沙箱时，任何命令都�
 - headless 的 `--allow` / `--allow-exec` / 退出码 2 / 启动横幅；
 - 模式不作为可恢复状态保存、`--resume` 不恢复；会话只保留给模型看的运行时通知，旧 `policy` 行加载时忽略。
 
-遗留：
+## 待决问题登记
 
-- reviewer 只有一个 `reviewModel`，尚未按动作类型分流到不同模型；
-- 本地规则层 `<workspace>/.cooper/permissions.local.json` 位于工作区内且允许 `allow`：克隆来的仓库可以自带放行规则，信任边界待定；
-- grant 的粒度是资源键而不是完整调用：`exec` 不含 cwd、`net` 不含路径、`mcp` 不含参数；是否收紧待定；
-- 清理目前没有生产入口的内部预设 `dontAsk`。
+以下四项是当前实现已知、但还没有决定处理方式的问题。编号固定；做出决定后，在对应条目里记录结论、日期和影响，不要把已经决定的内容留在这里。最后更新：2026-12-03。
+
+| ID | 问题 | 当前行为 | 已知影响 | 状态 |
+| --- | --- | --- | --- | --- |
+| **P1** | 本地规则层的信任边界 | 自动读取 `<workspace>/.cooper/permissions.local.json`，local 允许 `allow` | 克隆仓库可自带放行规则；`.gitignore` 只能防误提交 | 待定 |
+| **P2** | grant 的粒度 | 资源键：`exec` 不含 cwd、`net` 只到主机、`mcp` 不含参数 | 同键后续调用复用一次授权，范围可能大于用户理解 | 待定 |
+| **P3** | reviewer 的模型选择 | 只有一个 `reviewModel`，不按动作类型分流 | 无法为 shell / 网页 / MCP 使用不同成本或能力的模型 | 待定 |
+| **P4** | `dontAsk` 预设 | 有定义和测试，但生产路径没有入口 | 文档和代码保留一个不会被选择的预设 | 待定 |
+
+### P1 — 本地规则层的信任边界
+
+- 读取点：[`files.ts`](../packages/core/src/permission/files.ts) 在启动、`/reload`、headless 启动前和 Desktop 每轮开始前读取 local 层。
+- 问题：local 文件位于工作区内；一个克隆下来的仓库只要带着这个文件，就能把自己不提交到项目层的 `allow` 规则塞进用户进程。`.gitignore` 只能避免本机误提交，不能阻止恶意仓库跟踪该文件。
+- 约束：用户层 `~/.cooper/config.json` 必须保留放行能力；项目层已经只能 `ask`/`deny`；local 层原本是为了“本机手写、不提交”的规则，但当前没有 workspace-trust 机制来证明“这个文件是本机用户写的”。
+- 可选方向：
+  1. **local 降为只能 `ask`/`deny`**：和项目层一样，放行只能来自用户层。改动小，立即堵住克隆仓库自带放行；代价是 local 不能再做“本工作区免问”。
+  2. **引入 workspace trust**：首次打开工作区时询问是否信任本地规则；信任后 local 可 `allow`。体验最好，但要新增持久信任状态和 UI/CLI 交互。
+  3. **删除 local 层**：减少一层来源；本机规则写进用户配置，项目收紧写进项目层。最简单，但失去“按工作区、不提交”的 deny/ask 规则。
+- 推荐：先做 1（安全默认），把 2 作为后续独立能力；如果近期没有 workspace-trust 计划，3 也可接受。
