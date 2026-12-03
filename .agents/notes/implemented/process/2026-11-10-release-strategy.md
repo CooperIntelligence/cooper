@@ -7,7 +7,7 @@ Status: implemented
 Cooper 目前没有任何分发渠道：用户只能 clone 仓库自己构建。开始发 npm 时会遇到
 一组互相牵连、且改名成本随时间上升的一次性决策 —— 包名、发布什么、以什么形态
 发布。npm 上无 scope 的 `cooper` 已被他人占用；组织 `cooper-intelligence` 与
-账号 `boogon` 已创建但从未使用。如果不把理由固定下来，半年后的维护者会重新
+发布账号已创建但从未使用。如果不把理由固定下来，半年后的维护者会重新
 调研一遍，或者随手选一个「看起来合理」的名字，而包名一旦发布就很难再改
 （用户肌肉记忆、文档、搜索排名都会锁死它）。
 
@@ -64,7 +64,7 @@ Claude Code 的实际做法（拆包核对过 0.2.x、1.0.x、2.1.322 三个阶�
 
 ### 发布流程
 
-- **首发手动**：`npm login`（boogon）→ `npm pack --dry-run` 检查内容 →
+- **首发手动**：`npm login`（发布账号）→ `npm pack --dry-run` 检查内容 →
   `AUTHORIZED=true npm publish --access public`（tag 按纪律显式指定）→
   全局安装冒烟。先验证整条链路。
 - 跑通后接 CI（tag 触发、`AUTHORIZED` 护栏、`--provenance`）。
@@ -81,7 +81,7 @@ Claude Code 的实际做法（拆包核对过 0.2.x、1.0.x、2.1.322 三个阶�
   「品牌零改动」看似稳，实为伪收益 —— 此刻尚未发布任何东西，改名成本是
   零，以后才是真的贵。且名字不带品类信号。
 - **无 scope 的 `cooper-code`**：名字可用（已查 404），但归属个人账号
-  `boogon` 而非组织；组织包才能多人共管、脱离个人账号存续，也与已建好的
+  而非组织；组织包才能多人共管、脱离个人账号存续，也与已建好的
   `cooper-intelligence` org 意图一致。
 - **core + cli 双包发布**：core 的 `main` 目前直指 TS 源码，发它需要
   一整套 tsc 构建 + `exports` 映射 + 版本联动，而 npm 上没有任何库消费者，

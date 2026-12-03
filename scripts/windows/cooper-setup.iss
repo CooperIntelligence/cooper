@@ -66,14 +66,30 @@ function SetChildVariable(Name, Value: String): Integer;
 
 function PortableBinPath(Path: String): String;
 var
-  LocalAppData, Prefix: String;
+  Prefix: String;
 begin
-  LocalAppData := ExpandConstant('{localappdata}');
-  Prefix := AddBackslash(LocalAppData);
+  Prefix := AddBackslash(ExpandConstant('{localappdata}'));
   if CompareText(Copy(Path, 1, Length(Prefix)), Prefix) = 0 then
-    Result := '%LOCALAPPDATA%\' + Copy(Path, Length(Prefix) + 1, Length(Path))
-  else
-    Result := Path;
+  begin
+    Result := '%LOCALAPPDATA%\' + Copy(Path, Length(Prefix) + 1, Length(Path));
+    Exit;
+  end;
+
+  Prefix := AddBackslash(ExpandConstant('{userappdata}'));
+  if CompareText(Copy(Path, 1, Length(Prefix)), Prefix) = 0 then
+  begin
+    Result := '%APPDATA%\' + Copy(Path, Length(Prefix) + 1, Length(Path));
+    Exit;
+  end;
+
+  Prefix := AddBackslash(ExpandConstant('{userprofile}'));
+  if CompareText(Copy(Path, 1, Length(Prefix)), Prefix) = 0 then
+  begin
+    Result := '%USERPROFILE%\' + Copy(Path, Length(Prefix) + 1, Length(Path));
+    Exit;
+  end;
+
+  Result := Path;
 end;
 
 function EditUserPath(Action: String): Boolean;
