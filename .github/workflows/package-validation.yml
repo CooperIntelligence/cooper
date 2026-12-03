@@ -29,9 +29,9 @@ jobs:
       - name: Use a non-8.3 temp directory
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Path 'C:\temp' -Force | Out-Null
-          "TEMP=C:\temp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "TMP=C:\temp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          New-Item -ItemType Directory -Path 'C:\Temp' -Force | Out-Null
+          "TEMP=C:\Temp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "TMP=C:\Temp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - run: npm run typecheck
       - run: npm test
       - name: Pack and install the npm tarball

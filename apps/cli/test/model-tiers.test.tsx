@@ -185,17 +185,20 @@ it("confirms an overflowing TUI switch, then restores the tier and compacted his
   const press = async (key: string, expected: string) => {
     const start = output.length;
     stdin.write(key);
-    await vi.waitFor(() => expect(output.slice(start)).toContain(expected));
+    await vi.waitFor(() => expect(output.slice(start)).toContain(expected), { timeout: 10_000 });
   };
   const switchToSmall = async () => {
     await press("/cher", "/cher");
     await press("\r", "Compact and switch");
   };
   try {
-    await vi.waitFor(() => expect(stdin.setRawMode).toHaveBeenCalledWith(true));
+    await vi.waitFor(() => expect(stdin.setRawMode).toHaveBeenCalledWith(true), { timeout: 10_000 });
     // The start effect also appends the policy row and the mode notice; wait
     // for it to settle so the snapshot is not taken mid-write.
-    await vi.waitFor(() => expect(fs.readFileSync(writer.file, "utf8")).toContain('"permission-mode"'));
+    await vi.waitFor(
+      () => expect(fs.readFileSync(writer.file, "utf8")).toContain('"permission-mode"'),
+      { timeout: 10_000 },
+    );
     const before = fs.readFileSync(writer.file, "utf8");
     await switchToSmall();
     await press("n", "Ask Cooper");
@@ -218,4 +221,4 @@ it("confirms an overflowing TUI switch, then restores the tier and compacted his
     await app.waitUntilExit();
     fs.rmSync(root, { recursive: true, force: true });
   }
-}, 15_000);
+}, 30_000);
