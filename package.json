@@ -12,6 +12,7 @@
     "build": "node scripts/build.mjs",
     "build:linux-sandbox": "node scripts/build-linux-sandbox.mjs",
     "package": "node scripts/package.mjs",
+    "package:linux": "node scripts/package-linux.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "dev:desktop": "npm run dev --workspace @cooper/desktop"

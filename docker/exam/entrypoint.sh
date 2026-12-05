@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+umask 077
 
 # Help/version must work before a provider is configured.
 case "${1:-}" in
@@ -18,27 +19,21 @@ if [ ! -f "$config" ]; then
   : "${COOPER_BASE_URL:?set COOPER_BASE_URL}"
   : "${COOPER_API_KEY:?set COOPER_API_KEY or mount /home/cooper/.cooper/config.json}"
 
-  export COOPER_CONFIG_PATH="$config"
-  node <<'NODE'
-const fs = require("node:fs");
-const path = require("node:path");
-
-const file = process.env.COOPER_CONFIG_PATH;
-const config = {
-  protocol: process.env.COOPER_PROTOCOL,
-  model: process.env.COOPER_MODEL,
-  baseURL: process.env.COOPER_BASE_URL,
-  apiKey: process.env.COOPER_API_KEY,
-};
-
-const window = Number(process.env.COOPER_CONTEXT_WINDOW);
-if (Number.isFinite(window) && window > 0) {
-  config.context = { window };
-}
-
-fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-fs.writeFileSync(file, JSON.stringify(config), { mode: 0o600 });
-NODE
+  mkdir -p "$(dirname "$config")"
+  jq -n \
+    --arg protocol "$COOPER_PROTOCOL" \
+    --arg model "$COOPER_MODEL" \
+    --arg baseURL "$COOPER_BASE_URL" \
+    --arg apiKey "$COOPER_API_KEY" \
+    --arg window "${COOPER_CONTEXT_WINDOW:-}" \
+    '{
+      protocol: $protocol,
+      model: $model,
+      baseURL: $baseURL,
+      apiKey: $apiKey
+    } + (if $window == "" then {} else { context: { window: ($window | tonumber) } } end)' \
+    > "$config"
+  chmod 600 "$config"
 fi
 
 exec cooper "$@"

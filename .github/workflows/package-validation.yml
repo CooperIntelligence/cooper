@@ -81,6 +81,59 @@ jobs:
             dist/cooper.exe
           if-no-files-found: error
 
+  linux-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.13.0"
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux build and runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap libssl-dev pkg-config
+      - run: npm ci --workspace @cooper-intelligence/cooper-code --include-workspace-root
+      - name: Set build identity
+        run: |
+          version=$(node -p "require('./apps/cli/package.json').version")
+          echo "COOPER_BUILD_VERSION=$version" >> "$GITHUB_ENV"
+          echo "COOPER_BUILD_COMMIT=$GITHUB_SHA" >> "$GITHUB_ENV"
+      - name: Build the Linux sandbox helper
+        run: npm run build:linux-sandbox
+      - name: Build the SEA executable
+        run: npm run package
+      - name: Package the runtime tarball
+        run: npm run package:linux
+      - name: Smoke the runtime tarball
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./apps/cli/package.json').version")
+          tarball=$(ls dist/cooper-*-linux-*.tar.gz)
+          test -n "$tarball"
+          tar -tzf "$tarball" | grep -q '/bin/cooper$'
+          tar -tzf "$tarball" | grep -q '/bin/sandbox/linux-[^/]*/cooper-shell-sandbox$'
+          install_dir="$RUNNER_TEMP/cooper-runtime"
+          mkdir -p "$install_dir"
+          tar -xzf "$tarball" -C "$install_dir" --strip-components=1
+          test -x "$install_dir/bin/cooper"
+          test -x "$install_dir/bin/sandbox/linux-$(node -p 'process.arch')/cooper-shell-sandbox"
+          actual=$("$install_dir/bin/cooper" --version)
+          test "$actual" = "$version"
+          "$install_dir/bin/cooper" --help >/dev/null
+          if ldd "$install_dir/bin/sandbox/linux-$(node -p 'process.arch')/cooper-shell-sandbox" | grep -q 'not found'; then
+            echo "sandbox helper has unresolved shared libraries" >&2
+            exit 1
+          fi
+          bwrap --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-linux
+          path: dist/cooper-*-linux-*.tar.gz
+          if-no-files-found: error
+
   inno-installers:
     runs-on: windows-latest
     timeout-minutes: 30

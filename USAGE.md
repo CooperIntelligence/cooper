@@ -21,7 +21,7 @@ npm run dev -- <参数>       # 带参数运行
 npm run build              # 打包到 apps/cli/dist/cooper.mjs（bin 名 cooper）
 ```
 
-考试机容器镜像的构建、配置注入和 sandbox 权限见 [考生镜像](docs/exam-image.md)。
+考试机考生镜像使用预构建的 Linux 运行时 tarball，不在镜像内构建 Cooper；产物布局、镜像安装和 sandbox 权限见 [考生镜像](docs/exam-image.md)。
 
 ### Linux 沙箱
 
