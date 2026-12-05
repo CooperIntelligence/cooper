@@ -113,8 +113,10 @@ jobs:
           version=$(node -p "require('./apps/cli/package.json').version")
           tarball=$(ls dist/cooper-*-linux-*.tar.gz)
           test -n "$tarball"
-          tar -tzf "$tarball" | grep -q '/bin/cooper$'
-          tar -tzf "$tarball" | grep -q '/bin/sandbox/linux-[^/]*/cooper-shell-sandbox$'
+          listing="$RUNNER_TEMP/cooper-runtime.list"
+          tar -tzf "$tarball" > "$listing"
+          grep -q '/bin/cooper$' "$listing"
+          grep -q '/bin/sandbox/linux-[^/]*/cooper-shell-sandbox$' "$listing"
           install_dir="$RUNNER_TEMP/cooper-runtime"
           mkdir -p "$install_dir"
           tar -xzf "$tarball" -C "$install_dir" --strip-components=1
@@ -123,7 +125,7 @@ jobs:
           actual=$("$install_dir/bin/cooper" --version)
           test "$actual" = "$version"
           "$install_dir/bin/cooper" --help >/dev/null
-          if ldd "$install_dir/bin/sandbox/linux-$(node -p 'process.arch')/cooper-shell-sandbox" | grep -q 'not found'; then
+          if ldd "$install_dir/bin/sandbox/linux-$(node -p 'process.arch')/cooper-shell-sandbox" 2>&1 | grep 'not found'; then
             echo "sandbox helper has unresolved shared libraries" >&2
             exit 1
           fi
