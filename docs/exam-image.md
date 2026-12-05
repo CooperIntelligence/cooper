@@ -102,19 +102,19 @@ stdout 是一条 `run.finished` JSON；`/out/run.jsonl` 是完整账本。字段
 - 容器内用户是 UID 1000 的 `cooper`；`/workspace` 和 `/out` 需要对它可写。宿主机 bind mount 的 UID 不一致时，在宿主机把这几个目录交给 UID 1000，或把配置也以只读方式挂载后再用 `--user` 覆盖，避免入口脚本无法写 `/home/cooper/.cooper/config.json`。
 - `--metrics-out` 是 Cooper 进程直接写文件，不经过 shell 沙箱；`/out` 必须可写。
 - `plan` 模式不执行写、命令、网络或 MCP，只读任务可以用它验证镜像连通性。
-- 需要 shell 的考试必须让容器允许 bubblewrap 创建命名空间。通常先试：
+- 需要 shell 的考试必须让容器允许 bubblewrap 创建命名空间。默认运行配置只使用：
 
 ```bash
 --security-opt seccomp=unconfined
 ```
 
-如果宿主机内核或容器运行时仍拒绝 `bwrap`，考试机需要给考生容器：
+如果宿主机内核或容器运行时仍拒绝 `bwrap`，说明这个 runner 不在已验证的隔离边界内，不能静默升级权限。考试机若必须放行，应显式登记权限例外并记录：
 
 ```bash
 --cap-add SYS_ADMIN --security-opt seccomp=unconfined
 ```
 
-或等价的 `--privileged` 运行配置。`--privileged` 会扩大容器权限，只应在考试机自己的隔离边界内使用。
+`--privileged` 是更大的例外，不能作为默认或自动回退；只在考试机自身隔离边界内、且有运行记录时使用。当前镜像文档中的 `plan` 验收只证明 CLI、模型配置和账本可用；shell 写文件和执行命令必须在目标 runner 上用模拟端点单独验收，见下文。
 
 ## 验证
 
@@ -135,17 +135,19 @@ docker run --rm -i \
   -C /workspace -p "Reply with exactly OK" \
   --mode plan --no-session \
   --output-format json \
-  --metrics-out /out/run.jsonl
+  --metrics-out /out/run.jsonl \
+  > out/result.json
 
-jq -s 'last | {status,exitCode,answer,tokens,cacheHitRate,timing}' out/run.jsonl
+# answer 只在 stdout 的最终结果里；账本不含正文。
+jq '{status,exitCode,answer,tokens,cacheHitRate,timing}' out/result.json
+jq -s 'last | {status,exitCode,requests,tokens,cacheHitRate,timing}' out/run.jsonl
 ```
 
-最后一条 `run.finished` 应该满足：
+预期：
 
 ```text
-status = completed
-exitCode = 0
-answer = OK
+out/result.json: answer = OK, status = completed, exitCode = 0
+out/run.jsonl:  最后一条 run.finished 的 status = completed, exitCode = 0
 ```
 
 ## 任务专用镜像

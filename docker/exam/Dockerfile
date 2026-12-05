@@ -1,6 +1,7 @@
 # Build the single-file CLI bundle. Node 26 is required by the SEA packaging
 # pipeline, and is also a safe runtime for the bundled ESM CLI.
-FROM node:26-bookworm-slim AS cliWORKDIR /src
+FROM node:26-bookworm-slim AS cli
+WORKDIR /src
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates git python3 make g++ \
  && rm -rf /var/lib/apt/lists/*
@@ -28,7 +29,11 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends bash bubblewrap ca-certificates git passwd \
  && rm -rf /var/lib/apt/lists/*
 
-RUN useradd --create-home --uid 1000 --shell /bin/bash cooper \
+# The official Node image already owns UID/GID 1000 as `node`; rename that
+# single identity instead of creating a second UID 1000 account.
+RUN groupmod -n cooper node \
+ && usermod -l cooper -d /home/cooper -m node \
+ && usermod -s /bin/bash cooper \
  && mkdir -p /workspace /out /opt/cooper/sandbox/linux-x64 \
  && chown -R cooper:cooper /home/cooper /workspace /out
 
