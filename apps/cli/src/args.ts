@@ -2,6 +2,8 @@ import { modelTierSchema, type ModelTier } from "@cooper/core";
 import type { ApprovalMode } from "@cooper/host";
 import type { Settings } from "@cooper/host";
 
+export type OutputFormat = "text" | "json" | "stream-json";
+
 export type ParsedArgs = {
   maintenance?: "update" | "check-update" | "rollback";
   tier?: ModelTier;
@@ -11,6 +13,10 @@ export type ParsedArgs = {
   cwd: string | undefined;
   /** Prompt for a non-interactive run. "-" means read stdin. null starts the TUI. */
   prompt: string | null;
+  /** stdout contract for a headless run. */
+  outputFormat: OutputFormat;
+  /** Optional JSONL run ledger written to this path. */
+  metricsOut: string | null;
   /** Stream the model's reasoning summary instead of just an indicator. */
   showReasoning: boolean;
   /** Session id to continue. null starts a fresh conversation. */
@@ -40,6 +46,11 @@ function parseModeValue(value: string | undefined): ApprovalMode {
   throw new Error(`Invalid --mode "${value ?? ""}". Use ask, acceptEdits, auto, or plan.`);
 }
 
+function parseOutputFormat(value: string | undefined): OutputFormat {
+  if (value === "text" || value === "json" || value === "stream-json") return value;
+  throw new Error(`Invalid --output-format "${value ?? ""}". Use text, json, or stream-json.`);
+}
+
 /**
  * Parses argv into CLI options. Pure: no I/O, no env reads, so it is unit
  * testable without booting Ink.
@@ -56,6 +67,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
     mode: undefined,
     cwd: undefined,
     prompt: null,
+    outputFormat: "text",
+    metricsOut: null,
     showReasoning: false,
     resume: null,
     session: true,
@@ -171,6 +184,26 @@ export function parseArgs(argv: string[]): ParsedArgs {
         break;
       }
 
+      case "--output-format": {
+        const value = inline ?? takeValue(index, name);
+        if (inline === undefined) index += 1;
+        parsed.outputFormat = parseOutputFormat(value);
+        break;
+      }
+
+      case "--json": {
+        parsed.outputFormat = "json";
+        break;
+      }
+
+      case "--metrics-out": {
+        const value = inline ?? takeValue(index, name);
+        if (inline === undefined) index += 1;
+        if (value.trim() === "") throw new Error("--metrics-out requires a file path.");
+        parsed.metricsOut = value;
+        break;
+      }
+
       case "--resume":
       case "-r": {
         let value = inline;
@@ -260,6 +293,12 @@ export function parseArgs(argv: string[]): ParsedArgs {
   }
   if (parsed.sessions && (parsed.prompt !== null || parsed.resume !== null)) {
     throw new Error("--sessions lists sessions and cannot run a prompt.");
+  }
+  if (parsed.prompt === null && parsed.outputFormat !== "text") {
+    throw new Error("--output-format and --json require -p.");
+  }
+  if (parsed.prompt === null && parsed.metricsOut !== null) {
+    throw new Error("--metrics-out requires -p.");
   }
 
   return parsed;

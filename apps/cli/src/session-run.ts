@@ -16,15 +16,16 @@ export function persistRunRecord(error: Error | null): void {
 
 /** v2 CLI runs use the same journal and dispatch barrier as Desktop. */
 export class CliSessionRun {
+  readonly runId: string;
   private phase: RunPhase = "model";
   private stopped = false;
 
-  constructor(private readonly writer: SessionWriter, messages: Message[]) {
+  constructor(private readonly writer: SessionWriter, messages: Message[], runId?: string) {
     const turnId = randomUUID();
     for (const message of messages.slice(0, -1)) persistRunRecord(writer.appendMessage(message));
     persistRunRecord(writer.appendMessage(messages.at(-1)!, undefined, undefined,
       { kind: "submission", requestId: randomUUID(), turnId }));
-    writer.startRun(turnId);
+    this.runId = writer.startRun(turnId, runId === undefined ? {} : { runId });
   }
 
   beforeTool = (call: ToolCall, mutable: boolean): void => {
@@ -35,6 +36,10 @@ export class CliSessionRun {
 
   awaitingApproval(): void {
     this.phase = "approval";
+  }
+
+  failureReason(): "storage-error" | "tool-error" | "provider-error" {
+    return this.phase === "storage" ? "storage-error" : this.phase === "tool" ? "tool-error" : "provider-error";
   }
 
   record(event: AgentEvent, messages: Message[]): void {

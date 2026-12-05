@@ -36,7 +36,7 @@ limit     = floor(budget * 0.92)
 
 - 开头的连续 system 块永不压缩；最新一组即使超预算也保留。
 - [`groupMessages()`](../packages/core/src/context/groups.ts) 把 assistant 工具调用与其全部结果视为原子组，压缩只能发生在组边界，工具结果只 stub 不删除——协议要求每个调用都有结果。显式 Skill 通知与其附带的用户请求也成一组。
-- 摘要替换成一条带固定前缀的 user 消息，预算 1,200 token，分块大小取 `min(60_000, max(8_000, 可用预算 × 0.5))`。**摘要失败绝不阻塞请求**：异常被吞掉继续走截断，摘要「不回本」则还原前缀。
+- 摘要替换成一条带固定前缀的 user 消息，预算 1,200 token，分块大小取 `min(60_000, max(8_000, 可用预算 × 0.5))`。**摘要失败绝不阻塞请求**：异常被吞掉继续走截断，摘要「不回本」则还原前缀。摘要请求成功时，各分块与最终合并请求的 usage 会汇总到该 `summarize` 动作，供运行账本计入总 token；失败或回滚的摘要不伪造 usage。
 - 删除的组会留下一条占位 user 消息，提示模型重新读文件或重跑命令。
 - 最新的权限模式通知必须存活：被摘要或删除带走时原样重挂，保证模式始终对模型可见。
 - 有动作时调用 [`invalidatePrefixContinuations()`](../packages/core/src/provider/continuation.ts)，把依赖被编辑前缀的续传数据标记为 `stale`，见 [模型协议与档位](providers.md)。

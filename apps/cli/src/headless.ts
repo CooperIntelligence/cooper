@@ -5,17 +5,22 @@ import {
   MODES,
   permissionModeNotice,
   runAgent,
+  RunMetricsCollector,
   type LoadedInstructions,
   type LoadedSession,
   type Message,
   type Provider,
   type Rule,
+  type RunMetricsRecord,
+  type RunMetricsStatus,
   type SessionWriter,
   type ShellSandbox,
   type ShellSandboxPlatform,
   type SkillCatalog,
   type Tool,
 } from "@cooper/core";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
 import { linuxWorkspaceNetwork, describeModel, modelRequestError, modelSelectionChanged, type ApprovalMode, type Config } from "@cooper/host";
 import { modelBudget, needsResumeBudgetCheck, transitionMessage } from "@cooper/host";
 import type { McpReport } from "@cooper/host";
@@ -24,6 +29,8 @@ import { visiblePreviewText } from "./preview.js";
 import { CliSessionRun, persistRunRecord } from "./session-run.js";
 import { webFetchOutput } from "./web-fetch-view.js";
 import { buildSystemPrompt, describeInstructions } from "@cooper/host";
+import type { OutputFormat } from "./args.js";
+import { MetricsLedger } from "./metrics-ledger.js";
 
 /** Minimal sink so tests can capture output without real streams. */
 export type Writer = { write(chunk: string): unknown };
@@ -59,6 +66,12 @@ export type HeadlessOptions = {
   mcp?: McpReport;
   /** Restored/refused mode information for stderr. */
   modeNotice?: string;
+  /** stdout contract; text is the default answer-only mode. */
+  outputFormat?: OutputFormat;
+  /** Write the append-only JSONL run ledger to this path. */
+  metricsOut?: string | null;
+  /** Version shown in the ledger. */
+  cooperVersion?: string | null;
 };
 
 const ICONS = { ok: "✓", error: "✗", denied: "⊘" } as const;
@@ -237,9 +250,47 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
     if (!durable) for (const message of userMessages) warnSession(session.appendMessage(message));
   }
 
+  const outputFormat = options.outputFormat ?? "text";
+  const runId = randomUUID();
+  const metrics = new RunMetricsCollector({
+    runId,
+    sessionId: session?.id ?? null,
+    model: config.model,
+    protocol: config.protocol,
+    mode,
+    cooperVersion: options.cooperVersion ?? null,
+    workspace: root,
+    contextWindow: config.context.window,
+    resumed: resumed !== null && resumed !== undefined,
+  });
+  let ledger: MetricsLedger | null = null;
+  if (options.metricsOut !== null && options.metricsOut !== undefined) {
+    try {
+      ledger = new MetricsLedger(path.resolve(root, options.metricsOut));
+    } catch (error) {
+      err.write(`metrics not saved: ${error instanceof Error ? error.message : String(error)}\n`);
+      return 1;
+    }
+  }
+  const emit = (record: RunMetricsRecord): void => {
+    if (ledger !== null) {
+      try {
+        ledger.write(record);
+      } catch (error) {
+        err.write(`metrics not saved: ${error instanceof Error ? error.message : String(error)}\n`);
+        try { ledger.close(); } catch { /* The ledger is already unusable. */ }
+        ledger = null;
+      }
+    }
+    if (outputFormat === "stream-json") out.write(`${JSON.stringify(record)}\n`);
+  };
+  emit(metrics.started);
+
   let atLineStart = true;
   let wroteText = false;
   let sawDelta = false;
+  let lastAnswer = "";
+  const answerParts: string[] = [];
 
   // Reasoning is display-only and never enters the conversation history.
   // It streams to stderr in real time: buffering to completed lines would
@@ -275,7 +326,8 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 
   const writeText = (delta: string) => {
     if (delta.length === 0) return;
-    out.write(delta);
+    answerParts.push(delta);
+    if (outputFormat === "text") out.write(delta);
     wroteText = true;
     atLineStart = delta.endsWith("\n");
   };
@@ -283,6 +335,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
   // Progress goes to stderr, but it must not visually collide with answer
   // text already in flight on stdout.
   const endTextLine = () => {
+    if (outputFormat !== "text") return;
     if (!atLineStart) {
       out.write("\n");
       atLineStart = true;
@@ -292,10 +345,14 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
   let sawToolStart = false;
   let denied = false;
   let run: CliSessionRun | undefined;
+  let outcome: RunMetricsStatus = "completed";
+  let outcomeReason: string | null = null;
+  let exitCode = 0;
+  let stop = false;
   const onStop = () => warnSession(run?.requestStop() ?? null);
   try {
     if (durable) {
-      run = new CliSessionRun(session!, userMessages);
+      run = new CliSessionRun(session!, userMessages, runId);
       signal?.addEventListener("abort", onStop, { once: true });
       if (signal?.aborted) onStop();
     }
@@ -322,10 +379,16 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
       beforeTool: run?.beforeTool,
       requireCompleteResponse: durable,
     })) {
+      const metric = metrics.record(event);
+      if (metric !== null) emit(metric);
       if (run) run.record(event, messages);
       switch (event.type) {
         case "turn-start": {
           sawDelta = false;
+          break;
+        }
+
+        case "model-attempt": {
           break;
         }
 
@@ -343,6 +406,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
         }
 
         case "assistant-done": {
+          lastAnswer = event.content;
           closeReasoning();
           // Some providers report text only in the completion, with no deltas.
           if (!sawDelta) writeText(event.content);
@@ -383,9 +447,15 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
         case "max-turns": {
           endTextLine();
           err.write(`Stopped after ${event.turns} turns without finishing.\n`);
-          return 1;
+          outcome = "limit-reached";
+          outcomeReason = "limit-reached";
+          exitCode = 1;
+          stop = true;
+          break;
         }
       }
+
+      if (stop) break;
 
       // Reasoning and text deltas are display-only; the durable assistant
       // message and tool results arrive as whole events.
@@ -402,18 +472,43 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
     closeReasoning();
     endTextLine();
     if (signal?.aborted) {
+      outcome = "stopped";
+      outcomeReason = "user-stop";
+      exitCode = 130;
       err.write("Interrupted.\n");
-      return 130;
+    } else {
+      outcome = "failed";
+      outcomeReason = run?.failureReason() ?? "provider-error";
+      exitCode = 1;
+      err.write(
+        `Error: ${visiblePreviewText(modelRequestError(config, error))}\n`,
+      );
     }
-    err.write(
-      `Error: ${visiblePreviewText(modelRequestError(config, error))}\n`,
-    );
-    return 1;
   } finally {
     signal?.removeEventListener("abort", onStop);
   }
 
-  if (wroteText && !atLineStart) out.write("\n");
-  // 2 tells scripts "a tool was denied", distinct from 1 (the run failed).
-  return denied ? 2 : 0;
+  if (outcome === "completed") {
+    // 2 tells scripts "a tool was denied", distinct from 1 (the run failed).
+    exitCode = denied ? 2 : 0;
+  }
+  if (wroteText && !atLineStart && outputFormat === "text") out.write("\n");
+
+  const summary = metrics.finish(outcome, outcomeReason, exitCode);
+  const answer = lastAnswer.length > 0 ? lastAnswer : answerParts.join("");
+  if (ledger !== null) {
+    try {
+      ledger.write(summary);
+    } catch (error) {
+      err.write(`metrics not saved: ${error instanceof Error ? error.message : String(error)}\n`);
+    }
+  }
+  try {
+    if (outputFormat === "json" || outputFormat === "stream-json") {
+      out.write(`${JSON.stringify({ ...summary, answer })}\n`);
+    }
+  } finally {
+    try { ledger?.close(); } catch { /* Best effort after a failed write. */ }
+  }
+  return exitCode;
 }

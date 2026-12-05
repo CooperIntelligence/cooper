@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { RunMetricsCollector } from "@cooper/core";
 import type { Config } from "@cooper/host";
 import {
   COMMANDS,
@@ -7,6 +8,7 @@ import {
   completeCommand,
   filterCommands,
   formatMcp,
+  formatRunMetrics,
   formatSessions,
   formatStatus,
   formatTools,
@@ -322,5 +324,41 @@ describe("formatStatus", () => {
     expect(text).toContain("200000 (assumed)");
     expect(text).toContain("Settings file: none (built-in defaults)");
     expect(text).toContain("Warning: oops");
+  });
+});
+
+describe("formatRunMetrics", () => {
+  it("renders the token, cache, time, and tool totals from one run", () => {
+    const collector = new RunMetricsCollector({
+      runId: "run-metrics",
+      model: "test-model",
+      mode: "ask",
+      startedAt: new Date(0),
+      now: () => 1_000,
+    });
+    collector.record({ type: "turn-start", turn: 1 });
+    collector.record({
+      type: "assistant-done",
+      content: "ok",
+      toolCalls: [],
+      finishReason: "stop",
+      durationMs: 800,
+      ttftMs: 120,
+      usage: {
+        inputTokens: 10,
+        cacheReadTokens: 30,
+        cacheWriteTokens: 20,
+        outputTokens: 5,
+      },
+    });
+    const text = formatRunMetrics(collector.finish("completed", null, 0, 1_000));
+    expect(text).toContain("Run run-metrics · completed");
+    expect(text).toContain("Cache hit: 50.0%");
+    expect(text).toContain("TTFT 120ms avg");
+    expect(text).toContain("Tools 0 calls");
+  });
+
+  it("has an explicit empty state", () => {
+    expect(formatRunMetrics(null)).toBe("No run metrics in this process yet.");
   });
 });

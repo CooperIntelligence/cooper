@@ -1,6 +1,6 @@
 import type { Message, ToolSpec } from "../types.js";
 import { invalidatePrefixContinuations } from "../provider/continuation.js";
-import type { Provider } from "../provider/types.js";
+import type { Provider, TokenUsage } from "../provider/types.js";
 import { latestRuntimeNotice } from "../runtime-notice.js";
 import {
   INITIAL_CALIBRATION,
@@ -85,7 +85,32 @@ export type ContextAction = {
   /** Estimated tokens before and after this step. */
   before: number;
   after: number;
+  /** Provider usage for the summarizer request, when one ran. */
+  usage?: TokenUsage;
 };
+
+const USAGE_FIELDS = [
+  "inputTokens",
+  "cacheReadTokens",
+  "cacheWriteTokens",
+  "outputTokens",
+  "reasoningTokens",
+  "totalTokens",
+] as const;
+
+function addUsage(
+  total: TokenUsage | undefined,
+  next: TokenUsage | undefined,
+): TokenUsage | undefined {
+  if (next === undefined) return total;
+  const merged: TokenUsage = { ...total };
+  for (const field of USAGE_FIELDS) {
+    const value = next[field];
+    if (value === undefined) continue;
+    merged[field] = (merged[field] ?? 0) + value;
+  }
+  return merged;
+}
 
 export type PrepareContextOptions = {
   messages: Message[];
@@ -215,6 +240,7 @@ export async function prepareContext(
     // Summarizing a small prefix costs more than it saves (the replacement is
     // at least a few hundred tokens), so don't even make the call.
     if (cut > systemEnd && prefixTokens > SUMMARY_BUDGET_TOKENS * 2) {
+      let summaryUsage: TokenUsage | undefined;
       try {
         const summary = await summarizeMessages({
           provider: options.provider,
@@ -227,6 +253,9 @@ export async function prepareContext(
             Math.max(8_000, Math.floor(usable * 0.5)),
           ),
           signal: options.signal,
+          onUsage: (usage) => {
+            summaryUsage = addUsage(summaryUsage, usage);
+          },
         });
 
         const replacement: Message = {
@@ -242,7 +271,12 @@ export async function prepareContext(
         const after = estimate();
         if (after < before) {
           current = after;
-          actions.push({ action: "summarize", before, after });
+          actions.push({
+            action: "summarize",
+            before,
+            after,
+            ...(summaryUsage === undefined ? {} : { usage: summaryUsage }),
+          });
         } else {
           // The summary did not pay for itself; restore and let truncation
           // handle it rather than shipping a larger transcript.

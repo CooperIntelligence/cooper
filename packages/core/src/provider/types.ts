@@ -30,12 +30,39 @@ export function modelOptionsForRequest(request: ChatRequest, options?: ModelRequ
   return request.purpose !== "summary" && options?.model === request.model ? options : undefined;
 }
 
+/**
+ * Token accounting for one model call.
+ *
+ * The input buckets are DISJOINT: `inputTokens` is uncached input only;
+ * `cacheReadTokens` and `cacheWriteTokens` are reported separately. Billed
+ * prompt input is the sum of the three. `reasoningTokens` is part of
+ * `outputTokens` and must not be added again. Use {@link inputTokenCount} and
+ * {@link totalTokenCount} instead of guessing the aggregate.
+ */
 export type TokenUsage = {
+  /** Uncached prompt input. */
   inputTokens?: number;
+  /** Prompt tokens served from a provider cache. */
+  cacheReadTokens?: number;
+  /** Prompt tokens written to a provider cache. */
+  cacheWriteTokens?: number;
   outputTokens?: number;
   /** Output tokens spent on reasoning, when the provider breaks them out. */
   reasoningTokens?: number;
+  /** Provider-reported aggregate, when available; informational only. */
+  totalTokens?: number;
 };
+
+/** Billed prompt input: uncached input plus cache reads and writes. */
+export function inputTokenCount(usage: TokenUsage | undefined): number {
+  if (usage === undefined) return 0;
+  return (usage.inputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
+}
+
+/** Prompt plus output. Reasoning is already part of output. */
+export function totalTokenCount(usage: TokenUsage | undefined): number {
+  return inputTokenCount(usage) + (usage?.outputTokens ?? 0);
+}
 
 export type ProviderEvent =
   | { type: "text"; delta: string }

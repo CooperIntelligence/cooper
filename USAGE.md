@@ -39,6 +39,9 @@ Linux 上经批准的 shell 命令通过 MXC Bubblewrap 执行；各模式的差
 | 参数 | 行为 |
 | --- | --- |
 | `-p` / `--print [文本]` | 显式启动无头单次请求，省略文本或写 `-` 时从 stdin 读取 |
+| `--output-format <格式>` | 无头 stdout：`text`（默认，只有回答）、`json`（一条最终结果）、`stream-json`（逐行运行账本） |
+| `--json` | `--output-format json` 的简写 |
+| `--metrics-out <文件>` | 把运行账本写成 JSONL（可与任意 stdout 格式同时使用） |
 | `update [--check]` | 更新命令，当前构建会提示在线更新尚未接入 |
 | `rollback` | 通过原生 launcher 激活上一个本地安装版本 |
 | `-m` / `--mode <模式>` | 启动模式：`plan`、`ask`、`acceptEdits`、`auto` |
@@ -56,7 +59,7 @@ Linux 上经批准的 shell 命令通过 MXC Bubblewrap 执行；各模式的差
 规则与优先级：
 
 - 长参数支持 `--flag=value`；未知参数直接报错。
-- 只能有一个提示；`--resume` 不能与 `--no-session` 同用；`--sessions` 不能与提示或 `--resume` 同用。
+- 只能有一个提示；`--resume` 不能与 `--no-session` 同用；`--sessions` 不能与提示或 `--resume` 同用；`--output-format`、`--json` 和 `--metrics-out` 只用于 `-p`。
 - 工作区由 `--cwd` 决定，文件工具、命令启动目录、项目指令、项目级 MCP 配置和会话都归属它。
 - 启动模式取值顺序：`--mode` > `config.json` 的 `mode` > `ask`。配置里的 `mode` 只接受 `plan`、`ask` 和 `acceptEdits`，环境变量不参与选择；会话不会恢复模式。要启用 Auto 的 reviewer，必须显式传 `--mode auto` 或在界面里选择 `auto`。
 
@@ -71,6 +74,7 @@ echo "列出行数最多的文件" | npm run dev -- -p
 ```
 
 - stdout 只写模型的回答，可直接重定向；工具进度、会话状态、模式提示、MCP 状态、诊断和推理输出走 stderr。
+- 需要给考试机或评测脚本读取时，用 `--output-format json` 输出一条最终 `run.finished`，或用 `--output-format stream-json` 逐行输出账本；`--metrics-out <文件>` 同时落 JSONL。字段定义见 [运行指标](docs/run-metrics.md)。
 - 退出码：成功 `0`；错误或达到轮次上限 `1`；运行正常结束且期间有工具被拒绝时 `2`；被中断 `130`。
 - 无头模式没有审批者：读取默认允许；`plan` 在规则之前就拒绝写、命令、网络与 MCP（`--allow` 也不能放宽它）；`ask` 对需要审批的动作一律拒绝，除非规则或 `--allow` / `--allow-exec` 放行；`acceptEdits` 自动接受工作区文件写入，命令、网络与 MCP 仍需规则；`--mode auto` 让 reviewer 审核 `ask`，拿不准同样拒绝。所有平台行为一致。
 - 配置缺少必填字段时无头启动直接报错，不进入首次引导。
@@ -94,6 +98,7 @@ echo "列出行数最多的文件" | npm run dev -- -p
 | `/compact` | 在达到摘要阈值时手动压缩上下文 |
 | `/sera`、`/cher`、`/thr` | 切换模型档位 |
 | `/status` | 查看生效配置、来源与上下文占用 |
+| `/metrics` | 查看本进程最近一次 run 的 token、缓存、延迟、工具与审批汇总 |
 | `/config [设置项]` | 打开配置编辑器：Enter 编辑，Ctrl+S 保存并应用，Esc 先退出编辑态、再按一次关闭编辑器 |
 | `/reload` | 重新读取外部修改过的 `config.json` |
 | `/tools`、`/mcp`、`/skills` | 查看工具与能力、MCP 状态、已发现的 Skill |

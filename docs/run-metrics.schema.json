@@ -1,0 +1,206 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/CooperIntelligence/cooper/docs/run-metrics.schema.json",
+  "title": "Cooper run.finished",
+  "description": "Final summary emitted by cooper -p --output-format json. Additional fields may be added without a schema version change.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "type",
+    "runId",
+    "sessionId",
+    "at",
+    "startedAt",
+    "status",
+    "reason",
+    "exitCode",
+    "model",
+    "protocol",
+    "mode",
+    "turns",
+    "modelAttempts",
+    "requests",
+    "retries",
+    "toolCalls",
+    "toolErrors",
+    "toolDenied",
+    "approvals",
+    "compactions",
+    "tokens",
+    "cacheHitRate",
+    "timing",
+    "toolBreakdown",
+    "requestDetails",
+    "toolDetails",
+    "compactionDetails"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "type": { "const": "run.finished" },
+    "runId": { "type": "string", "minLength": 1 },
+    "sessionId": { "type": ["string", "null"] },
+    "at": { "type": "string", "format": "date-time" },
+    "startedAt": { "type": "string", "format": "date-time" },
+    "status": { "enum": ["completed", "failed", "stopped", "limit-reached"] },
+    "reason": { "type": ["string", "null"] },
+    "exitCode": { "type": "integer", "minimum": 0 },
+    "model": { "type": "string" },
+    "protocol": { "type": ["string", "null"] },
+    "mode": { "type": "string" },
+    "cooperVersion": { "type": ["string", "null"] },
+    "workspace": { "type": ["string", "null"] },
+    "contextWindow": { "type": ["integer", "null"], "minimum": 1 },
+    "resumed": { "type": "boolean" },
+    "turns": { "type": "integer", "minimum": 0 },
+    "modelAttempts": { "type": "integer", "minimum": 0 },
+    "requests": { "type": "integer", "minimum": 0 },
+    "retries": { "type": "integer", "minimum": 0 },
+    "toolCalls": { "type": "integer", "minimum": 0 },
+    "toolErrors": { "type": "integer", "minimum": 0 },
+    "toolDenied": { "type": "integer", "minimum": 0 },
+    "approvals": { "type": "integer", "minimum": 0 },
+    "compactions": { "type": "integer", "minimum": 0 },
+    "tokens": { "$ref": "#/$defs/tokens" },
+    "cacheHitRate": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+    "timing": { "$ref": "#/$defs/timing" },
+    "toolBreakdown": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/toolBreakdown" }
+    },
+    "requestDetails": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/request" }
+    },
+    "toolDetails": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/tool" }
+    },
+    "compactionDetails": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/compaction" }
+    },
+    "answer": {
+      "type": "string",
+      "description": "Present on the stdout result; never written to the JSONL ledger."
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "tokens": {
+      "type": "object",
+      "required": [
+        "inputTokens",
+        "cacheReadTokens",
+        "cacheWriteTokens",
+        "outputTokens",
+        "reasoningTokens",
+        "promptTokens",
+        "totalTokens"
+      ],
+      "properties": {
+        "inputTokens": { "type": "integer", "minimum": 0 },
+        "cacheReadTokens": { "type": "integer", "minimum": 0 },
+        "cacheWriteTokens": { "type": "integer", "minimum": 0 },
+        "outputTokens": { "type": "integer", "minimum": 0 },
+        "reasoningTokens": { "type": "integer", "minimum": 0 },
+        "promptTokens": { "type": "integer", "minimum": 0 },
+        "totalTokens": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "timing": {
+      "type": "object",
+      "required": [
+        "ttftMs",
+        "ttftSamples",
+        "modelMs",
+        "toolMs",
+        "approvalWaitMs",
+        "wallMs",
+        "outputTokensPerSecond"
+      ],
+      "properties": {
+        "ttftMs": { "type": "number", "minimum": 0 },
+        "ttftSamples": { "type": "integer", "minimum": 0 },
+        "modelMs": { "type": "number", "minimum": 0 },
+        "toolMs": { "type": "number", "minimum": 0 },
+        "approvalWaitMs": { "type": "number", "minimum": 0 },
+        "wallMs": { "type": "number", "minimum": 0 },
+        "outputTokensPerSecond": { "type": ["number", "null"], "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "toolBreakdown": {
+      "type": "object",
+      "required": ["name", "calls", "errors", "denied", "durationMs"],
+      "properties": {
+        "name": { "type": "string" },
+        "calls": { "type": "integer", "minimum": 0 },
+        "errors": { "type": "integer", "minimum": 0 },
+        "denied": { "type": "integer", "minimum": 0 },
+        "durationMs": { "type": "number", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "request": {
+      "type": "object",
+      "required": ["at", "turn", "attempt", "finishReason", "durationMs", "ttftMs", "usage", "tokens"],
+      "properties": {
+        "at": { "type": "string", "format": "date-time" },
+        "turn": { "type": "integer", "minimum": 0 },
+        "attempt": { "type": "integer", "minimum": 1 },
+        "finishReason": { "type": ["string", "null"] },
+        "durationMs": { "type": "number", "minimum": 0 },
+        "ttftMs": { "type": ["number", "null"], "minimum": 0 },
+        "usage": { "type": "object" },
+        "tokens": { "$ref": "#/$defs/tokens" }
+      },
+      "additionalProperties": true
+    },
+    "tool": {
+      "type": "object",
+      "required": [
+        "at",
+        "callId",
+        "name",
+        "actionKind",
+        "mutable",
+        "durationMs",
+        "approvalWaitMs",
+        "status",
+        "approval",
+        "outputChars"
+      ],
+      "properties": {
+        "at": { "type": "string", "format": "date-time" },
+        "callId": { "type": "string" },
+        "name": { "type": "string" },
+        "actionKind": {
+          "type": ["string", "null"],
+          "enum": ["fs.read", "fs.write", "exec", "net", "mcp", "skill.read", "mcp.read", null]
+        },
+        "mutable": { "type": "boolean" },
+        "durationMs": { "type": "number", "minimum": 0 },
+        "approvalWaitMs": { "type": "number", "minimum": 0 },
+        "status": { "enum": ["ok", "error", "denied"] },
+        "approval": { "enum": ["not-required", "allow", "allow-session", "deny", "grant"] },
+        "outputChars": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "compaction": {
+      "type": "object",
+      "required": ["at", "action", "before", "after", "saved"],
+      "properties": {
+        "at": { "type": "string", "format": "date-time" },
+        "action": { "enum": ["prune", "summarize", "truncate"] },
+        "before": { "type": "integer", "minimum": 0 },
+        "after": { "type": "integer", "minimum": 0 },
+        "saved": { "type": "integer", "minimum": 0 },
+        "usage": { "type": "object" },
+        "tokens": { "$ref": "#/$defs/tokens" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

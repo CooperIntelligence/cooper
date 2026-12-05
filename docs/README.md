@@ -10,6 +10,7 @@
 | --- | --- |
 | [架构总览](architecture.md) | 包边界、启动流程、Agent 循环与事件契约、系统提示与项目指令 |
 | [CLI、配置与打包](cli.md) | 参数解析、无头输出、Windows 安装包、流式渲染与配置加载 |
+| [运行指标与考试接入](run-metrics.md) | run/session 边界、JSONL 账本、token/缓存/延迟/工具/审批字段、失败与隐私 |
 | [模型协议与档位](providers.md) | Provider 接口、三个协议适配器、协议续传的身份与前缀校验、档位切换 |
 | [工具与权限](tools-and-permissions.md) | 工具契约、权限决策、审批与预览、文件与命令的工作区边界 |
 | [上下文与会话](context-and-sessions.md) | token 估算、预算数学、压缩分组、JSONL 持久化与恢复修复 |
@@ -23,7 +24,7 @@
 apps/cli/                 CLI 宿主：进程、参数、终端界面
   src/index.tsx           入口与分流（TUI / 无头 / 列出会话）
   src/app.tsx             TUI 主循环与审批交互
-  src/headless.ts         无头单次运行（stdout 只有回答）
+  src/headless.ts         无头单次运行（text / json / stream-json）
   src/args.ts             参数解析（纯函数）
 apps/desktop/             Electron 宿主
   src/main.ts             窗口、目录选择及 IPC 校验
@@ -33,6 +34,7 @@ packages/host/            CLI 和 Desktop 共用的 Node.js 装配
   src/config.ts           有效配置计算，src/settings.ts 读写 config.json
 packages/core/            内核：不依赖 Ink/React，不直接读写终端
   src/agent.ts            Agent 循环与事件
+  src/metrics.ts          run 账本、token/缓存/时间/工具/审批汇总
   src/permission/         动作、规则、预设、floor、模式与 fail-closed 决策
   src/reviewer.ts         Auto 模式的独立审查者
   src/provider/           Provider 接口、三个协议适配器、续传

@@ -503,8 +503,11 @@ describe("AnthropicProvider", () => {
       },
     });
     expect(done?.type === "done" ? done.usage : null).toEqual({
-      inputTokens: 15,
+      inputTokens: 10,
+      cacheReadTokens: 3,
+      cacheWriteTokens: 2,
       outputTokens: 15,
+      totalTokens: 30,
     });
     expect(done?.type === "done" ? done.finishReason : null).toBe("tool_use");
 

@@ -91,6 +91,12 @@ export const BUILTIN_COMMANDS = [
     description: "show effective settings and where each value came from",
   },
   {
+    name: "metrics",
+    aliases: [],
+    usage: "/metrics",
+    description: "show the last run's token, cache, latency, tool, and approval totals",
+  },
+  {
     name: "config",
     aliases: [],
     usage: "/config [setting]",

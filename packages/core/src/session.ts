@@ -734,10 +734,12 @@ export class SessionWriter {
     return this.append(record);
   }
 
-  startRun(turnId: string, options: { reviewOnly?: boolean; reviewConfirmed?: boolean } = {}): string {
+  startRun(turnId: string, options: { reviewOnly?: boolean; reviewConfirmed?: boolean; runId?: string } = {}): string {
     if (this.header.version !== 2 || this.activeRun) throw new Error("Cannot start this session run.");
-    const runId = crypto.randomUUID();
-    const error = this.append({ type: "run-start", at: new Date().toISOString(), turnId, runId, ...options });
+    const runId = options.runId ?? crypto.randomUUID();
+    const error = this.append({ type: "run-start", at: new Date().toISOString(), turnId, runId,
+      ...(options.reviewOnly === undefined ? {} : { reviewOnly: options.reviewOnly }),
+      ...(options.reviewConfirmed === undefined ? {} : { reviewConfirmed: options.reviewConfirmed }) });
     if (error) throw error;
     this.activeRun = { turnId, runId };
     return runId;

@@ -227,6 +227,65 @@ describe("OpenAICompatibleProvider", () => {
     expect(done?.type === "done" ? done.usage : undefined).toEqual({
       inputTokens: 1234,
       outputTokens: 56,
+      totalTokens: 1290,
+    });
+  });
+
+  it("splits cached prompt tokens out of the reported prompt total", async () => {
+    const server = createServer((request, response) => {
+      request.resume();
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write(sse(chunk({ content: "ok" })));
+      response.write(sse(chunk({}, "stop")));
+      response.write(
+        sse({
+          id: "chatcmpl-cache",
+          object: "chat.completion.chunk",
+          created: 0,
+          model: "test-model",
+          choices: [],
+          usage: {
+            prompt_tokens: 100,
+            completion_tokens: 10,
+            total_tokens: 110,
+            prompt_tokens_details: { cached_tokens: 40, cache_write_tokens: 10 },
+            completion_tokens_details: { reasoning_tokens: 5 },
+          },
+        }),
+      );
+      response.end("data: [DONE]\n\n");
+    });
+    servers.push(server);
+
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const address = server.address();
+    if (!address || typeof address === "string") {
+      throw new Error("failed to start mock server");
+    }
+
+    const provider = new OpenAICompatibleProvider({
+      apiKey: "test",
+      baseURL: `http://127.0.0.1:${address.port}/v1`,
+    });
+    const events: ProviderEvent[] = [];
+    for await (const event of provider.stream({
+      model: "test-model",
+      messages: [{ role: "user", content: "hi" }],
+      tools: [],
+    })) {
+      events.push(event);
+    }
+
+    const done = events.find((event) => event.type === "done");
+    expect(done?.type === "done" ? done.usage : undefined).toEqual({
+      inputTokens: 50,
+      cacheReadTokens: 40,
+      cacheWriteTokens: 10,
+      outputTokens: 10,
+      reasoningTokens: 5,
+      totalTokens: 110,
     });
   });
 

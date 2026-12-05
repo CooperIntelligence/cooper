@@ -1,6 +1,7 @@
 import { setTimeout as wait } from "node:timers/promises";
 import type { Message, ProviderData, ToolCall } from "./types.js";
 import type { Provider, TokenUsage } from "./provider/types.js";
+import { inputTokenCount } from "./provider/types.js";
 import type { Continuation } from "./provider/continuation.js";
 import { providerRetryDelay } from "./provider/retry.js";
 import path from "node:path";
@@ -61,6 +62,7 @@ export type ApprovalRequest = {
 
 export type AgentEvent =
   | { type: "turn-start"; turn: number }
+  | { type: "model-attempt"; turn: number; attempt: number; estimatedInputTokens: number }
   | { type: "retry-wait"; attempt: number; maxAttempts: number; delayMs: number }
   | { type: "text-delta"; delta: string }
   /** Ephemeral reasoning summary. Never added to `messages`. */
@@ -70,12 +72,20 @@ export type AgentEvent =
       content: string;
       toolCalls: ToolCall[];
       usage?: TokenUsage;
+      /** Provider finish reason, when the adapter reported one. */
+      finishReason?: string | null;
+      /** Wall time from request start to the completed response. */
+      durationMs?: number;
+      /** Time from request start to the first text/reasoning delta. */
+      ttftMs?: number;
+      /** 1-based attempt that produced this response. */
+      attempt?: number;
       /** Protocol state that must be replayed to the same provider. */
       continuation?: Continuation;
       /** Legacy continuation data from older adapters/sessions. */
       providerData?: ProviderData;
     }
-  | { type: "tool-start"; call: ToolCall; summary: string }
+  | { type: "tool-start"; call: ToolCall; summary: string; actionKind?: Action["kind"]; mutable?: boolean }
   | { type: "tool-approval"; call: ToolCall; summary: string; outcome: ApprovalOutcome; review?: AskReview }
   | {
       type: "tool-end";
@@ -85,6 +95,12 @@ export type AgentEvent =
       isError: boolean;
       denied: boolean;
       durationMs: number;
+      /** Permission action the tool declared, when it has one. */
+      actionKind?: Action["kind"];
+      /** Whether the tool is capable of changing state. */
+      mutable?: boolean;
+      /** Time spent waiting for a human or reviewer decision. */
+      approvalWaitMs?: number;
       approval?: "user-denied" | "process-grant";
       requiresReview?: boolean;
     }
@@ -94,6 +110,8 @@ export type AgentEvent =
       /** Estimated tokens in the conversation before and after compaction. */
       before: number;
       after: number;
+      /** Provider usage for a summarizer request, when one ran. */
+      usage?: TokenUsage;
     }
   | { type: "max-turns"; turns: number };
 
@@ -379,6 +397,9 @@ export async function* runAgent(
     let retried = false;
     let attempt = 0;
     let waitedMs = 0;
+    let finishReason: string | null = null;
+    let requestStartedAt = 0;
+    let firstTokenAt: number | undefined;
 
     for (;;) {
       options.signal?.throwIfAborted();
@@ -389,11 +410,21 @@ export async function* runAgent(
       continuation = undefined;
       providerData = undefined;
       emittedText = false;
+      finishReason = null;
+      firstTokenAt = undefined;
 
       const wireEstimate = options.useProviderEstimate
         ? provider.estimateInputTokens?.({ model, messages, tools: specs }) : undefined;
       const estimated = wireEstimate === undefined
         ? estimateContextTokens(messages, specs, calibration) : applyCalibration(wireEstimate, calibration);
+
+      yield {
+        type: "model-attempt",
+        turn,
+        attempt,
+        estimatedInputTokens: estimated,
+      };
+      requestStartedAt = Date.now();
 
       try {
         let completed = false;
@@ -406,10 +437,12 @@ export async function* runAgent(
           options.signal?.throwIfAborted();
           if (event.type === "text") {
             emittedText = true;
+            firstTokenAt ??= Date.now();
             content += event.delta;
             yield { type: "text-delta", delta: event.delta };
           } else if (event.type === "reasoning") {
             emittedText = true;
+            firstTokenAt ??= Date.now();
             yield { type: "reasoning-delta", delta: event.delta };
           } else if (event.type === "done") {
             if ((options.requireCompleteResponse || event.message.toolCalls.length) &&
@@ -420,12 +453,14 @@ export async function* runAgent(
             content = event.message.content;
             toolCalls = event.message.toolCalls;
             usage = event.usage;
+            finishReason = event.finishReason;
             continuation = event.message.continuation;
             providerData = event.message.providerData;
-            if (event.usage?.inputTokens) {
+            const observedInput = inputTokenCount(event.usage);
+            if (observedInput > 0) {
               calibration = updateCalibration(
                 calibration,
-                event.usage.inputTokens,
+                observedInput,
                 estimated,
               );
             }
@@ -493,11 +528,17 @@ export async function* runAgent(
                 : {}),
           },
     );
+    const durationMs = Date.now() - requestStartedAt;
+    const ttftMs = firstTokenAt === undefined ? undefined : firstTokenAt - requestStartedAt;
     yield {
       type: "assistant-done",
       content,
       toolCalls,
       usage,
+      finishReason,
+      durationMs,
+      ...(ttftMs === undefined ? {} : { ttftMs }),
+      attempt,
       ...(continuation !== undefined ? { continuation } : {}),
       ...(providerData !== undefined ? { providerData } : {}),
     };
@@ -536,6 +577,9 @@ export async function* runAgent(
       let denied = false;
       let approval: "user-denied" | "process-grant" | undefined;
       let approvedPreview: ToolPreview | undefined;
+      let actionKind: Action["kind"] | undefined;
+      let mutable = false;
+      let approvalWaitMs: number | undefined;
 
       if (!tool || invalid) {
         result = {
@@ -543,10 +587,12 @@ export async function* runAgent(
           isError: true,
         };
       } else {
+        mutable = toolHasEffects(tool.capabilities);
         let action: Action | undefined;
         if (tool.actionOf && roots) {
           try {
             action = await resolveAction(tool.actionOf(input), roots);
+            actionKind = action.kind;
           } catch (error) {
             result = {
               content: `Error: ${error instanceof Error ? error.message : String(error)}`,
@@ -589,6 +635,7 @@ export async function* runAgent(
                 isError: true,
               };
             } else if (reviewer || approver) {
+              const approvalStartedAt = Date.now();
               const response = await requestToolApproval(
                 reviewer ? (() => "deny" as const) : approver!,
                 tool,
@@ -610,6 +657,7 @@ export async function* runAgent(
                     context: toolContext,
                   }),
               );
+              approvalWaitMs = Date.now() - approvalStartedAt;
               if (options.beforeTool) toolContext.signal?.throwIfAborted();
               if ("error" in response) {
                 denied = response.denied === true;
@@ -669,7 +717,7 @@ export async function* runAgent(
           }
         }
         if (result === undefined) {
-          yield { type: "tool-start", call, summary };
+          yield { type: "tool-start", call, summary, actionKind, mutable };
           toolContext.signal?.throwIfAborted();
           options.beforeTool?.(call, toolHasEffects(tool.capabilities));
           startedAt = Date.now();
@@ -693,6 +741,9 @@ export async function* runAgent(
         isError: result.isError === true,
         denied,
         durationMs,
+        actionKind,
+        mutable,
+        ...(approvalWaitMs === undefined ? {} : { approvalWaitMs }),
         ...(executedWithEffects && toolContext.signal?.aborted && result.isError ? { requiresReview: true } : {}),
         ...(approval === undefined ? {} : { approval }),
       };

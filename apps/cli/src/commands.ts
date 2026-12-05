@@ -1,4 +1,4 @@
-import { modelTierNames, type ModelTier, type SessionSummary } from "@cooper/core";
+import { modelTierNames, type ModelTier, type RunMetricsSummary, type SessionSummary } from "@cooper/core";
 import type { ModeResolution } from "./args.js";
 import type { ApprovalMode, Config, ConfigSource } from "@cooper/host";
 import { describeModel } from "@cooper/host";
@@ -204,6 +204,49 @@ export function formatTools(
   const lines = [`${tools.length} tool(s):`];
   for (const tool of tools) {
     lines.push(`  ${tool.name.padEnd(width)}  ${tool.capabilities.join("/")}`);
+  }
+  return lines.join("\n");
+}
+
+function compactCount(value: number): string {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`;
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`;
+  return String(value);
+}
+
+function compactMs(value: number): string {
+  if (value >= 60_000) return `${(value / 60_000).toFixed(1)}m`;
+  if (value >= 1_000) return `${(value / 1_000).toFixed(2)}s`;
+  return `${Math.round(value)}ms`;
+}
+
+/** Human summary of the last in-process run; headless writes the machine ledger. */
+export function formatRunMetrics(metrics: RunMetricsSummary | null): string {
+  if (metrics === null) {
+    return "No run metrics in this process yet.";
+  }
+  const tokens = metrics.tokens;
+  const timing = metrics.timing;
+  const averageTtft = timing.ttftSamples > 0 ? timing.ttftMs / timing.ttftSamples : null;
+  const lines = [
+    `Run ${metrics.runId} · ${metrics.status} · exit ${metrics.exitCode}${metrics.reason === null ? "" : ` (${metrics.reason})`}`,
+    `Model ${metrics.model} · ${metrics.mode}${metrics.protocol === null ? "" : ` · ${metrics.protocol}`}`,
+    `Turns ${metrics.turns} · attempts ${metrics.modelAttempts} · requests ${metrics.requests} · retries ${metrics.retries}`,
+    `Tokens: prompt ${compactCount(tokens.promptTokens)} ` +
+      `(uncached ${compactCount(tokens.inputTokens)}, cache read ${compactCount(tokens.cacheReadTokens)}, ` +
+      `cache write ${compactCount(tokens.cacheWriteTokens)}) · output ${compactCount(tokens.outputTokens)} · ` +
+      `reasoning ${compactCount(tokens.reasoningTokens)}`,
+    `Cache hit: ${metrics.cacheHitRate === null ? "not reported" : `${(metrics.cacheHitRate * 100).toFixed(1)}%`}`,
+    `Time: TTFT ${averageTtft === null ? "—" : compactMs(averageTtft)} avg · ` +
+      `model ${compactMs(timing.modelMs)} · tool ${compactMs(timing.toolMs)} · ` +
+      `approval ${compactMs(timing.approvalWaitMs)} · wall ${compactMs(timing.wallMs)}`,
+    `Tools ${metrics.toolCalls} calls · ${metrics.toolErrors} errors · ${metrics.toolDenied} denied · ` +
+      `${metrics.approvals} approvals · ${metrics.compactions} compactions`,
+  ];
+  for (const tool of metrics.toolBreakdown.slice(0, 5)) {
+    lines.push(
+      `  ${tool.name}: ${tool.calls} calls · ${tool.errors} errors · ${tool.denied} denied · ${compactMs(tool.durationMs)}`,
+    );
   }
   return lines.join("\n");
 }

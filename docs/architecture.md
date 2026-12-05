@@ -40,15 +40,16 @@ Cooper 使用 npm workspaces。
 | 事件 | 含义 | 去向 |
 | --- | --- | --- |
 | `turn-start` | 一轮模型请求开始 | 宿主用于状态显示 |
+| `model-attempt` | 一次真正发给模型的 attempt（含重试） | 运行账本；不计入会话 |
 | `text-delta` | 回答文本增量 | 实时渲染，不单独落会话 |
 | `reasoning-delta` | 展示用推理增量 | 仅当轮显示，不进消息、不落会话 |
-| `assistant-done` | 一条完整 assistant 消息（含工具调用、用量、续传数据） | 落会话 |
-| `tool-start` / `tool-end` | 工具开始与结果（含耗时、是否拒绝/出错） | `tool-end` 落会话 |
-| `tool-approval` | 审批结果：`allow` / `allow-session` / `deny` | 宿主状态显示，不落会话 |
-| `context-compacted` | 发生了压缩，附前后估算与动作 | 落会话与提示 |
+| `assistant-done` | 一条完整 assistant 消息（含工具调用、用量、完成原因、耗时、首 token 延迟、attempt、续传数据） | 落会话；运行账本记录 usage |
+| `tool-start` / `tool-end` | 工具开始与结果（含耗时、动作类型、是否可变、审批等待、是否拒绝/出错） | `tool-end` 落会话 |
+| `tool-approval` | 审批结果：`allow` / `allow-session` / `deny` | 宿主状态显示并进入运行账本；不落会话 |
+| `context-compacted` | 发生了压缩，附前后估算、动作与摘要请求 usage（若有） | 落会话与提示 |
 | `max-turns` | 达到轮次上限仍未结束 | 宿主据此返回失败 |
 
-显示用推理与协议续传是两类数据：前者是易失的展示内容，后者是下次请求必须原样重放的协议数据，规则见 [模型协议与档位](providers.md)。
+显示用推理与协议续传是两类数据：前者是易失的展示内容，后者是下次请求必须原样重放的协议数据，规则见 [模型协议与档位](providers.md)。用量与时间指标由 [`RunMetricsCollector`](../packages/core/src/metrics.ts) 折叠为不可变的 run 账本，CLI 负责写文件或 JSONL；定义见 [运行指标](run-metrics.md)。
 
 ## 系统提示与运行时消息
 

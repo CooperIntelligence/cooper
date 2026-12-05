@@ -46,12 +46,21 @@ SEA 打包需要 Node 26 或更新版本（ESM `mainFormat`）；npm 包本身�
 
 ## 无头输出契约
 
-[`runHeadless()`](../apps/cli/src/headless.ts)把回答写 stdout，其余一律 stderr：工具进度、会话状态与 id、模式提示、指令来源、MCP 状态、诊断，以及 `--show-reasoning` 打开时的推理。stdout 保持「只有回答」，才能安全地重定向给脚本。
+[`runHeadless()`](../apps/cli/src/headless.ts)默认把回答写 stdout，其余一律 stderr：工具进度、会话状态与 id、模式提示、指令来源、MCP 状态、诊断，以及 `--show-reasoning` 打开时的推理。stdout 保持「只有回答」，才能安全地重定向给脚本。
+
+`-p` 还支持考试/评测用的机器输出：
+
+- `--output-format json`：stdout 只写一条 `run.finished` JSON，额外带 `answer`；不再直接输出回答文本。
+- `--output-format stream-json`：stdout 每行一条运行账本记录，最后一条是带 `answer` 的 `run.finished`。
+- `--metrics-out <file>`：把同一份账本写成 JSONL；无论 stdout 选哪种格式都会写。
+- `--json` 是 `--output-format json` 的简写。
+
+账本定义、token 分桶、时间和退出码语义见[运行指标与考试接入](run-metrics.md)。输出模式只在 `-p` 下有效；TUI 用 `/metrics` 查看最近一次 run。
 
 - 退出码：成功 `0`；请求错误、空提示、Skill 解析失败或达到轮次上限 `1`；运行正常结束且期间有工具被拒绝 `2`；被中断 `130`。
 - 无人可审批：`plan` 直接拒绝写、命令、网络与 MCP；`ask` 模式下 `ask` 一律拒绝；`acceptEdits` 只自动放行工作区文件写入；`auto` 由 reviewer 回答 `ask`（拿不准即拒绝）。规则、`--allow` 与 `--allow-exec` 可以放行对应动作，但不能放宽 `plan` 的上限；被拒绝的工具让退出码为 2（若之后达到轮次上限、失败或被中断，仍为 1 或 130）。
 - 会话写入失败只报告 `session not saved: …`，不改变退出码；恢复会话时会报出修复的无效行数。
-- 中断通过 `SIGINT` 触发同一个 `AbortSignal`，同时终止模型请求与可取消的工具。
+- 中断通过 `SIGINT` 触发同一个 `AbortSignal`，同时终止模型请求与可取消的工具。`SIGINT` 的账本终态是 `stopped`，`exitCode` 为 `130`。
 
 ## TUI 流式渲染
 
@@ -77,4 +86,4 @@ SEA 打包需要 Node 26 或更新版本（ESM `mainFormat`）；npm 包本身�
 
 [`resolveStartupMode()`](../apps/cli/src/args.ts) 的优先级是 `--mode` > `config.json` 的 `mode` > `ask`；配置只接受 `plan`、`ask`、`acceptEdits`。会话从不保存或恢复模式：恢复会话时入口生成 `modeNotice`，说明当前进程实际使用的模式（TUI 显示、无头写 stderr）。配置文件与环境变量都不能选择 `auto`，它只能来自 `--mode auto` 或界面里的显式选择。系统提示保持模式中立，模式由[运行时通知](../packages/core/src/runtime-notice.ts)携带，见 [架构总览](architecture.md)。
 
-相关测试：[参数](../apps/cli/test/args.test.ts)、[配置](../apps/cli/test/config.test.ts)、[设置](../apps/cli/test/settings.test.ts)、[无头](../apps/cli/test/headless.test.ts)、[引导](../apps/cli/test/onboarding.test.ts)、[热更新](../apps/cli/test/reload.test.tsx)、[流式行](../apps/cli/test/stream-lines.test.ts)、[恢复视图](../apps/cli/test/session-view.test.ts)。
+相关测试：[参数](../apps/cli/test/args.test.ts)、[配置](../apps/cli/test/config.test.ts)、[设置](../apps/cli/test/settings.test.ts)、[无头](../apps/cli/test/headless.test.ts)、[运行指标](../packages/core/test/metrics.test.ts)、[引导](../apps/cli/test/onboarding.test.ts)、[热更新](../apps/cli/test/reload.test.tsx)、[流式行](../apps/cli/test/stream-lines.test.ts)、[恢复视图](../apps/cli/test/session-view.test.ts)。

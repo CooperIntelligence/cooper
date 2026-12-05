@@ -1,4 +1,5 @@
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import React, { useEffect, useRef, useState } from "react";
 import { Box, Static, Text, useApp, useInput, useWindowSize, type RenderOptions } from "ink";
 import TextInput from "ink-text-input";
@@ -18,6 +19,7 @@ import {
   resolveContextConfig,
   resumeSession,
   runAgent,
+  RunMetricsCollector,
   runCommandTool,
   sessionsDir,
   toToolSpec,
@@ -30,6 +32,8 @@ import {
   type ModelTier,
   type Provider,
   type Rule,
+  type RunMetricsStatus,
+  type RunMetricsSummary,
   type ShellSandbox,
   type ShellSandboxPlatform,
   type SkillCatalog,
@@ -40,6 +44,7 @@ import {
   completeCommand,
   filterCommands,
   formatMcp,
+  formatRunMetrics,
   formatSessions,
   formatStatus,
   formatTools,
@@ -371,6 +376,7 @@ export function App({
   ]);
   const abortRef = useRef<AbortController | null>(null);
   const busyRef = useRef(false);
+  const lastMetrics = useRef<RunMetricsSummary | null>(null);
   // Loaded at startup and on /reload; every turn reads this ref.
   const permissionRules = useRef<readonly Rule[]>([]);
   // Approvals for this conversation only; cleared on /clear and /resume.
@@ -996,6 +1002,9 @@ export function App({
         ].join("\n"));
         return;
       }
+      case "metrics":
+        notice(formatRunMetrics(lastMetrics.current));
+        return;
       case "reload":
         await reloadConfig();
         return;
@@ -1289,10 +1298,29 @@ export function App({
     };
 
     let run: CliSessionRun | undefined;
+    const runId = randomUUID();
+    const metrics = new RunMetricsCollector({
+      runId,
+      sessionId: sessionWriter?.id ?? null,
+      model: config.model,
+      protocol: config.protocol,
+      mode: modeRef.current,
+      workspace: root,
+      contextWindow: config.context.window,
+      resumed: resumed !== null && resumed !== undefined,
+    });
+    let outcome: RunMetricsStatus = "completed";
+    let outcomeReason: string | null = null;
+    let exitCode = 0;
+    let toolDenied = false;
     const onStop = () => warnSession(run?.requestStop() ?? null);
     try {
       if (durable) {
-        run = new CliSessionRun(sessionWriter!, prompt.activation ? [prompt.activation, prompt.user] : [prompt.user]);
+        run = new CliSessionRun(
+          sessionWriter!,
+          prompt.activation ? [prompt.activation, prompt.user] : [prompt.user],
+          runId,
+        );
         controller.signal.addEventListener("abort", onStop, { once: true });
         push({ id: nextId.current++, kind: "user", text });
       }
@@ -1328,9 +1356,13 @@ export function App({
             setPendingApproval({ id: nextId.current++, request });
           }),
       })) {
+        metrics.record(event);
         if (run) run.record(event, history.current);
         switch (event.type) {
           case "turn-start":
+            break;
+
+          case "model-attempt":
             break;
 
           case "text-delta":
@@ -1389,6 +1421,7 @@ export function App({
 
           case "tool-end": {
             setLive(null);
+            if (event.denied) toolDenied = true;
             if (event.approval === "user-denied") break;
             push({
               id: nextId.current++,
@@ -1417,6 +1450,9 @@ export function App({
             break;
 
           case "max-turns":
+            outcome = "limit-reached";
+            outcomeReason = "limit-reached";
+            exitCode = 1;
             push({
               id: nextId.current++,
               kind: "notice",
@@ -1443,6 +1479,9 @@ export function App({
       resolveApproval("deny");
       setLive(null);
       if (controller.signal.aborted) {
+        outcome = "stopped";
+        outcomeReason = "user-stop";
+        exitCode = 130;
         if (lineBuffer.length > 0) {
           commitLine(lineBuffer);
         }
@@ -1453,6 +1492,9 @@ export function App({
           text: "Interrupted.",
         });
       } else {
+        outcome = "failed";
+        outcomeReason = run?.failureReason() ?? "provider-error";
+        exitCode = 1;
         push({
           id: nextId.current++,
           kind: "notice",
@@ -1461,6 +1503,8 @@ export function App({
         });
       }
     } finally {
+      if (outcome === "completed") exitCode = toolDenied ? 2 : 0;
+      lastMetrics.current = metrics.finish(outcome, outcomeReason, exitCode);
       controller.signal.removeEventListener("abort", onStop);
       if (durable) {
         try {

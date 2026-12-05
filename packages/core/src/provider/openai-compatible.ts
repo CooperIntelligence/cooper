@@ -219,12 +219,18 @@ export class OpenAICompatibleProvider implements Provider {
 
     for await (const chunk of stream) {
       if (chunk.usage) {
+        const cached = chunk.usage.prompt_tokens_details?.cached_tokens ?? 0;
+        const cacheWrite = chunk.usage.prompt_tokens_details?.cache_write_tokens ?? 0;
         usage = {
-          inputTokens: chunk.usage.prompt_tokens,
+          // `prompt_tokens` is the total prompt; the cache buckets are subsets.
+          inputTokens: Math.max(0, chunk.usage.prompt_tokens - cached - cacheWrite),
+          ...(cached > 0 ? { cacheReadTokens: cached } : {}),
+          ...(cacheWrite > 0 ? { cacheWriteTokens: cacheWrite } : {}),
           outputTokens: chunk.usage.completion_tokens,
-          reasoningTokens:
-            chunk.usage.completion_tokens_details?.reasoning_tokens ??
-            undefined,
+          ...(chunk.usage.completion_tokens_details?.reasoning_tokens === undefined
+            ? {}
+            : { reasoningTokens: chunk.usage.completion_tokens_details.reasoning_tokens }),
+          totalTokens: chunk.usage.total_tokens,
         };
       }
 

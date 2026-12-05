@@ -60,6 +60,11 @@ Options:
   -C, --cwd <dir>     workspace directory (default: current directory)
   -p, --print [text]  non-interactive; omit text or use "-" for stdin
   -r, --resume <id>   continue a saved session
+      --output-format <format>
+                      headless stdout: text | json | stream-json
+      --json          shorthand for --output-format json
+      --metrics-out <file>
+                      write a JSONL run ledger (with -p)
       --tier <tier>   select sera | cher | thr (overrides a saved tier)
       --sessions      list saved sessions for this workspace and exit
       --no-session    do not save this run's conversation
@@ -325,6 +330,9 @@ async function main(): Promise<void> {
         resumed,
         allow: args.allow,
         allowExec: args.allowExec,
+        outputFormat: args.outputFormat,
+        metricsOut: args.metricsOut,
+        cooperVersion: cliVersion,
       });
     } finally {
       session?.close();

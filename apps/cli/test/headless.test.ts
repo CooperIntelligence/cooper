@@ -694,4 +694,171 @@ describe("runHeadless", () => {
     expect(code).toBe(1);
     expect(err.text).toContain("Error: boom");
   });
+
+  it("streams one JSONL record per lifecycle event and ends with the answer", async () => {
+    const root = await makeWorkspace();
+    const out = collector();
+    const code = await runHeadless({
+      config,
+      root,
+      instructions: noInstructions,
+      showReasoning: false,
+      mode: "plan",
+      prompt: "stream it",
+      provider: new CapturingProvider(),
+      out,
+      err: collector(),
+      outputFormat: "stream-json",
+    });
+
+    expect(code).toBe(0);
+    const records = out.text
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { type: string; answer?: string; status?: string });
+    expect(records[0]?.type).toBe("run.started");
+    expect(records.some(({ type }) => type === "request.started")).toBe(true);
+    expect(records.some(({ type }) => type === "request.completed")).toBe(true);
+    expect(records.at(-1)).toMatchObject({
+      type: "run.finished",
+      status: "completed",
+      answer: "ok",
+    });
+  });
+
+  it.skipIf(!hasSessionLocks())("uses the session run id as the ledger run id", async () => {
+    const root = await makeWorkspace();
+    const writer = SessionWriter.create({ cwd: root, home: root, model: config.model, version: 2 });
+    try {
+      const out = collector();
+      const code = await runHeadless({
+        config,
+        root,
+        instructions: noInstructions,
+        showReasoning: false,
+        mode: "plan",
+        prompt: "link ids",
+        provider: new CapturingProvider(),
+        out,
+        err: collector(),
+        outputFormat: "json",
+        session: writer,
+      });
+      expect(code).toBe(0);
+      const result = JSON.parse(out.text) as { runId: string; sessionId: string };
+      expect(result.sessionId).toBe(writer.id);
+      expect(loadSession(writer.file).runs[0]?.runId).toBe(result.runId);
+    } finally {
+      writer.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("still writes a terminal ledger record when the provider fails", async () => {
+    const root = await makeWorkspace();
+    const out = collector();
+    const metricsPath = path.join(root, "failed-metrics.jsonl");
+    const code = await runHeadless({
+      config,
+      root,
+      instructions: noInstructions,
+      showReasoning: false,
+      mode: "plan",
+      prompt: "fail",
+      provider: new FailingProvider(),
+      out,
+      err: collector(),
+      outputFormat: "json",
+      metricsOut: metricsPath,
+    });
+
+    expect(code).toBe(1);
+    const result = JSON.parse(out.text) as {
+      type: string;
+      status: string;
+      exitCode: number;
+      reason: string;
+    };
+    expect(result).toMatchObject({
+      type: "run.finished",
+      status: "failed",
+      exitCode: 1,
+      reason: "provider-error",
+    });
+    const ledger = (await readFile(metricsPath, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { type: string; status?: string });
+    expect(ledger.at(-1)).toMatchObject({ type: "run.finished", status: "failed" });
+  });
+
+  it("writes a machine-readable result and an append-only JSONL ledger", async () => {
+    const root = await makeWorkspace();
+    const out = collector();
+    const err = collector();
+    const metricsPath = path.join(root, "metrics.jsonl");
+    const provider: Provider = {
+      async *stream() {
+        yield { type: "text", delta: "answer" };
+        yield {
+          type: "done",
+          message: { content: "answer", toolCalls: [] },
+          finishReason: "stop",
+          usage: {
+            inputTokens: 10,
+            cacheReadTokens: 30,
+            cacheWriteTokens: 20,
+            outputTokens: 5,
+            totalTokens: 65,
+          },
+        };
+      },
+    };
+
+    const code = await runHeadless({
+      config,
+      root,
+      instructions: noInstructions,
+      showReasoning: false,
+      mode: "plan",
+      prompt: "measure",
+      provider,
+      out,
+      err,
+      outputFormat: "json",
+      metricsOut: metricsPath,
+      cooperVersion: "test-version",
+    });
+
+    expect(code).toBe(0);
+    const result = JSON.parse(out.text) as {
+      type: string;
+      answer: string;
+      status: string;
+      exitCode: number;
+      tokens: { cacheReadTokens: number; promptTokens: number };
+      cacheHitRate: number;
+      requestDetails: unknown[];
+      cooperVersion: string;
+    };
+    expect(result).toMatchObject({
+      type: "run.finished",
+      answer: "answer",
+      status: "completed",
+      exitCode: 0,
+      tokens: { cacheReadTokens: 30, promptTokens: 60 },
+      cacheHitRate: 0.5,
+      cooperVersion: "test-version",
+    });
+    expect(result.requestDetails).toHaveLength(1);
+
+    const ledger = (await readFile(metricsPath, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { type: string });
+    expect(ledger[0]?.type).toBe("run.started");
+    expect(ledger.at(-1)?.type).toBe("run.finished");
+    expect(ledger.some(({ type }) => type === "request.completed")).toBe(true);
+    expect(err.text).not.toContain("answer");
+  });
 });
