@@ -21,6 +21,8 @@ npm run dev -- <参数>       # 带参数运行
 npm run build              # 打包到 apps/cli/dist/cooper.mjs（bin 名 cooper）
 ```
 
+考试机容器镜像的构建、配置注入和 sandbox 权限见 [考生镜像](docs/exam-image.md)。
+
 ### Linux 沙箱
 
 Linux 上经批准的 shell 命令通过 MXC Bubblewrap 执行；各模式的差别在授权，不在沙箱。源码构建需要 Rust、OpenSSL 开发库和发行版的 `bubblewrap`。运行 `npm run build:linux-sandbox` 后，CLI 和 Desktop 开发入口会使用构建出的助手。
