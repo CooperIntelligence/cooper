@@ -8,6 +8,7 @@ ARG COOPER_UID=1000
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       bash bubblewrap ca-certificates git jq passwd \
+      libatomic1 libstdc++6 \
  && rm -rf /var/lib/apt/lists/*
 
 RUN useradd --create-home --uid "$COOPER_UID" --shell /bin/bash cooper \

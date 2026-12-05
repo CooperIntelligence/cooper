@@ -82,7 +82,7 @@ jobs:
           if-no-files-found: error
 
   linux-runtime:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -130,6 +130,21 @@ jobs:
             exit 1
           fi
           bwrap --version
+      - name: Build and smoke the candidate image
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./apps/cli/package.json').version")
+          tarball=$(ls dist/cooper-*-linux-*.tar.gz)
+          docker build \
+            --build-arg COOPER_RUNTIME_TARBALL="$tarball" \
+            -f docker/exam/Dockerfile \
+            -t cooper-exam:ci .
+          actual=$(docker run --rm cooper-exam:ci --version)
+          test "$actual" = "$version"
+          docker run --rm cooper-exam:ci --help >/dev/null
+          test "$(docker run --rm --entrypoint id cooper-exam:ci -u)" = "1000"
+          docker run --rm --entrypoint sh cooper-exam:ci -c \
+            'test -x /opt/cooper/bin/cooper && test -x /opt/cooper/bin/sandbox/linux-x64/cooper-shell-sandbox'
       - uses: actions/upload-artifact@v4
         with:
           name: package-linux
