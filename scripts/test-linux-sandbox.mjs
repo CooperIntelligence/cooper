@@ -47,7 +47,8 @@ try {
   assert.equal(linuxWorkspaceNetwork(alias, [root]), true);
   assert.equal(linuxWorkspaceNetwork(root, [alias]), false);
 
-  await allow("set -e; mkdir -p build/server; printf '%s\\n' \"it's working\" > build/server/check; touch \"$HOME/cache-probe\"");
+  assert.match((await execute('touch "$HOME/cache-probe"')).content, /blocked/);
+  await allow("set -e; mkdir -p build/server; printf '%s\\n' \"it's working\" > build/server/check; touch \"$TMPDIR/cache-probe\"");
   assert.match(await allow("node --version"), /v\d+\.\d+/);
   assert.equal(await readFile(path.join(root, "build/server/check"), "utf8"), "it's working\n");
   const denied = await execute("printf changed > " + quote(outside));
