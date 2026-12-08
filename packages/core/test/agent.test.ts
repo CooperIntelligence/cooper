@@ -10,18 +10,12 @@ import type {
   Provider,
   ProviderEvent,
 } from "../src/provider/types.js";
-import { PermissionPolicy } from "../src/permissions.js";
 import { editFileTool, readFileTool, writeFileTool } from "../src/tools/fs.js";
 import { createRunCommandTool, runCommandTool } from "../src/tools/shell.js";
 import type { ShellSandbox } from "../src/tools/shell-sandbox.js";
 import type { Tool } from "../src/tools/tool.js";
 import type { Message } from "../src/types.js";
 
-/** Read-only tools never prompt, so a non-interactive policy is enough. */
-const nonInteractive = new PermissionPolicy({
-  preset: "ask",
-  interactive: false,
-});
 
 const echoSchema = z.object({ text: z.string() });
 
@@ -79,7 +73,7 @@ describe("runAgent", () => {
     for await (const _event of runAgent({
       provider, model: "test-model", tools: [command], messages, approve,
       context: { root: process.cwd(), shellSandbox: available ? sandbox : undefined },
-      permissions: new PermissionPolicy({ preset: "ask", interactive: true, sandboxPlatform: "linux" }),
+      mode: "ask", sandboxPlatform: "linux",
     })) { /* Drain the tool request. */ }
     expect(sandbox).toHaveBeenCalledTimes(available ? 1 : 0);
     expect(approve).toHaveBeenCalledTimes(available ? 1 : 0);
@@ -101,7 +95,7 @@ describe("runAgent", () => {
       for await (const _event of runAgent({
         provider, model: "test-model", tools: [command], messages, approve,
         context: { root: process.cwd() },
-        permissions: new PermissionPolicy({ preset: "ask", interactive: true }),
+        mode: "ask",
       })) { /* Drain the tool request. */ }
       expect(approve).toHaveBeenCalledTimes(1);
       const result = messages.find(({ role }) => role === "tool")?.content;
@@ -120,7 +114,7 @@ describe("runAgent", () => {
     async function run() {
       for await (const _event of runAgent({
         provider, model: "test-model", tools: [], messages,
-        context: { root: process.cwd() }, permissions: nonInteractive,
+        context: { root: process.cwd() }, mode: "ask",
       })) {
         // Drain the stream to observe whether the partial answer is committed.
       }
@@ -144,7 +138,7 @@ describe("runAgent", () => {
       tools: [echoTool],
       messages,
       context: { root: process.cwd() },
-      permissions: nonInteractive,
+      mode: "ask",
       approve: () => {
         approvalCalls += 1;
         return "allow";
@@ -213,7 +207,7 @@ describe("runAgent", () => {
       tools: [readFileTool, editFileTool, writeFileTool, runCommandTool],
       messages,
       context: { root: process.cwd() },
-      permissions: new PermissionPolicy({ preset: "plan", interactive: true }),
+      mode: "plan",
       approve: () => { throw new Error("Plan mode must not prompt"); },
     })) {
       if (event.type === "tool-end") {
@@ -262,7 +256,7 @@ describe("runAgent", () => {
       tools: [],
       messages,
       context: { root: process.cwd() },
-      permissions: nonInteractive,
+      mode: "ask",
       contextBudget: false,
     })) {
       events.push(event);
@@ -304,6 +298,7 @@ function makeDangerTool(onExecute: () => void): Tool<typeof dangerSchema> {
     description: "Dangerous tool.",
     inputSchema: dangerSchema,
     capabilities: ["write"],
+    actionOf: () => ({ kind: "fs.write", path: "a.txt" }),
     summarize(input) {
       return `danger ${input.value}`;
     },
@@ -439,7 +434,7 @@ describe("reasoning", () => {
       tools: [],
       messages,
       context: { root: process.cwd() },
-      permissions: nonInteractive,
+      mode: "ask",
       contextBudget: false,
     })) {
       events.push(event);
@@ -485,7 +480,7 @@ describe("context budget", () => {
       tools: [],
       messages,
       context: { root: process.cwd() },
-      permissions: nonInteractive,
+      mode: "ask",
     })) {
       events.push(event);
     }
@@ -524,7 +519,7 @@ describe("context budget", () => {
       tools: [],
       messages,
       context: { root: process.cwd() },
-      permissions: nonInteractive,
+      mode: "ask",
       contextBudget: false,
     })) {
       events.push(event);
@@ -542,10 +537,7 @@ describe("tool approval", () => {
     const messages: Message[] = [{ role: "user", content: "go" }];
     const approvals: ApprovalRequest[] = [];
     const events: AgentEvent[] = [];
-    const permissions = new PermissionPolicy({
-      preset: "ask",
-      interactive: true,
-    });
+    const mode = "ask" as const;
 
     for await (const event of runAgent({
       provider: new ApprovalProvider(),
@@ -557,7 +549,7 @@ describe("tool approval", () => {
       ],
       messages,
       context: { root: process.cwd() },
-      permissions,
+      mode,
       approve: (request) => {
         approvals.push(request);
         return "deny";
@@ -593,10 +585,7 @@ describe("tool approval", () => {
     let executed = false;
     const messages: Message[] = [{ role: "user", content: "go" }];
     const events: AgentEvent[] = [];
-    const permissions = new PermissionPolicy({
-      preset: "ask",
-      interactive: true,
-    });
+    const mode = "ask" as const;
 
     for await (const event of runAgent({
       provider: new ApprovalProvider(),
@@ -608,7 +597,7 @@ describe("tool approval", () => {
       ],
       messages,
       context: { root: process.cwd() },
-      permissions,
+      mode,
       approve: () => "allow",
     })) {
       events.push(event);
@@ -624,10 +613,7 @@ describe("tool approval", () => {
     let executed = false;
     const messages: Message[] = [{ role: "user", content: "go" }];
     const events: AgentEvent[] = [];
-    const permissions = new PermissionPolicy({
-      preset: "ask",
-      interactive: false,
-    });
+    const mode = "ask" as const;
 
     for await (const event of runAgent({
       provider: new ApprovalProvider(),
@@ -639,7 +625,7 @@ describe("tool approval", () => {
       ],
       messages,
       context: { root: process.cwd() },
-      permissions,
+      mode,
     })) {
       events.push(event);
     }
@@ -655,10 +641,7 @@ describe("tool approval", () => {
     let approvals = 0;
     const messages: Message[] = [{ role: "user", content: "go" }];
     const events: AgentEvent[] = [];
-    const permissions = new PermissionPolicy({
-      preset: "plan",
-      interactive: true,
-    });
+    const mode = "plan" as const;
 
     for await (const event of runAgent({
       provider: new ApprovalProvider(),
@@ -670,7 +653,7 @@ describe("tool approval", () => {
       ],
       messages,
       context: { root: process.cwd() },
-      permissions,
+      mode,
       approve: () => {
         approvals += 1;
         return "allow";
@@ -683,39 +666,47 @@ describe("tool approval", () => {
     expect(executed).toBe(false);
     const end = events.find((event) => event.type === "tool-end");
     expect(end?.type === "tool-end" ? end.denied : false).toBe(true);
-    expect(messages[2]?.content).toMatch(/plan mode is read-only/);
+    expect(messages[2]?.content).toMatch(/does not allow the action/);
   });
 
-  it("remembers allow-session for the rest of the process", async () => {
+  it("denies a tool that cannot describe its action", async () => {
     let executed = 0;
     let approvals = 0;
     const messages: Message[] = [{ role: "user", content: "go" }];
-    const permissions = new PermissionPolicy({
-      preset: "ask",
-      interactive: true,
-    });
+    const events: AgentEvent[] = [];
 
-    for await (const _event of runAgent({
+    for await (const event of runAgent({
       provider: new TwoCallProvider(),
       model: "test-model",
-      tools: [
-        makeDangerTool(() => {
+      tools: [{
+        name: "danger",
+        description: "Dangerous tool without an action.",
+        inputSchema: dangerSchema,
+        capabilities: ["execute"],
+        async execute() {
           executed += 1;
-        }),
-      ],
+          return { content: "ran" };
+        },
+      }],
       messages,
       context: { root: process.cwd() },
-      permissions,
+      mode: "ask",
       approve: () => {
         approvals += 1;
-        return "allow-session";
+        return "allow";
       },
     })) {
-      // Drain.
+      events.push(event);
     }
 
-    expect(executed).toBe(2);
-    expect(approvals).toBe(1);
-    expect(permissions.isSessionAllowed("danger")).toBe(true);
+    expect(executed).toBe(0);
+    expect(approvals).toBe(0);
+    const ends = events.filter((event) => event.type === "tool-end");
+    expect(ends).toHaveLength(2);
+    for (const end of ends) {
+      if (end.type !== "tool-end") continue;
+      expect(end.denied).toBe(true);
+      expect(end.result.content).toMatch(/does not describe its permission action/);
+    }
   });
 });

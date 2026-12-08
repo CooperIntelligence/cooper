@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { RunMetricsCollector } from "@cooper/core";
 import type { Config } from "@cooper/host";
 import {
   COMMANDS,
@@ -7,6 +8,7 @@ import {
   completeCommand,
   filterCommands,
   formatMcp,
+  formatRunMetrics,
   formatSessions,
   formatStatus,
   formatTools,
@@ -110,8 +112,9 @@ describe("command registry", () => {
 
   it("describes modes and renders help for every registered command", () => {
     expect(modeDescription("plan")).toBe("plan (read-only)");
-    expect(modeDescription("auto")).toBe("auto (sandbox required for shell)");
-    expect(modeDescription("ask")).toBe("ask (approve writes, commands, and web requests)");
+    expect(modeDescription("auto")).toBe("auto (commands, web requests, and MCP calls are reviewed by an independent model)");
+    expect(modeDescription("acceptEdits")).toBe("accept edits (commands, web requests, and MCP calls still need approval)");
+    expect(modeDescription("ask")).toBe("ask (writes, commands, web requests, and MCP calls need approval)");
 
     const help = commandHelp("plan");
     expect(help).toContain("current mode: plan (read-only)");
@@ -271,6 +274,7 @@ describe("formatStatus", () => {
     showReasoning: false,
     defaultMode: undefined,
     shell: { kind: "sh", executable: "/bin/sh" },
+    permissions: [],
     webSearch: {},
     sources: {
       protocol: "config",
@@ -320,5 +324,69 @@ describe("formatStatus", () => {
     expect(text).toContain("200000 (assumed)");
     expect(text).toContain("Settings file: none (built-in defaults)");
     expect(text).toContain("Warning: oops");
+  });
+});
+
+describe("formatRunMetrics", () => {
+  it("renders the token, cache, time, and tool totals from one run", () => {
+    const collector = new RunMetricsCollector({
+      runId: "run-metrics",
+      model: "test-model",
+      mode: "ask",
+      startedAt: new Date(0),
+      now: () => 1_000,
+    });
+    collector.record({ type: "turn-start", turn: 1 });
+    collector.record({
+      type: "assistant-done",
+      content: "ok",
+      toolCalls: [],
+      finishReason: "stop",
+      durationMs: 800,
+      ttftMs: 120,
+      usage: {
+        inputTokens: 10,
+        cacheReadTokens: 30,
+        cacheWriteTokens: 20,
+        outputTokens: 5,
+      },
+    });
+    const text = formatRunMetrics(collector.finish("completed", null, 0, 1_000));
+    expect(text).toContain("Run run-metrics · completed");
+    expect(text).toContain("Cache hit: 50.0%");
+    expect(text).toContain("TTFT 120ms avg");
+    expect(text).toContain("Tools 0 calls");
+  });
+
+  it("shows Auto reviewer calls separately", () => {
+    const collector = new RunMetricsCollector({
+      runId: "run-reviewer",
+      model: "test-model",
+      mode: "auto",
+      startedAt: new Date(0),
+      now: () => 1_000,
+    });
+    collector.record({
+      type: "review-completed",
+      call: { id: "call-1", name: "shell", arguments: "{}" },
+      toolName: "shell",
+      review: {
+        decision: "ask",
+        reason: "uncertain",
+        call: {
+          model: "review-model",
+          durationMs: 350,
+          usage: { inputTokens: 90, outputTokens: 10, totalTokens: 100 },
+        },
+      },
+    });
+    const text = formatRunMetrics(collector.finish("completed", null, 0, 1_000));
+    expect(text).toContain("Reviewer: 1 calls");
+    expect(text).toContain("1 ask");
+    expect(text).toContain("100 tokens");
+  });
+
+  it("has an explicit empty state", () => {
+    expect(formatRunMetrics(null)).toBe("No run metrics in this process yet.");
   });
 });

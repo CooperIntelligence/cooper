@@ -6,7 +6,7 @@ import {
 
 describe("permissionModeNotice", () => {
   it("marks a deterministic user-role notice for each mode", () => {
-    for (const preset of ["plan", "ask", "auto"] as const) {
+    for (const preset of ["plan", "ask", "acceptEdits", "auto"] as const) {
       const first = permissionModeNotice(preset);
       const second = permissionModeNotice(preset);
 
@@ -31,8 +31,11 @@ describe("permissionModeNotice", () => {
     expect(plan.content).toContain("wait for the user");
     expect(ask.content).toContain("require user approval");
     expect(ask.content).toContain("run as the host user");
-    expect(auto.content).toContain("skip interactive approval");
-    expect(auto.content).toContain("requires an available sandbox");
+    expect(auto.content).toContain("Workspace file edits are accepted without approval");
+    expect(auto.content).toContain("reviewed by an independent reviewer");
+    const accept = permissionModeNotice("acceptEdits");
+    if (accept.role !== "user") throw new Error("unreachable");
+    expect(accept.content).toContain("Commands, web requests, and MCP calls still require approval");
   });
 });
 

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { Box, Text, useInput, useWindowSize } from "ink";
-import { editFileTool, supportsProcessGrant, writeFileTool, type ApprovalOutcome, type ApprovalRequest } from "@cooper/core";
+import { editFileTool, writeFileTool, type ApprovalOutcome, type ApprovalRequest } from "@cooper/core";
 import { buildPreviewRows, visiblePreviewText, wrapPreviewText, type PreviewRow } from "./preview.js";
 
 const colors = { add: "green", remove: "red", hunk: "cyan", context: "gray" } as const;
@@ -55,14 +55,14 @@ export function ApprovalPanel({ request, onDecision, onInterrupt }: {
   const [page, setPage] = useState(0);
   const [confirming, setConfirming] = useState(false);
   const [confirmPage, setConfirmPage] = useState(0);
-  const canGrantProcess = request.allowProcessGrant !== false && supportsProcessGrant(request.capabilities);
+  const canGrantSession = request.allowSessionGrant === true;
   const preview = useMemo(() => describePreview(request), [request]);
   const fullTarget = useMemo(() => wrapPreviewText(preview.target, width), [preview.target, width]);
 
   const wrappedRows = useMemo(() => {
     const source: PreviewRow[] = confirming
       ? [
-          { text: `Allow this call and future ${request.toolName} calls until Cooper exits. Future calls in Ask mode may use different arguments.`, tone: "context" },
+          { text: "Allow this call and identical calls for the rest of this session. Nothing is saved to disk.", tone: "context" },
         ]
       : preview.rows;
     const body = source.flatMap((row) => wrapPreviewText(row.text, width).map((text) => ({ ...row, text })));
@@ -70,7 +70,7 @@ export function ApprovalPanel({ request, onDecision, onInterrupt }: {
       ? [...fullTarget.map((text) => ({ text, tone: "context" as const })), ...body]
       : body;
   }, [confirming, fullTarget, preview.rows, request.toolName, width]);
-  const grantControl = canGrantProcess ? " · a Allow this tool until exit…" : "";
+  const grantControl = canGrantSession ? " · a Allow for this session…" : "";
   const controls = wrapPreviewText(confirming
     ? "y Confirm · Esc Back · n Deny"
     : `y Allow once${grantControl} · n/Esc Deny`, width);
@@ -98,7 +98,7 @@ export function ApprovalPanel({ request, onDecision, onInterrupt }: {
       onDecision("deny");
     } else if (choice === "y") {
       onDecision(confirming ? "allow-session" : "allow");
-    } else if (choice === "a" && canGrantProcess && !confirming) {
+    } else if (choice === "a" && canGrantSession && !confirming) {
       setConfirmPage(0);
       setConfirming(true);
     }

@@ -57,6 +57,7 @@
           <div class="actions">
             <button id="stop-approval" type="button">Stop</button>
             <button id="deny" type="button">Deny</button>
+            <button id="allow-session" type="button">Allow for session</button>
             <button id="allow" class="primary" type="button">Approve</button>
           </div>
         </section>
@@ -72,7 +73,8 @@
               <select id="mode">
                 <option id="mode-ask" value="ask">Ask</option>
                 <option value="plan">Plan · Read only</option>
-                <option id="mode-auto" value="auto" hidden disabled>Auto · Sandboxed shell</option>
+                <option id="mode-acceptEdits" value="acceptEdits">Accept edits</option>
+                <option id="mode-auto" value="auto">Auto · Reviewed commands</option>
               </select>
             </label>
             <button id="composer-settings" type="button" popovertarget="send-options" aria-label="Send shortcut" title="Send shortcut">

@@ -36,8 +36,16 @@ try {
     $env:COOPER_BUILD_CHANNEL = $identity.Channel
     Push-Location -LiteralPath $desktop
     try {
-        $electron = & $node -p "require('electron')"
+        # The Electron package downloads its binary lazily on first require and
+        # prints that progress to stdout. Resolve the real path from all output
+        # lines instead of assuming stdout is a single path.
+        $electronOutput = @(& $node -p "require('electron')")
         if ($LASTEXITCODE -ne 0) { throw 'Electron is missing. Install the repository dependencies first.' }
+        $electron = $electronOutput |
+            ForEach-Object { $_.Trim() } |
+            Where-Object { $_ -and (Test-Path -LiteralPath $_) } |
+            Select-Object -Last 1
+        if (-not $electron) { throw 'Electron binary path could not be resolved.' }
         & $node build.mjs
         if ($LASTEXITCODE -ne 0) { throw 'The Desktop build failed.' }
     } finally {

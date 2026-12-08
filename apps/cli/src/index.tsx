@@ -15,12 +15,13 @@ import {
   sessionsDir,
   type LoadedInstructions,
   type LoadedSession,
+  type Rule,
 } from "@cooper/core";
 import { App, tuiRenderOptions } from "./app.js";
 import { reloadReadySession } from "./session-run.js";
 import {
   parseArgs,
-  resolveModeForSession,
+  resolveStartupMode,
   type ModeResolution,
   type ParsedArgs,
 } from "./args.js";
@@ -55,31 +56,42 @@ Usage:
   cooper rollback                 activate the previous native CLI version
 
 Options:
-  -m, --mode <mode>   override the startup mode: ask | auto | plan
+  -m, --mode <mode>   override the startup mode: ask | acceptEdits | auto | plan
   -C, --cwd <dir>     workspace directory (default: current directory)
   -p, --print [text]  non-interactive; omit text or use "-" for stdin
   -r, --resume <id>   continue a saved session
+      --output-format <format>
+                      headless stdout: text | json | stream-json
+      --json          shorthand for --output-format json
+      --metrics-out <file>
+                      write a JSONL run ledger (with -p)
       --tier <tier>   select sera | cher | thr (overrides a saved tier)
       --sessions      list saved sessions for this workspace and exit
       --no-session    do not save this run's conversation
       --mcp-config <file>
                       load an MCP server config (repeatable)
       --mcp-project   allow <workspace>/.cooper/mcp.json
+      --allow <glob>  allow fs writes matching the workspace glob (repeatable)
+      --allow-exec <pattern>
+                      allow commands whose analyzed segment matches (repeatable)
       --show-reasoning
                       stream the model's reasoning summary (dim, display-only)
   -h, --help          show this help
 
 Modes:
-  ask    ask before file writes, commands, and web requests
-  auto   apply automatic approval rules; shell requires a supported sandbox
-  plan   read-only: inspect files, deny writes, commands, and web requests
+  plan          read-only: inspect files, deny writes, commands, web requests, and MCP calls
+  ask           ask before file writes, commands, web requests, and MCP calls
+  acceptEdits   accept workspace file edits; commands, web requests, and MCP calls still ask
+  auto          accept edits; an independent reviewer judges commands, web requests, and MCP calls
 
-  With -p nobody can answer an approval prompt, so ask denies writes,
-  commands, and web requests. On Windows and Linux, auto checks routine edits and
-  reviews shell commands separately. Calls needing user approval are denied with -p.
-  Startup precedence: --mode > saved plan/ask > config.json mode > ask.
-  Config defaults accept plan and ask. In the TUI, /plan, /ask and /auto
-  switch the mode while idle.
+  With -p nobody can answer an approval prompt, so ask denies anything a
+  standing rule does not allow. auto adds a reviewer for every ask; anything
+  the reviewer cannot decide is denied. --allow and --allow-exec add rules for
+  this run. A denied tool exits with code 2 (1 means the run failed).
+  Startup precedence: --mode > config.json mode > ask. A session never
+  restores its mode.
+  Config defaults accept plan, ask, and acceptEdits. In the TUI, /plan, /ask,
+  /accept-edits and /auto switch the mode while idle.
 
 Configuration:
   Set protocol, model, baseURL, and apiKey in ~/.cooper/config.json.
@@ -172,8 +184,10 @@ async function main(): Promise<void> {
     console.log(HELP);
     return;
   }
-  if (process.platform === "win32" && args.mode === "auto") {
-    fail("Auto is unavailable on Windows. Use interactive Ask to approve host shell commands.");
+  if (args.mode === "auto" && args.prompt !== null) {
+    // Headless auto uses the reviewer, which needs a configured model; it is
+    // allowed, but make the consequence visible.
+    console.error("auto with -p: commands, web requests, and MCP calls are reviewed by the model; anything it cannot decide is denied.");
   }
 
   let root: string;
@@ -238,21 +252,13 @@ async function main(): Promise<void> {
     }
     config = selectModelTier(config, args.tier ?? (resumed?.modelSelection ? resumed.modelSelection.tier : undefined));
 
-    const resolution = resolveModeForSession(
-      args.mode,
-      resumed?.preset ?? null,
-      config.defaultMode,
-    );
+    const resolution = resolveStartupMode(args.mode, config.defaultMode);
     mode = resolution.mode;
     modeSource = resolution.source;
-    if (resolution.sessionAutoIgnored) {
-      modeNotice =
-        `Saved session was in auto mode; not restored (now ${mode}). ` +
-        (args.prompt === null
-          ? "Pass --mode auto or run /auto to enable Auto mode."
-          : "Pass --mode auto to enable Auto mode.");
-    } else if (resolution.source === "session") {
-      modeNotice = `Restored from session: ${mode}.`;
+    if (args.resume !== null && resumed !== null) {
+      // The mode is a process-level choice: a resumed conversation never
+      // restores the mode it was recorded with.
+      modeNotice = `Saved session does not restore its mode; starting in ${mode}.`;
     }
 
     if (args.resume !== null && resumed !== null) {
@@ -269,10 +275,6 @@ async function main(): Promise<void> {
 
   const skills = await discoverSkills(root);
   const shellSandbox = localShellSandbox(appDirectory);
-  if (shellSandboxPlatform && mode === "auto" && !shellSandbox) {
-    session?.close();
-    fail(new Error("Auto requires the Cooper shell sandbox. Install or build the sandbox runtime for this platform."));
-  }
   let prepared: PreparedTools;
   try {
     prepared = await prepareTools({
@@ -286,6 +288,15 @@ async function main(): Promise<void> {
     fail(error);
   }
   const { tools, mcp } = prepared;
+
+  const flagRules: Rule[] = [
+    ...args.allow.map((resource) => ({
+      action: "fs.write" as const, resource, effect: "allow" as const, source: "prompt" as const,
+    })),
+    ...args.allowExec.map((resource) => ({
+      action: "exec" as const, resource, effect: "allow" as const, source: "prompt" as const,
+    })),
+  ];
 
   if (args.prompt !== null) {
     const prompt = (
@@ -317,6 +328,11 @@ async function main(): Promise<void> {
         signal: controller.signal,
         session,
         resumed,
+        allow: args.allow,
+        allowExec: args.allowExec,
+        outputFormat: args.outputFormat,
+        metricsOut: args.metricsOut,
+        cooperVersion: cliVersion,
       });
     } finally {
       session?.close();
@@ -332,6 +348,7 @@ async function main(): Promise<void> {
         config={config}
         root={root}
         mode={mode}
+        rules={flagRules}
         shellSandbox={shellSandbox}
         sandboxPlatform={shellSandboxPlatform}
         windowsShell={windowsShell}

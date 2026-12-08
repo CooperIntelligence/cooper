@@ -1,4 +1,7 @@
 {
   "version": 1,
-  "files": {}
+  "files": {
+    "architecture/2026-11-21-auto-shell-sandbox.md": "sha256:f6c86044eb5680cec12421d3df223cb73743619dfd750cd4af37f6f3eacf1fff",
+    "architecture/2026-11-22-windows-agent-execution-policy.md": "sha256:b91da21fd9ac783675efa5bd61a1d2ac058ee26f38d3856e29ca03deb7487703"
+  }
 }

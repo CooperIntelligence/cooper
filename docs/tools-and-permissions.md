@@ -2,71 +2,242 @@
 
 [源码文档](README.md)
 
-这一页面向改动代码的读者：工具契约、权限决策的精确顺序、审批预览的生命周期、文件与命令的工作区边界。工具清单与审批按键的用户视角说明见 [使用参考](../USAGE.md)。
+这一页描述当前权限模型的完整设计：一个动作是什么、谁来决定、规则存在哪里、审批如何发生，以及哪些部分还在迁移中。工具清单与按键的用户视角说明见 [使用参考](../USAGE.md)。
+
+> 状态：单引擎已上线（文件、shell、网络、MCP、skill 五类动作都走 `decide()`）。
+> 旧模式枚举与 `PermissionPolicy` 已删除；agent 接收 `mode` 与 `sandboxPlatform`。
 
 ## 工具契约
 
-[`Tool`](../packages/core/src/tools/tool.ts) 声明 `name`、`description`、`inputSchema`（zod）、`capabilities`、可选的 `summarize()` 与 `preview()`，以及 `execute(input, ctx, approvedPreview)`。
+[`Tool`](../packages/core/src/tools/tool.ts) 声明 `name`、`description`、`inputSchema`（zod）、可选的 `capabilities`、`summarize()`、`preview()`，以及 `actionOf(input)`。`actionOf` 把已经解析、校验过的输入翻译成一个 [`Action`](../packages/core/src/permission/action.ts)，**模型永远不产生动作或资源字符串，工具才产生**。
 
-- [`toToolSpec()`](../packages/core/src/tools/tool.ts) 生成给模型的 JSON Schema：内置工具由 zod 推导；MCP 工具带 `jsonSchema` 时原样转发（先克隆再删掉 `$schema`，避免污染共享对象），此时 `inputSchema` 只是宽松解析器，权威校验由外部服务器完成。
-- `capabilities` 取值 `read` / `write` / `execute` / `network`。**缺失或为空视为危险**，走受管控路径——这既覆盖类型系统强制新工具声明能力，也兜住外部来源省略元数据的情况。
-- `summarize()` 是审批面板与状态行展示的内容，代替原始 JSON 参数；`preview()` 必须无副作用、不抛异常，无法给出有意义的预览时可以返回 `undefined`。
-- 新工具经 [`index.ts`](../packages/core/src/index.ts) 导出，由 [宿主装配层](../packages/host/src/mcp.ts) 统一注册。MCP 工具一律声明 `execute`，服务器自报的 `readOnlyHint` 不参与决策。
+- 有 `actionOf` 的工具走新引擎。
+- `grep` 和 `list_dir` 在遍历目录时用宿主的 `readDecision` 逐一检查工作区相对路径。结果为 `ask` 或 `deny` 的路径会跳过，并在结果里报告跳过数量，无需逐路径发起审批。`grep` 直接指定单个文件时，由外层根据 `actionOf` 作出的权限决定授权。
+- 没有 `actionOf` 的工具：只读（`capabilities` 全为 `read`）直接放行；只要声明了 `write` / `execute` / `network`，一律拒绝并提示“该工具没有描述自己的权限动作”。这是迁移期的兜底，也是新工具忘记实现 `actionOf` 时的失败方向。
+- `summarize()` 是审批面板与状态行展示的内容；`preview()` 必须无副作用、不抛异常，无法给出有意义预览时可以返回 `undefined`。`diff` / `command` 预览带 `revalidate()`：批准后、执行前再校验一次，文件或工作目录变了就重新生成预览并再次询问（人工）或再次审查（reviewer）。
+- 工具的别名（如 `run_command`）在分发层归一到规范名，权限按规范名检查。
 
-### 工具命名
+## 三个问题，加一个回答者
 
-常用工作区操作采用简短的动作名 `read`、`edit`、`write`、`shell`。需要说明资源或操作范围时，用 `list_dir`、`web_fetch` 这类带限定词的名称。MCP 服务器工具使用 `mcp__<server>__<tool>`。
+权限回答三个关于动作的问题，外加一个关于“问题本身”的问题：
 
-工具可以声明旧名 `aliases`。分发层接受旧名，按规范名执行权限检查、记录进程授权和发送执行事件。模型的工具列表只声明规范名，旧会话和新调用的历史保留模型原始工具名及调用 ID。
-
-## 权限决策
-
-[`PermissionPolicy.decide()`](../packages/core/src/permissions.ts) 按固定顺序求值，先命中的规则生效：
-
-1. 只读工具（能力全为 `read`）直接允许。
-2. `plan` 拒绝所有受管控工具，已有进程内授权在此模式无效。
-3. Linux `auto` 对普通工作区 `edit` 和 `write` 验证目标与预览，`shell` 单独调用审核模型。其他受管控工具转人工，无头时拒绝。Windows 交互 `ask` 要求用户批准宿主命令。
-4. `ask` 在非交互宿主拒绝。交互宿主检查有效的进程内授权，其他调用提示用户。
-
-| 模式 | 只读工具 | 受管控工具 |
+| 层 | 回答 | 实现 |
 | --- | --- | --- |
-| `plan` | 允许 | 直接拒绝 |
-| 交互式 `ask` | 允许 | 询问用户，或沿用符合条件的进程内授权 |
-| 无头 `ask` | 允许 | 直接拒绝 |
-| `auto`（Linux，交互） | 允许 | 普通编辑通过校验后执行，shell 独立审核，敏感编辑和其他受管控工具转人工 |
-| `auto`（Linux，无头） | 允许 | 普通编辑通过校验后执行，shell 独立审核，凡需人工审批的调用均拒绝 |
-| `auto`（macOS，CLI） | 允许 | 沿用自动批准策略，内置 shell 因无支持的沙箱而拒绝 |
+| ① 上限 | 这个动作允许发生吗？ | [`contain.ts`](../packages/core/src/permission/contain.ts) + [`preset.ts`](../packages/core/src/permission/preset.ts) |
+| ② 规则 | 用户事先说过可以吗？ | [`rules.ts`](../packages/core/src/permission/rules.ts) |
+| ③ 默认 | 没有规则时要不要问？ | [`preset.ts`](../packages/core/src/permission/preset.ts) |
+| ④ 回答者 | 要问的时候，谁回答？ | 当前**模式**（mode）决定 |
 
-`prompt` 只有在宿主真的提供了审批回调时才会出现；[`runAgent()`](../packages/core/src/agent.ts) 拿不到回调就按拒绝处理（fail-closed），因此忘记接审批不会变成无人值守执行。
+前三层汇入唯一一个函数 [`decide()`](../packages/core/src/permission/decide.ts)：
 
-进程内授权由 `grantSession()` 记录：按工具名、仅当前进程、不落会话；`supportsProcessGrant()` 只排除带 `network` 的工具（能力缺失时仍可授权），所以网络请求永远逐次确认。`setPreset()` 只能在空闲时调用，切换保留已有授权。实际 shell 发生变化时，宿主撤销 `shell` 的授权，避免批准过的命令换了个执行器还在生效。
+```ts
+decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
+```
 
-## 审批与预览
+第四层只在结果是 `ask` 时介入，而且**只能回答 ask**：它不能把 deny 改成 allow，也不能绕过上限。
 
-[`requestToolApproval()`](../packages/core/src/agent.ts) 的生命周期：
+### 用户只选一样东西：模式
 
-1. 调用 `preview()`（异常被捕获，只影响预览，不影响审批）；预览为 `invalid` 时直接把原因作为错误结果回给模型。
-2. 把 `summary`、`capabilities`、`preview` 交给宿主的审批回调。
-3. `allow-session` 但工具不支持进程内授权时降级为拒绝。
-4. `diff` / `command` 预览带 `revalidate()`：批准后执行前再校验一次，文件或工作目录已经变了就重新生成预览并再次询问（`previewChanged`），用户批准的始终是当前效果。
+上面四层是内部结构，不是四个开关。用户界面里只有**一个**选择——当前模式。一个模式就是把“上限 + 默认值 + 回答者”打包起来并起个名字：
 
-审批面板渲染在宿主侧：[`approval.tsx`](../apps/cli/src/approval.tsx) 负责交互与按键，[`preview.ts`](../apps/cli/src/preview.ts) 负责 diff 行与命令的展示；diff 的计算（公共前后缀 + LCS，超过 1,500 行整体粗化）在 [`diff.ts`](../packages/core/src/diff.ts)。Core 只给出前后文本与 hunk，不决定怎么画。
+| 模式 | 上限/默认 | 回答 `ask` 的人 | 用户看到的行为 |
+| --- | --- | --- | --- |
+| **Plan** | `plan` | 没人（直接拒） | 只读，什么都不改 |
+| **Ask** | `manual` | 用户 | 写文件、跑命令、发请求、调 MCP 都问 |
+| **Accept edits** | `acceptEdits` | 用户 | 改文件不问，命令、网络与 MCP 仍然问 |
+| **Auto** | `acceptEdits` | reviewer | 改文件不问，命令、网络与 MCP 由独立 reviewer 审 |
 
-## 文件与命令
+- **Auto 由用户显式启动**：`/auto`、`--mode auto`、桌面下拉框，三者都是在选同一个模式。没有别的入口，也没有隐藏的“开启审查”开关。
+- **Auto 永远不会隐式出现**：默认不是 Auto，会话恢复也不恢复 Auto（和旧规则一致），headless 不传 `--mode auto` 就没有 reviewer。
+- `dontAsk` 是内部保留的预设，目前没有生产入口使用它。
+- 选择模式是**进程级、当下有效**的决定；它不写规则、不写会话，退出即消失。
 
-[`fs.ts`](../packages/core/src/tools/fs.ts) 与 [`shell.ts`](../packages/core/src/tools/shell.ts) 通过 [`paths.ts`](../packages/core/src/tools/paths.ts) 解析路径，[`resolveInRoot()`](../packages/core/src/tools/paths.ts) 的规则：
+### 术语
 
-- 相对路径先按字面解析，越界立即拒绝；
-- 再用 `realpath` 穿过已有符号链接与 Windows junction，新文件把缺失的后缀拼到真实父目录上；
-- 解析结果必须仍位于真实工作区根之内，悬空链接、指向外部的链接一律拒绝；
-- Windows 上额外拒绝盘符、流后缀、结尾的点/空格和设备名（`CON`、`PRN`、`AUX` 等），因为这些在打开时会被系统重新解释。
+| 词 | 含义 |
+| --- | --- |
+| 上限（ceiling） | 预设允许的最大能力：`plan` 只读，其余为工作区 |
+| 边界（containment） | 文件动作是否在工作区内；`outside` / `unknown` 一律拒绝 |
+| floor | 内置四条底线，只能加严 |
+| 规则（rule） | 有序的 `action + resource + effect` 条目，最后匹配赢 |
+| grant | 本会话内用户亲手批准过的**资源键**（不是完整调用），只存内存 |
+| resolver | `ask` 的回答者：人、reviewer，或没人（拒绝） |
+| preset | 上限与默认值的组合，纯数据 |
 
-Windows 交互 `ask` 在用户批准后以当前用户权限启动宿主 shell。Windows 版提供 `plan` 和 `ask`。Linux 采用 MXC Bubblewrap，默认使用独立的禁网命名空间。显式允许出站后，文件权限仍适用。Linux 沙箱不可用或启动失败时，调用返回错误。文件工具由宿主校验目标真实路径。 [Windows 宿主执行](../.agents/notes/implemented/architecture/2026-11-26-windows-host-shell.md)
+## 动作
 
-`shell` 默认超时 120,000 ms，可传 1,000–600,000 ms。流式保留尾部 60,000 字符，最终输出保留头尾各 15,000 字符。目录条目最多 500 条。`grep` 默认返回 100 行，上限 500 行。默认 shell 和用户可见参数见 [使用参考](../USAGE.md)，平台选择由 [`resolveCommandShell()`](../packages/core/src/tools/shell.ts) 实现。
+[`Action`](../packages/core/src/permission/action.ts) 有七种，由工具在解析输入后构造：
 
-`read` 按零基 `offset` 分页流式读取，默认最多返回 400 行，显式 `limit` 可请求最多 2,000 行。每页正文上限 48,000 字符，页尾提示给出下一次 `offset`。超长行截断后，可以按提示设置 `limit: 1` 和零基 `column_offset` 继续同一行，偏移按 Unicode 码点计数。跳到下一行时只需使用提示里的下一行 `offset`。
+| kind | 携带 | 资源字符串（规则匹配用） |
+| --- | --- | --- |
+| `fs.read` / `fs.write` | 规范化路径 + 边界判定 | 工作区相对路径 |
+| `exec` | 原始命令、cwd、分段结果 | 每个命令段，或整条命令（不可分析时） |
+| `net` | URL 与主机名 | 主机名 |
+| `mcp` | 服务器与工具名 | `server__tool` |
+| `mcp.read` | 服务器与可选 URI | 服务器名 |
+| `skill.read` | 规范化 ref 与可选文件 | ref（浏览目录时为 `*`） |
 
-`edit` 匹配 `old_string` 时将 LF 与 CRLF 视为等价，其余字符逐字匹配。新增换行沿用匹配位置所在行的行尾。文件末行没有换行时沿用前一行的行尾，文件没有任何换行时使用 LF。未替换的原文直接保留。多处匹配时会给出候选行号，显式传入 `replace_all` 可全部替换。
+- **边界只对文件动作存在**。`contain()` 返回 `inside` / `outside` / `unknown`；`outside` 或 `unknown` 一律拒绝，不猜。
+- `exec`、`net`、`mcp` 没有边界。没有操作系统沙箱时，它们只有“禁止 / 每次问 / 用户担保过的规则”三种状态。
+- 沙箱只能让系统**多问**，不能让它少问。
 
-相关测试：[工具](../packages/core/test/tools.test.ts)、[权限](../packages/core/test/permissions.test.ts)、[审批面板](../apps/cli/test/approval.test.tsx)、[预览](../apps/cli/test/preview.test.ts)、[路径包含性](../.agents/notes/implemented/bug-fix/2026-11-11-workspace-real-path-containment.md)。
+## 决策顺序
+
+`decide()` 严格按下面的顺序求值：
+
+1. **上限**：`plan` 只放行只读动作（`fs.read`、`skill.read`、`mcp.read`）；其余预设的上限是“工作区”。
+2. **文件边界**：`fs.*` 的 `containment` 不是 `inside` 时直接拒绝。
+3. **规则**：按顺序遍历，**最后一条匹配的赢**。`exec` 先按段分别求值，取最严的结果；不可分析的命令不允许被任何 allow 规则放行，只有 deny 规则能命中整条命令。
+4. **底线（floor）**：内置四条，只能加严、不能放松。
+
+```
+**/.git/**   fs.write → deny
+**/.cooper/** fs.write → deny
+**/.env*     fs.read  → ask
+**/AGENTS.md fs.write → ask
+```
+
+### 预设
+
+预设是纯数据，没有隐藏分支：
+
+| 预设 | 上限 | fs.read | fs.write | exec | net | mcp | skill.read / mcp.read |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `plan` | 只读 | allow | deny | deny | deny | deny | allow |
+| `manual` | 工作区 | allow | ask | ask | ask | ask | allow |
+| `acceptEdits` | 工作区 | allow | allow | ask | ask | ask | allow |
+| `dontAsk` | 工作区 | allow | deny | deny | deny | deny | allow |
+
+预设只决定“默认值”，不决定“谁来回答”。预设是内部构件；用户看到的是上面那张模式表：Ask = `manual`，Accept edits = `acceptEdits`，Auto = `acceptEdits` + reviewer。
+
+`auto` 曾经被同时当成预设和回答者，混淆就在于：它既把文件写入设成自动接受，又让分类器替用户回答 `ask`。现在拆成两半——`acceptEdits` 负责前者，**Auto 模式**负责后者（见“用户只选一样东西：模式”）。
+
+### 规则的匹配语义
+
+- `fs.*`：模式不含 `/` 时匹配文件基名；Windows 下大小写不敏感。
+- `exec`：`*` 可以跨空格与斜杠；模式以 ` *` 结尾时**也匹配不带参数的命令**（`git status *` 覆盖 `git status`）。
+- `net`：只匹配主机名。
+- `mcp`：匹配 `server__tool`。
+- `mcp.read`：只匹配服务器名，所以一条 deny 能盖住该服务器的所有资源。
+- `skill.read`：只匹配 ref，不匹配包内文件；浏览目录的 ref 是 `*`。
+
+## 规则从哪来
+
+| 层 | 位置 | 允许的 effect |
+| --- | --- | --- |
+| 用户 | `~/.cooper/config.json` 的 `permissions` | allow / ask / deny |
+| 本地 | `<workspace>/.cooper/permissions.local.json` | **只能 ask / deny**，allow 被丢弃并警告 |
+| 项目 | `<workspace>/.cooper/permissions.json` | **只能 ask / deny**，allow 被丢弃并警告 |
+
+- 合并顺序是 **用户 → 本地 → 项目**，配合“最后匹配赢”，本地层和项目层永远能加严，但都拿不到放行权；放行只能来自用户层。
+- 本地层位于工作区内，即使不提交也不能视为可信来源；它的 `allow` 在加载时与项目层一样被丢弃。
+- 文件写错（未知 action、未知 effect、空 resource、非法 JSON）是**启动失败**（desktop 是该轮运行失败），不是静默跳过——静默忽略一条 deny 比拒绝启动危险。
+- 读取时机：TUI 启动与 `/reload`；headless 启动前；desktop 每轮开始前。
+
+示例：
+
+```json
+{
+  "permissions": [
+    { "action": "exec",     "resource": "git status *", "effect": "allow" },
+    { "action": "exec",     "resource": "rm *",         "effect": "deny"  },
+    { "action": "fs.write", "resource": "docs/**",      "effect": "allow" },
+    { "action": "net",      "resource": "*.npmjs.org",  "effect": "allow" }
+  ]
+}
+```
+
+## 审批
+
+审批只有一个问题：“这一次能不能跑”。它不产生持久授权。
+
+| 按键 | 结果 |
+| --- | --- |
+| `y` | 只允许这一次 |
+| `a` | 允许这一次，并记住**同一个动作**直到会话结束（内存） |
+| `n` / `Esc` | 拒绝 |
+
+- grant 的键是资源而不是完整调用：`exec:git status`、`fs.write:src/app.ts`、`net:example.com`、`mcp:server__tool`。`git status --short` 不会被 `git status` 的 grant 覆盖；但 `exec` 不含 cwd、`net` 只到主机（不含路径）、`mcp` 只到 `server__tool`（不含参数），同键的后续调用会复用这次授权。
+- grant **只能把 ask 变成 allow**；deny、floor、上限都在它之前生效。
+- grant 只在内存：`/clear` 与新会话清空，进程内 `/resume` 清空，退出后 `--resume` 不恢复。会话文件里没有任何授权记录。
+- `/status` 会列出当前进程的 grant，避免又出现“用户看不见的隐式状态”。
+- 没有“总是允许并写规则”的选项：规则是用户主动编辑的文件，不是审批时的一次点击。
+
+如果没有审批回调（headless、非交互宿主），`ask` 一律按拒绝处理。
+
+## 谁回答 ask
+
+`ask` 只是“需要有人回答”；回答者（resolver）有三种，由当前模式决定，没有独立开关：
+
+| resolver | 出现在哪个模式 | 行为 |
+| --- | --- | --- |
+| 人 | Ask、Accept edits | 弹出审批面板，等待按键 |
+| reviewer | Auto | 独立的一次模型调用，返回 allow / deny / ask |
+| 没人 | Plan、headless | `ask` 直接按拒绝处理 |
+
+reviewer 的约束：
+
+- **独立调用**：单独的提示词与消息列表，只看这次动作、资源、预览、摘要，加上最近几条用户消息、最近工具调用的名称与参数（有长度上限），以及工作区、隔离和网络边界；看不到完整的对话与推理历史。提案的模型不能给自己批假条。
+- **它是 Auto 里唯一的决策者**：拿不准就是拒绝。reviewer 可以返回 `ask`，但 Auto 把它当作 `deny`，绝不把问题退回给用户——否则 Auto 就没有解决“别一条条点”的问题。
+- **只能回答 ask**：deny、floor、上限都在它之前，它不能复活一个被拒绝的动作。
+- **只随 Auto 出现**：用户选 Auto 就是在启动它；默认模式不是 Auto，`--resume` 也不恢复 Auto。
+- **拒绝要给理由，放行不用解释**：拒绝原因会写进工具结果并显示在界面上；允许只是允许，不要求 reviewer 解释“为什么可以”。
+- **审查模型可指定**：`config.json` 的 `reviewModel`，缺省等于当前对话模型。将来如果训练出专用的 auto-review 模型，这里就是接入点。
+
+与另外两层的关系：
+
+- 和规则：规则是**事先**授权，reviewer 是**当下**判断；规则命中 allow / deny 时根本轮不到 reviewer。
+- 和 grant：grant 是用户自己回答过一次的记忆，reviewer 是替用户回答；两者都只作用于 `ask`，都不落盘。
+- 和 `acceptEdits`：`acceptEdits` 只是把 `fs.write` 的默认值改成 allow；命令、网络与 MCP 仍然要问，问的时候才轮到 resolver。
+
+reviewer 已接入（T5c）：[`reviewer.ts`](../packages/core/src/reviewer.ts) 的 `createAutoReviewer` 覆盖 `exec`、`net`、`mcp`，以及被规则或 floor 抬成 `ask` 的任何 `fs` / 读取动作；文件写入的证据包含预览中的 diff（有长度上限）。拿不准一律拒绝。旧的 `shell-review.ts` 已由它取代。
+
+## shell 的特殊性
+
+shell 没有“工作区内/外”之分——没有沙箱时，任何命令都以宿主用户身份运行。所以：
+
+- [`analyzeShell()`](../packages/core/src/permission/shell.ts) 把命令切成若干简单命令；它只是**匹配辅助**，不是安全边界。
+- 遇到 `$()`、反引号、`${}`、重定向、子 shell、`eval`、解释器、`cd`/`export` 等状态改变、`find -exec`、PowerShell 的 `@`/反引号/`--%`、cmd 的 `%`/`!`/`^` 等，返回 `analyzable: false`：规则不能放行，但 **Auto 的 reviewer 仍然可以**——这正是 Auto 存在的意义，reviewer 承担了“看不懂也要做决定”的责任。
+- 可分析的命令按段匹配规则，取最严的一段。
+- 沙箱目前只接了 Linux（MXC Bubblewrap）；Windows 与 macOS 暂无。沙箱不改变规则与审批的判断，只决定“批准之后命令在哪里跑”，并在写入前校验沙箱项目根；沙箱不可用或项目根校验失败时在提问/执行之前就拒绝，绝不回退到宿主。reviewer 收到的隔离事实也按此生成，不会在 Windows 上声称有沙箱。
+
+## skill 与 MCP
+
+- `load_skill` 是 `skill.read`，默认 allow；它只是读取内容，skill 里的脚本仍然走 shell。
+- MCP 执行工具是 `mcp`，默认 ask；服务器自报的 `readOnlyHint` 不参与决策。
+- MCP 的三个资源工具是 `mcp.read`，默认 allow：它们只读，且只能访问显式配置的服务器。
+
+## 无头运行
+
+`-p` 没有审批者：`ask` 一律拒绝，除非规则或 `--allow <glob>`（fs.write）/ `--allow-exec <pattern>`（exec）放行。`--mode auto` 安装 reviewer，reviewer 拿不准同样拒绝。被拒绝的工具让退出码为 2，运行失败为 1。stderr 在存在规则或 reviewer 时打印 `permission: mode=… resolver=… rules=N` 与每条生效规则；规则文件写错以退出码 1 结束。
+
+## 现状
+
+- `permission/{contain,action,rules,floor,preset,decide,shell,config,files,grants,mode,ask}.ts` 与 `reviewer.ts`；
+- 四种模式 Plan / Ask / Accept edits / Auto；模式 = preset + resolver；
+- Auto 的 reviewer 覆盖 shell / 网页 / MCP / 文件动作，拿不准即拒绝；
+- 七类动作全部接入 `actionOf → resolveAction → decide`；
+- 三层规则文件、`/reload`、`/status`（模式、审批者、规则数、grant 列表），以及 CLI 和 Desktop 的 session grant；
+- `list_dir` 和 `grep` 遍历时通过 `readDecision` 逐路径检查读取权限；
+- headless 的 `--allow` / `--allow-exec` / 退出码 2 / 启动横幅；
+- 模式不作为可恢复状态保存、`--resume` 不恢复；会话只保留给模型看的运行时通知，旧 `policy` 行加载时忽略。
+
+## 待决问题登记
+
+以下四项是当前实现已知的边界问题。编号固定；已决定的条目保留结论和日期，未决定的继续讨论，不要把已经决定的内容重新写成待定。最后更新：2026-12-03。
+
+| ID | 问题 | 当前行为 | 已知影响 | 状态 |
+| --- | --- | --- | --- | --- |
+| **P1** | 本地规则层的信任边界 | 自动读取 `<workspace>/.cooper/permissions.local.json`，但 local 只能 `ask`/`deny` | 克隆仓库不能自带放行规则；`.gitignore` 仍用于防误提交 | **已决定：A**（2026-12-03） |
+| **P2** | grant 的粒度 | 资源键：`exec` 不含 cwd、`net` 只到主机、`mcp` 不含参数 | 同键后续调用复用一次授权，范围可能大于用户理解 | 待定 |
+| **P3** | reviewer 的模型选择 | 只有一个 `reviewModel`，不按动作类型分流 | 无法为 shell / 网页 / MCP 使用不同成本或能力的模型 | 待定 |
+| **P4** | `dontAsk` 预设 | 有定义和测试，但生产路径没有入口 | 文档和代码保留一个不会被选择的预设 | 待定 |
+
+### P1 — 本地规则层的信任边界
+
+- 读取点：[`files.ts`](../packages/core/src/permission/files.ts) 在启动、`/reload`、headless 启动前和 Desktop 每轮开始前读取 local 层。
+- 原问题：local 文件位于工作区内；一个克隆下来的仓库只要带着这个文件，就能把自己不提交到项目层的 `allow` 规则塞进用户进程；因为 local 排在 user 之后，还能覆盖用户的 `deny`。`.gitignore` 只能避免本机误提交，不能阻止恶意仓库跟踪该文件。
+- 约束：用户层 `~/.cooper/config.json` 必须保留放行能力；项目层已经只能 `ask`/`deny`；local 层原本是为了“本机手写、不提交”的规则，但当前没有 workspace-trust 机制来证明“这个文件是本机用户写的”。
+- 决定（A）：local 层降为只能 `ask`/`deny`，和项目层一样；`allow` 在加载时丢弃并告警。放行只能来自用户层。实现位于 [`config.ts`](../packages/core/src/permission/config.ts) 的 `parseRuleList()`。
+- 理由：克隆仓库不能靠工作区文件给自己放行；规则顺序保持单调收紧，local 的旧 `allow` 也不能再覆盖用户层 `deny`。代价是 local 不能再做“本工作区免问”，需要免问就写用户配置。
+- 考虑过但未采用：workspace trust（需要持久信任状态和 UI/CLI 交互；对当前“不用工作区配置”的使用方式收益有限）、删除 local 层（会失去按工作区 `ask`/`deny` 的能力）。

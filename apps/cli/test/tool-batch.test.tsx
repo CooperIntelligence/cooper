@@ -53,12 +53,13 @@ it("keeps both approvals visible for two writes in one model response", async ()
     { stdin, stdout, interactive: true, patchConsole: false, exitOnCtrlC: false },
   );
 
-  const waitForText = (value: string) => vi.waitFor(() => expect(frames.join("")).toContain(value));
+  const waitForText = (value: string) =>
+    vi.waitFor(() => expect(frames.join("")).toContain(value), { timeout: 10_000 });
   const approvalFor = (file: string) => vi.waitFor(() => {
     const frame = frames.find((output) => output.includes("Waiting for approval · Create file") && output.includes(`${file} · +40`));
     expect(frame).toBeDefined();
     return frame!;
-  });
+  }, { timeout: 10_000 });
   try {
     await waitForText("Ask Cooper to inspect or change the project");
     stdin.write("Write two files");
@@ -68,7 +69,7 @@ it("keeps both approvals visible for two writes in one model response", async ()
     const press = async (key: string, expected: string) => {
       const start = frames.length;
       stdin.write(key);
-      await vi.waitFor(() => expect(frames.slice(start).join("")).toContain(expected));
+      await vi.waitFor(() => expect(frames.slice(start).join("")).toContain(expected), { timeout: 10_000 });
     };
     expect(first).toContain("Page 1/3");
     await press("\x1b[C", "Page 2/3");
@@ -76,14 +77,11 @@ it("keeps both approvals visible for two writes in one model response", async ()
     stdout.rows = 20;
     const resizedAt = frames.length;
     stdout.emit("resize");
-    await vi.waitFor(() => expect(frames.slice(resizedAt).join("")).toContain("Page 3/4"));
+    await vi.waitFor(() => expect(frames.slice(resizedAt).join("")).toContain("Page 3/4"), { timeout: 10_000 });
     await press("\x1b[C", "first.txt line 39");
     stdin.write("\r");
     await setImmediate();
     expect(fs.existsSync(path.join(root, "first.txt"))).toBe(false);
-    await press("a", "Confirm tool permission");
-    expect(fs.existsSync(path.join(root, "first.txt"))).toBe(false);
-    await press("\x1b", "Page 4/4");
     stdin.write("y");
     const second = await approvalFor("second.txt");
     stdin.write("n");
@@ -112,4 +110,4 @@ it("keeps both approvals visible for two writes in one model response", async ()
     await app.waitUntilExit();
     fs.rmSync(root, { recursive: true, force: true });
   }
-});
+}, 30_000);

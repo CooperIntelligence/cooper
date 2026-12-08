@@ -2,6 +2,7 @@ import { spawn, type SpawnOptions } from "node:child_process";
 import { accessSync, constants, lstatSync, promises as fs, statSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { analyzeShell } from "../permission/shell.js";
 import { resolveInRoot } from "./paths.js";
 import type { Tool, ToolResult } from "./tool.js";
 
@@ -310,6 +311,8 @@ const runCommandSchema = z.object({
 export function createRunCommandTool(shell: CommandShell): Tool<typeof runCommandSchema> {
   const shellName = shell.kind === "powershell" ? "Windows PowerShell 5.1"
     : shell.kind === "pwsh" ? "PowerShell (pwsh)" : shell.kind;
+  const flavor = shell.kind === "powershell" || shell.kind === "pwsh" ? "powershell"
+    : shell.kind === "cmd" ? "cmd" : "posix";
   async function resolveCwd(root: string, relative: string): Promise<string> {
     const cwd = await resolveInRoot(root, relative);
     const stat = await fs.stat(cwd).catch(() => null);
@@ -324,6 +327,14 @@ export function createRunCommandTool(shell: CommandShell): Tool<typeof runComman
       "Use this shell's syntax. Returns combined output and the exit code. Commands require user approval.",
     inputSchema: runCommandSchema,
     capabilities: ["execute"],
+    actionOf(input) {
+      return {
+        kind: "exec",
+        command: input.command,
+        analysis: analyzeShell(input.command, flavor),
+        ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
+      };
+    },
     summarize(input) {
       return `${input.description} · [${shellName} · cwd: ${input.cwd ?? "."}]\n$ ${input.command}`;
     },

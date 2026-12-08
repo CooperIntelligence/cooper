@@ -14,7 +14,10 @@
 - `packages/core/src/tools/` — tool interface and implementations
 - `packages/core/src/mcp/` — MCP config, client, resource tools, and tool adapter
 - `packages/core/src/agent.ts` — the agent loop and approval hook
-- `packages/core/src/permissions.ts` — presets, tool capabilities, fail-closed decisions
+- `packages/core/src/permission/` — the permission engine: `contain`, `action`,
+  `rules`, `preset`, `floor`, `decide`, `mode`, `ask`, `config`, `files`,
+  `grants`, `shell`
+- `packages/core/src/reviewer.ts` — the Auto mode's independent reviewer
 - `packages/core/src/runtime-notice.ts` — host-authored permission-mode notices
 - `packages/core/src/context/` — token estimation and compaction
 - `packages/core/src/instructions.ts` — COOPER.md / AGENTS.md loading
@@ -24,6 +27,8 @@
 - `apps/desktop/src/` — Electron main process, preload bridge, renderer, desktop sessions
 - `packages/host/src/` — configuration, Provider factory, trusted MCP tool assembly,
   system prompt, model transition checks
+
+Design reference: `docs/tools-and-permissions.md`.
 
 ## Hard rules
 
@@ -45,27 +50,26 @@
    scrolled into scrollback, so rendering the whole growing message live
    duplicates content in terminal history (especially on Windows). The live
    region must never hold more than a line or two.
-8. Every tool must declare `capabilities` (`read` / `write` / `execute` /
-   `network`). Writes, commands, and web requests are approval-gated by
-   `PermissionPolicy`. Network tools support single-call approval in `ask`.
-   The agent loop must never execute a gated tool without an explicit allow
-   outcome.
-   Missing capabilities are treated as dangerous.
+8. Every tool that can change state must implement `actionOf(input)` and return
+   an `Action` (`fs.read`, `fs.write`, `exec`, `net`, `mcp`, `skill.read`,
+   `mcp.read`). The model never produces an action or a resource string; tools
+   do. A tool without `actionOf` is allowed only when its `capabilities` are
+   read-only; otherwise the agent denies it. `capabilities` is a backstop, not
+   the decision.
 9. Implement `summarize()` on every tool — it is what the user sees in the
    approval panel instead of raw JSON arguments.
-10. `plan` mode is enforced by `PermissionPolicy`: it denies every
-    write/execute/network tool without consulting the approver, and never silently
-    downgrades to `ask`. The TUI may switch the preset at runtime only while
-    idle; the policy instance the loop holds is the source of truth.
-11. Headless (`-p`) runs have no approver and must fail closed: build a
-    non-interactive policy where `ask` denies gated tools. Only `auto` allows
-    them; never default headless to `auto`. Resuming a session never restores
-    `auto` implicitly. A new process requires explicit `--mode auto`;
-    an idle TUI can also switch via `/auto`. Config defaults accept only
-    `plan` or `ask`, and environment variables do not select the mode.
-    `system-prompt.ts` describes the permission mechanism from the same policy
-    instance the loop enforces; the current mode itself travels in a runtime
-    notice (rule 18).
+10. `plan` is a preset whose ceiling allows only read-only actions; it denies
+    writes, commands, network, and MCP calls without consulting the approver,
+    and never degrades to `ask`. The TUI may switch modes only while idle. The
+    mode the loop was started with is the source of truth; `decide()` enforces
+    it.
+11. A mode is a named bundle of (preset, resolver): `Plan`, `Ask`,
+    `Accept edits`, `Auto`. `Auto` is the only mode whose resolver is the model
+    reviewer; it is never a default and `--resume` never restores it. Headless
+    (`-p`) has no human approver, so `ask` denies unless a standing rule allows
+    the action; `--mode auto` opts into the reviewer, `--allow` / `--allow-exec`
+    add run-scoped rules. A denied tool exits 2; 1 means the run failed.
+    Environment variables never select the mode.
 12. Context compaction lives in `packages/core/src/context/`. It must never
     separate an `assistant` tool call from its `tool` results — compact only
     at `groupMessages()` boundaries, stub tool output in place instead of
@@ -92,31 +96,33 @@
     - Display reasoning must never be used as continuation, and continuation
       must never be shown to the user.
 16. Session files are append-only JSONL under Cooper's home directory. Never
-    persist user-facing display reasoning or in-session "always allow" state.
-    Protocol continuation payloads — including unsigned `reasoning_content` and
-    encrypted or signed blocks — are protocol data and may be persisted so a
-    resumed session can replay them. Validate their owner and anchors before
-    replay; never send a payload to a different protocol, endpoint, or model.
-    The effective permission preset is persisted as a `policy` record;
-    model-visible runtime notices are persisted with `Message.runtime` and
-    filtered from user-facing views.
-    Write a checkpoint after compaction so resume starts from the effective
-    history, and repair an incomplete trailing tool-call group on load instead
-    of replaying it (the chat protocol requires every call to have its results).
+    persist user-facing display reasoning or any approval state: session grants
+    live in memory and die with the process. Protocol continuation payloads —
+    including unsigned `reasoning_content` and encrypted or signed blocks — are
+    protocol data and may be persisted so a resumed session can replay them.
+    Validate their owner and anchors before replay; never send a payload to a
+    different protocol, endpoint, or model. The mode is never persisted or
+    restored: a resumed session is history, not authority. Model-visible
+    runtime notices are persisted with
+    `Message.runtime` and filtered from user-facing views. Write a checkpoint
+    after compaction so resume starts from the effective history, and repair an
+    incomplete trailing tool-call group on load instead of replaying it.
 17. MCP servers execute external code. Load only trusted config: the
     user-level `~/.cooper/mcp.json` and explicit `--mcp-config` files;
-    `<workspace>/.cooper/mcp.json` only with `--mcp-project`. Treat every tool
-    exposed by an MCP server as `execute` (ignore server annotations such as
-    `readOnlyHint`), cap tool output, and close every client and child process
-    on exit. Cooper's own resource adapters (`mcp_list_resources`,
-    `mcp_list_resource_templates`, `mcp_read_resource`) are `read`: they only
-    fetch read-only resources from explicitly configured servers, never run
-    server tools.
+    `<workspace>/.cooper/mcp.json` only with `--mcp-project`. Every tool
+    exposed by a server is an `mcp` action (default `ask`); ignore server
+    annotations such as `readOnlyHint`, cap tool output, and close every client
+    and child process on exit. Cooper's own resource adapters
+    (`mcp_list_resources`, `mcp_list_resource_templates`, `mcp_read_resource`)
+    are `mcp.read`, default allow: they only fetch resources from explicitly
+    configured servers.
 18. Permission mode changes must preserve the provider prefix cache: never
     rewrite the system prompt or earlier messages to report a new mode. Append
     a host-authored `<cooper-runtime>` notice, keep the system prompt
     mode-neutral, and ensure the latest notice survives compaction. The notice
-    is advisory; `PermissionPolicy` remains the enforcement boundary.
+    is advisory; `decide()` plus the mode's resolver are the enforcement
+    boundary. A resolver may only answer `ask`; it can never revive a `deny`,
+    and in `Auto` its uncertainty is a denial, not a prompt to the user.
 
 ## Commands
 
@@ -124,6 +130,7 @@
 npm run dev                              # start the TUI from the repo root
 npm run dev:desktop                      # start Electron from the repo root
 npm run dev -- -p "..." [--mode auto]    # headless, one-shot
+npm run dev -- -p "..." --allow 'docs/**' --allow-exec 'git status *'
 npm run dev -- --cwd <dir>               # run against another workspace
 npm run typecheck
 npm test

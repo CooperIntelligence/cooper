@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   editFileTool,
   grepTool,
@@ -20,6 +20,59 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
+});
+
+describe("read policy for filesystem traversal", () => {
+  const readDecision = vi.fn(async (relativePath: string): Promise<"allow" | "deny"> =>
+    relativePath === ".env" || relativePath === "private/secret.txt" ? "deny" : "allow",
+  );
+
+  beforeEach(async () => {
+    readDecision.mockClear();
+    await fs.mkdir(path.join(root, "private"));
+    await fs.writeFile(path.join(root, ".env"), "SECRET=1");
+    await fs.writeFile(path.join(root, "public.txt"), "SECRET=public");
+    await fs.writeFile(path.join(root, "private", "secret.txt"), "SECRET=private");
+  });
+
+  it("searches only files allowed by the read policy", async () => {
+    const result = await grepTool.execute({ pattern: "SECRET" }, { root, readDecision });
+
+    expect(result.content).toBe(
+      "public.txt:1: SECRET=public\n\n[2 path(s) skipped by the permission policy]",
+    );
+    expect(readDecision).toHaveBeenCalledWith(".env");
+    expect(readDecision).toHaveBeenCalledWith("private/secret.txt");
+  });
+
+  it("does not call readDecision when grep directly targets a file", async () => {
+    const result = await grepTool.execute(
+      { path: "private/secret.txt", pattern: "SECRET" },
+      { root, readDecision },
+    );
+
+    expect(result.content).toBe("private/secret.txt:1: SECRET=private");
+    expect(readDecision).not.toHaveBeenCalled();
+  });
+
+  it("omits entries disallowed by the read policy from directory listings", async () => {
+    const result = await listDirTool.execute({}, { root, readDecision });
+
+    expect(result.content).toBe("private/\npublic.txt\n\n[2 path(s) skipped by the permission policy]");
+    expect(readDecision).toHaveBeenCalledWith(".env");
+    expect(readDecision).toHaveBeenCalledWith("private/secret.txt");
+  });
+
+  it("skips a directory before listing it or checking its children", async () => {
+    const directoryPolicy = vi.fn(async (relativePath: string) =>
+      relativePath === "private" ? "ask" as const : "allow" as const,
+    );
+    const result = await listDirTool.execute({}, { root, readDecision: directoryPolicy });
+
+    expect(result.content).toBe(".env\npublic.txt\n\n[1 path(s) skipped by the permission policy]");
+    expect(directoryPolicy).toHaveBeenCalledWith("private");
+    expect(directoryPolicy).not.toHaveBeenCalledWith("private/secret.txt");
+  });
 });
 
 describe("read_file", () => {

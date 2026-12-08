@@ -9,11 +9,11 @@ import {
   type ContextSettings,
   type ModelSelection,
   type ModelTier,
-  type PermissionPreset,
+  type ModeName,
 } from "@cooper/core";
 import { loadSettings, userConfigFile, type LoadedSettings, type Settings } from "./settings.js";
 
-export type ApprovalMode = PermissionPreset;
+export type ApprovalMode = ModeName;
 export type ProtocolKind = NonNullable<Settings["protocol"]>;
 
 export const DEFAULT_MAX_OUTPUT_TOKENS = 64_000;
@@ -53,6 +53,10 @@ export type Config = Required<ConnectionSettings> & {
   showReasoning: boolean;
   defaultMode: Settings["mode"];
   shell: CommandShell;
+  /** Raw permission rules from config.json; parsed by @cooper/core when loaded. */
+  permissions: readonly unknown[];
+  /** Model used to answer Auto approvals; falls back to `model`. */
+  reviewModel?: string;
   linuxNetworkWorkspaces?: readonly string[];
   webSearch: WebSearchConfig;
   sources: Partial<Record<ConfigKey, ConfigSource>>;
@@ -249,6 +253,8 @@ export function resolveConfig(
     showReasoning: options.showReasoning || (settings?.showReasoning ?? false),
     defaultMode: settings?.mode,
     shell: options.windowsShell ?? resolveCommandShell(settings?.shell),
+    permissions: settings?.permissions ?? [],
+    reviewModel: settings?.reviewModel,
     linuxNetworkWorkspaces: settings?.linuxNetworkWorkspaces,
     webSearch,
     sources: {

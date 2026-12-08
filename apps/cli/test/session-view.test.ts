@@ -22,7 +22,6 @@ function session(
     file: "/workspace/s.jsonl",
     messages,
     toolUi,
-    preset: null,
     repaired: 0,
     submissions: new Map(),
     runs: [],

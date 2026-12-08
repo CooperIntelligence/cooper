@@ -2,6 +2,8 @@ import { modelTierSchema, type ModelTier } from "@cooper/core";
 import type { ApprovalMode } from "@cooper/host";
 import type { Settings } from "@cooper/host";
 
+export type OutputFormat = "text" | "json" | "stream-json";
+
 export type ParsedArgs = {
   maintenance?: "update" | "check-update" | "rollback";
   tier?: ModelTier;
@@ -11,6 +13,10 @@ export type ParsedArgs = {
   cwd: string | undefined;
   /** Prompt for a non-interactive run. "-" means read stdin. null starts the TUI. */
   prompt: string | null;
+  /** stdout contract for a headless run. */
+  outputFormat: OutputFormat;
+  /** Optional JSONL run ledger written to this path. */
+  metricsOut: string | null;
   /** Stream the model's reasoning summary instead of just an indicator. */
   showReasoning: boolean;
   /** Session id to continue. null starts a fresh conversation. */
@@ -23,17 +29,26 @@ export type ParsedArgs = {
   mcpConfig: string[];
   /** Allow loading <workspace>/.cooper/mcp.json. */
   mcpProject: boolean;
+  /** Extra fs.write allow rules from the command line (workspace-relative globs). */
+  allow: string[];
+  /** Extra exec allow rules from the command line (command patterns). */
+  allowExec: string[];
   help: boolean;
   version?: true;
 };
 
 function isMode(value: string): value is ApprovalMode {
-  return value === "ask" || value === "auto" || value === "plan";
+  return value === "ask" || value === "auto" || value === "plan" || value === "acceptEdits";
 }
 
 function parseModeValue(value: string | undefined): ApprovalMode {
   if (value !== undefined && isMode(value)) return value;
-  throw new Error(`Invalid --mode "${value ?? ""}". Use ask, auto, or plan.`);
+  throw new Error(`Invalid --mode "${value ?? ""}". Use ask, acceptEdits, auto, or plan.`);
+}
+
+function parseOutputFormat(value: string | undefined): OutputFormat {
+  if (value === "text" || value === "json" || value === "stream-json") return value;
+  throw new Error(`Invalid --output-format "${value ?? ""}". Use text, json, or stream-json.`);
 }
 
 /**
@@ -52,12 +67,16 @@ export function parseArgs(argv: string[]): ParsedArgs {
     mode: undefined,
     cwd: undefined,
     prompt: null,
+    outputFormat: "text",
+    metricsOut: null,
     showReasoning: false,
     resume: null,
     session: true,
     sessions: false,
     mcpConfig: [],
     mcpProject: false,
+    allow: [],
+    allowExec: [],
     help: false,
   };
 
@@ -123,6 +142,22 @@ export function parseArgs(argv: string[]): ParsedArgs {
         break;
       }
 
+      case "--allow": {
+        const value = inline ?? takeValue(index, name);
+        if (inline === undefined) index += 1;
+        if (value.trim() === "") throw new Error("--allow requires a non-empty pattern.");
+        parsed.allow.push(value);
+        break;
+      }
+
+      case "--allow-exec": {
+        const value = inline ?? takeValue(index, name);
+        if (inline === undefined) index += 1;
+        if (value.trim() === "") throw new Error("--allow-exec requires a non-empty pattern.");
+        parsed.allowExec.push(value);
+        break;
+      }
+
       case "--tier": {
         const value = inline ?? takeValue(index, name);
         if (inline === undefined) index += 1;
@@ -146,6 +181,26 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
       case "--show-reasoning": {
         parsed.showReasoning = true;
+        break;
+      }
+
+      case "--output-format": {
+        const value = inline ?? takeValue(index, name);
+        if (inline === undefined) index += 1;
+        parsed.outputFormat = parseOutputFormat(value);
+        break;
+      }
+
+      case "--json": {
+        parsed.outputFormat = "json";
+        break;
+      }
+
+      case "--metrics-out": {
+        const value = inline ?? takeValue(index, name);
+        if (inline === undefined) index += 1;
+        if (value.trim() === "") throw new Error("--metrics-out requires a file path.");
+        parsed.metricsOut = value;
         break;
       }
 
@@ -239,44 +294,33 @@ export function parseArgs(argv: string[]): ParsedArgs {
   if (parsed.sessions && (parsed.prompt !== null || parsed.resume !== null)) {
     throw new Error("--sessions lists sessions and cannot run a prompt.");
   }
+  if (parsed.prompt === null && parsed.outputFormat !== "text") {
+    throw new Error("--output-format and --json require -p.");
+  }
+  if (parsed.prompt === null && parsed.metricsOut !== null) {
+    throw new Error("--metrics-out requires -p.");
+  }
 
   return parsed;
 }
 
 export type ModeResolution = {
   mode: ApprovalMode;
-  source: "flag" | "session" | "config" | "default";
-  /** A saved auto mode was deliberately not restored (fail closed). */
-  sessionAutoIgnored: boolean;
+  source: "flag" | "config" | "default";
 };
 
 /**
- * Resolve the effective mode for a run that may be resuming a session.
+ * Resolve the startup mode. The mode is a process-level choice: it is never
+ * read from a saved session, so resuming a conversation cannot restore an
+ * authorization the user did not pick this time.
  *
- * Precedence: explicit --mode > saved plan/ask > configured plan/ask > ask.
- * Starting a new process in auto requires --mode auto.
+ * Precedence: explicit --mode > configured default > ask.
  */
-export function resolveModeForSession(
+export function resolveStartupMode(
   flag: ApprovalMode | undefined,
-  savedPreset: ApprovalMode | null | undefined,
   configuredMode?: Settings["mode"],
 ): ModeResolution {
-  if (flag !== undefined) {
-    return { mode: flag, source: "flag", sessionAutoIgnored: false };
-  }
-  if (savedPreset === "plan" || savedPreset === "ask") {
-    return { mode: savedPreset, source: "session", sessionAutoIgnored: false };
-  }
-  if (configuredMode === "plan" || configuredMode === "ask") {
-    return {
-      mode: configuredMode,
-      source: "config",
-      sessionAutoIgnored: savedPreset === "auto",
-    };
-  }
-  return {
-    mode: "ask",
-    source: "default",
-    sessionAutoIgnored: savedPreset === "auto",
-  };
+  if (flag !== undefined) return { mode: flag, source: "flag" };
+  if (configuredMode !== undefined) return { mode: configuredMode, source: "config" };
+  return { mode: "ask", source: "default" };
 }

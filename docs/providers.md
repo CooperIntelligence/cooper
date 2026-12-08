@@ -14,6 +14,8 @@
 
 [`createProvider()`](../packages/host/src/provider.ts) 按显式 `protocol` 构造适配器。
 
+`TokenUsage` 的 input 桶是互斥的：`inputTokens` 只含未命中缓存的输入，`cacheReadTokens` 与 `cacheWriteTokens` 单独报告；`inputTokenCount()` 返回三者之和，供上下文校准使用。`reasoningTokens` 已包含在 `outputTokens` 内，不再二次相加。Chat Completions 从 `prompt_tokens_details` 拆出 cache read/write；Responses 从 `input_tokens_details` 拆分；Messages 直接使用 `cache_read_input_tokens` / `cache_creation_input_tokens`。端点不报告缓存时，缓存字段省略而不是写成 0。
+
 ## 三个协议适配器
 
 | `protocol` | 适配器 | 工具对齐与请求要点 |

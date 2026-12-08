@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   parseArgs,
-  resolveModeForSession,
+  resolveStartupMode,
 } from "../src/args.js";
 
 describe("parseArgs", () => {
@@ -10,12 +10,16 @@ describe("parseArgs", () => {
       mode: undefined,
       cwd: undefined,
       prompt: null,
+      outputFormat: "text",
+      metricsOut: null,
       showReasoning: false,
       resume: null,
       session: true,
       sessions: false,
       mcpConfig: [],
       mcpProject: false,
+      allow: [],
+      allowExec: [],
       help: false,
     });
   });
@@ -29,6 +33,23 @@ describe("parseArgs", () => {
   it("rejects an invalid or missing mode", () => {
     expect(() => parseArgs(["--mode", "yolo"])).toThrow(/Invalid --mode/);
     expect(() => parseArgs(["--mode"])).toThrow(/requires a value/);
+  });
+
+  it("reads repeatable --allow and --allow-exec rules", () => {
+    const parsed = parseArgs([
+      "-p", "go",
+      "--allow", "docs/**",
+      "--allow=src/**",
+      "--allow-exec", "git status *",
+      "--allow-exec=npm test *",
+    ]);
+    expect(parsed.allow).toEqual(["docs/**", "src/**"]);
+    expect(parsed.allowExec).toEqual(["git status *", "npm test *"]);
+  });
+
+  it("rejects an empty --allow pattern", () => {
+    expect(() => parseArgs(["-p", "go", "--allow="])).toThrow("non-empty");
+    expect(() => parseArgs(["-p", "go", "--allow-exec="])).toThrow("non-empty");
   });
 
   it("reads --cwd and -C", () => {
@@ -76,6 +97,21 @@ describe("parseArgs", () => {
     const parsed = parseArgs(["-p", "--resume", "abc", "follow up"]);
     expect(parsed.prompt).toBe("follow up");
     expect(parsed.resume).toBe("abc");
+  });
+
+  it("reads --output-format and --metrics-out for headless runs", () => {
+    expect(parseArgs(["-p", "go", "--output-format", "json"]).outputFormat).toBe("json");
+    expect(parseArgs(["-p", "go", "--output-format=stream-json"]).outputFormat).toBe("stream-json");
+    expect(parseArgs(["-p", "go", "--json"]).outputFormat).toBe("json");
+    expect(parseArgs(["-p", "go", "--metrics-out", "run.jsonl"]).metricsOut).toBe("run.jsonl");
+    expect(parseArgs(["-p", "go", "--metrics-out=run.jsonl"]).metricsOut).toBe("run.jsonl");
+  });
+
+  it("rejects output and metrics flags without a headless prompt", () => {
+    expect(() => parseArgs(["--output-format", "json"])).toThrow(/require[s]? -p/);
+    expect(() => parseArgs(["--json"])).toThrow(/require[s]? -p/);
+    expect(() => parseArgs(["--metrics-out", "run.jsonl"])).toThrow(/require[s]? -p/);
+    expect(() => parseArgs(["-p", "go", "--output-format", "xml"])).toThrow("Invalid --output-format");
   });
 
   it("rejects unknown flags", () => {
@@ -146,60 +182,19 @@ it("rejects the former provider override flags", () => {
   expect(() => parseArgs(["--env-file", "run.env"])).toThrow(/Unknown argument/);
 });
 
-describe("resolveModeForSession", () => {
-  it("prefers the explicit flag to both session and configuration", () => {
-    expect(resolveModeForSession("auto", "plan", "ask")).toEqual({
-      mode: "auto",
-      source: "flag",
-      sessionAutoIgnored: false,
-    });
+describe("resolveStartupMode", () => {
+  it("prefers the explicit flag", () => {
+    expect(resolveStartupMode("auto", "ask")).toEqual({ mode: "auto", source: "flag" });
   });
 
-  it("restores plan or ask ahead of the configured default", () => {
-    expect(resolveModeForSession(undefined, "plan", "ask")).toMatchObject({
-      mode: "plan",
-      source: "session",
-    });
-    expect(resolveModeForSession(undefined, "ask", "plan")).toMatchObject({
-      mode: "ask",
-      source: "session",
-    });
-  });
-
-  it("uses the configured default when no mode was saved", () => {
-    expect(resolveModeForSession(undefined, null, "plan")).toEqual({
-      mode: "plan",
+  it("uses the configured default", () => {
+    expect(resolveStartupMode(undefined, "acceptEdits")).toEqual({
+      mode: "acceptEdits",
       source: "config",
-      sessionAutoIgnored: false,
     });
   });
 
   it("defaults to ask", () => {
-    expect(resolveModeForSession(undefined, null)).toEqual({
-      mode: "ask",
-      source: "default",
-      sessionAutoIgnored: false,
-    });
-  });
-
-  it("skips a saved auto and falls back to config or ask", () => {
-    expect(resolveModeForSession(undefined, "auto", "plan")).toEqual({
-      mode: "plan",
-      source: "config",
-      sessionAutoIgnored: true,
-    });
-    expect(resolveModeForSession(undefined, "auto")).toEqual({
-      mode: "ask",
-      source: "default",
-      sessionAutoIgnored: true,
-    });
-  });
-
-  it("allows an explicit auto flag when resuming a saved auto session", () => {
-    expect(resolveModeForSession("auto", "auto")).toEqual({
-      mode: "auto",
-      source: "flag",
-      sessionAutoIgnored: false,
-    });
+    expect(resolveStartupMode(undefined)).toEqual({ mode: "ask", source: "default" });
   });
 });

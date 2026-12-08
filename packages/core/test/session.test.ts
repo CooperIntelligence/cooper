@@ -427,33 +427,30 @@ describe("finding and resuming sessions", () => {
   });
 });
 
-describe("policy records and runtime notices", () => {
-  it("restores the last policy and persists runtime notices", () => {
+describe("runtime notices", () => {
+  it("persists runtime notices and keeps the transcript order", () => {
     const { home, cwd } = makeWorkspace();
     const writer = createSession({ cwd, model: "m", home });
 
-    writer.appendPolicy("plan");
     writer.appendMessage(permissionModeNotice("plan"));
-    writer.appendPolicy("ask");
     writer.appendMessage({ role: "user", content: "hello" });
 
     const loaded = loadSession(writer.file);
-    expect(loaded.preset).toBe("ask");
     expect(loaded.messages[0]).toEqual(permissionModeNotice("plan"));
     expect(loaded.messages[1]).toEqual({ role: "user", content: "hello" });
   });
 
-  it("ignores malformed policy records", () => {
+  it("ignores legacy policy rows instead of restoring a mode", () => {
     const { home, cwd } = makeWorkspace();
     const writer = createSession({ cwd, model: "m", home });
     fs.appendFileSync(
       writer.file,
-      `${JSON.stringify({ type: "policy", at: "x", preset: "yolo" })}\n`,
+      `${JSON.stringify({ type: "policy", at: "x", preset: "auto" })}\n`,
     );
 
     const loaded = loadSession(writer.file);
-    expect(loaded.preset).toBeNull();
-    expect(loaded.repaired).toBe(1);
+    expect(loaded.repaired).toBe(0);
+    expect("preset" in loaded).toBe(false);
   });
 
   it("does not use a runtime notice as the session preview", () => {

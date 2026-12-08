@@ -3,11 +3,11 @@ import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
-  PermissionPolicy, SessionWriter, createRunCommandTool, createSkillTool, diffText, discoverSkills,
-  hasSessionLocks, isRuntimeNotice, latestRuntimeNotice, listSessions, loadProjectInstructions, loadSession, newSessionId, permissionModeNotice,
+  SessionGrants, SessionWriter, createRunCommandTool, createAutoReviewer, createSkillTool, diffText, discoverSkills,
+  hasSessionLocks, isRuntimeNotice, latestRuntimeNotice, listSessions, loadPermissionRules, loadProjectInstructions, loadSession, newSessionId, permissionModeNotice,
   resumeSession, runAgent, sessionWriterBusy, sessionsDir, workspaceKey,
   type ApprovalOutcome, type ApprovalRequest, type CommandShell, type LoadedSession, type Message,
-  type PermissionPreset, type Provider, type RunPhase, type ShellSandbox, type SkillCatalog, type StopCause, type Tool, type ToolCall,
+  type ModeName, type Provider, type RunPhase, type ShellSandbox, type ShellSandboxPlatform, type SkillCatalog, type StopCause, type Tool, type ToolCall,
 } from "@cooper/core";
 import {
   buildSystemPrompt, configureWebSearchTool, createProvider, linuxWorkspaceNetwork, loadConfig, modelBudget, needsResumeBudgetCheck,
@@ -31,13 +31,13 @@ type Workspace = {
 type Chat = {
   config: Config;
   provider: Provider;
-  permissions: PermissionPolicy;
+  mode: DesktopMode;
+  grants: SessionGrants;
   messages: Message[];
   writer: SessionWriter | null;
   sessionId: string | null;
   saved?: LoadedSession;
   notice: Message;
-  recordMode: boolean;
   preserveFittingHistory: boolean;
 };
 
@@ -102,7 +102,7 @@ export class DesktopRuntime {
     private readonly useV2 = hasSessionLocks(),
     private readonly shellSandbox?: ShellSandbox,
     private readonly windowsShell?: CommandShell,
-    private readonly sandboxPlatform?: PermissionPolicy["sandboxPlatform"],
+    private readonly sandboxPlatform?: ShellSandboxPlatform,
   ) {}
 
   getState(): DesktopState | null {
@@ -149,7 +149,6 @@ export class DesktopRuntime {
     workspace.tools = tools;
     chat.config = selected;
     chat.provider = provider;
-    chat.recordMode = true;
     chat.preserveFittingHistory ||= checkBudget;
     return this.snapshot(workspace, chat);
   }
@@ -206,12 +205,12 @@ export class DesktopRuntime {
 
   private createChat(workspace: Workspace, saved?: LoadedSession): Chat {
     const config = selectModelTier(workspace.config, saved?.modelSelection?.tier);
-    const mode = saved?.preset === "plan" || saved?.preset === "ask" ? saved.preset : config.defaultMode ?? "ask";
-    const permissions = new PermissionPolicy({ interactive: true, preset: mode, sandboxPlatform: this.sandboxPlatform });
+    const mode = config.defaultMode ?? "ask";
     const system = buildSystemPrompt({
-      root: workspace.root, desktop: true, permissions, instructions: workspace.instructions, skills: workspace.skills,
+      root: workspace.root, desktop: true, interactive: true, sandboxPlatform: this.sandboxPlatform,
+      instructions: workspace.instructions, skills: workspace.skills,
     });
-    const notice = permissionModeNotice(mode, permissions.sandboxPlatform);
+    const notice = permissionModeNotice(mode, this.sandboxPlatform);
     const messages: Message[] = [{ role: "system", content: system }, ...(saved?.messages ?? [])];
     if (saved?.header.version !== 2 || latestRuntimeNotice(messages)?.content !== notice.content) messages.push(notice);
     const provider = createProvider(config);
@@ -221,7 +220,8 @@ export class DesktopRuntime {
       if (budget.estimated > budget.limit) throw new Error(transitionMessage(config, budget));
     }
     return {
-      messages, config, provider, permissions, notice, recordMode: true, preserveFittingHistory,
+      messages, config, provider, mode, notice, preserveFittingHistory,
+      grants: new SessionGrants(),
       writer: saved?.header.version === 1 ? SessionWriter.from(saved) : null,
       sessionId: saved?.header.id ?? null,
       saved,
@@ -263,19 +263,9 @@ export class DesktopRuntime {
   setMode(mode: DesktopMode): DesktopState {
     this.requireIdle();
     const { workspace, chat } = this.current();
-    if (mode === "auto" && !this.shellSandbox) throw new Error("Auto requires the Cooper shell sandbox.");
-    if (mode !== chat.permissions.preset) {
-      const notice = permissionModeNotice(mode, chat.permissions.sandboxPlatform);
-      if (chat.writer || chat.saved) {
-        const writer = chat.writer ?? SessionWriter.from(chat.saved!, { writeV2: true });
-        try {
-          if (writer.header.version === 2) this.refresh(chat, loadSession(writer.file));
-          this.persistMode(chat, writer, notice, mode);
-        } finally {
-          if (writer.header.version === 2) writer.close();
-        }
-      }
-      chat.permissions.setPreset(mode);
+    if (mode !== chat.mode) {
+      const notice = permissionModeNotice(mode, this.sandboxPlatform);
+      chat.mode = mode;
       chat.messages.push(notice);
       chat.notice = notice;
     }
@@ -319,6 +309,9 @@ export class DesktopRuntime {
       case "auto":
         state = this.setMode(command.name);
         break;
+      case "accept-edits":
+        state = this.setMode("acceptEdits");
+        break;
       case "help":
       case "sessions":
       case "status":
@@ -357,7 +350,6 @@ export class DesktopRuntime {
         if (run.reviewed && !confirmReview) throw new Error("Confirm the recovery check before continuing.");
         persist(writer.recover(session));
         this.refresh(chat, loadSession(writer.file));
-        if (chat.recordMode) this.persistMode(chat, writer, chat.notice, chat.permissions.preset);
         const reviewOnly = run.needsReview && !run.reviewed;
         const message: Message = { role: "user", runtime: "recovery", content: reviewOnly
           ? "The user asked to review an interrupted run. Check current state with read-only tools and report any uncertain effects."
@@ -426,7 +418,6 @@ export class DesktopRuntime {
         persist(writer.recover(current));
         this.refresh(chat, loadSession(writer.file));
       }
-      if (chat.recordMode) this.persistMode(chat, writer, chat.notice, chat.permissions.preset);
       const turnId = submission ? randomUUID() : undefined;
       const user: Message = { role: "user", content: text };
       mayHaveWritten = true;
@@ -498,10 +489,23 @@ export class DesktopRuntime {
         this.active = { writer, run, phase: "model" };
         this.emit({ type: "run", run });
       }
+      const permissionRules = await loadPermissionRules({
+        workspace: workspace.root,
+        user: { file: chat.config.settingsFile ?? "config.json", value: chat.config.permissions ?? [] },
+      });
       for await (const event of runAgent({
         provider: chat.provider, model: chat.config.model, tools: workspace.tools,
         messages: chat.messages, context: { root: workspace.root, shellSandbox: this.shellSandbox,
-          shellNetwork: linuxWorkspaceNetwork(workspace.root, chat.config.linuxNetworkWorkspaces) }, permissions: chat.permissions,
+          shellNetwork: linuxWorkspaceNetwork(workspace.root, chat.config.linuxNetworkWorkspaces) }, mode: chat.mode, sandboxPlatform: this.sandboxPlatform,
+        rules: permissionRules.rules,
+        grants: chat.grants,
+        resolveAsk: chat.mode === "auto"
+          ? createAutoReviewer(chat.provider, chat.config.reviewModel ?? chat.config.model, {
+            workspace: workspace.root,
+            network: linuxWorkspaceNetwork(workspace.root, chat.config.linuxNetworkWorkspaces),
+            isolation: this.shellSandbox ? "the platform shell sandbox" : "none",
+          })
+          : undefined,
         contextBudget: chat.config.context, signal,
         useProviderEstimate: Boolean(chat.config.modelSelection?.tier),
         preserveFittingInitialHistory: chat.preserveFittingHistory,
@@ -579,13 +583,6 @@ export class DesktopRuntime {
     return this.snapshot(workspace, chat);
   }
 
-  private persistMode(chat: Chat, writer: SessionWriter, notice: Message, mode: PermissionPreset): void {
-    persist(writer.appendPolicy(mode));
-    if (latestRuntimeNotice(chat.saved?.messages ?? [])?.content !== notice.content) persist(writer.appendMessage(notice));
-    if (chat.recordMode && chat.config.modelSelection) persist(writer.appendModelSelection(chat.config.modelSelection));
-    chat.recordMode = false;
-  }
-
   private requestApproval(request: ApprovalRequest): Promise<ApprovalOutcome> {
     return new Promise((resolve) => {
       const id = randomUUID();
@@ -596,13 +593,14 @@ export class DesktopRuntime {
     });
   }
 
-  approve(id: string, allowed: boolean): void {
+  approve(id: string, outcome: ApprovalOutcome): void {
     const pending = this.approval;
     if (!pending || pending.event.id !== id) throw new Error("This approval is no longer active.");
+    if (outcome !== "allow" && outcome !== "allow-session" && outcome !== "deny") throw new Error("Invalid approval.");
     this.approval = undefined;
-    this.preparingTool = allowed;
-    this.emit({ type: "approval-closed", id, ...(allowed ? { preparing: true } : {}) });
-    pending.resolve(allowed ? "allow" : "deny");
+    this.preparingTool = outcome !== "deny";
+    this.emit({ type: "approval-closed", id, ...(this.preparingTool ? { preparing: true } : {}) });
+    pending.resolve(outcome);
   }
 
   private startTool(tool: Pick<ActiveTool, "callId" | "summary">): void {
@@ -625,7 +623,7 @@ export class DesktopRuntime {
         this.emit({ type: "draft-error", key: this.draftKey(workspace, chat), message: `Could not record stop request: ${error.message}` });
       }
     }
-    if (this.approval) this.approve(this.approval.event.id, false);
+    if (this.approval) this.approve(this.approval.event.id, "deny");
   }
 
   async dispose(): Promise<void> {
@@ -708,8 +706,7 @@ export class DesktopRuntime {
       root: workspace.root,
       model: chat.config.model,
       expandReasoning: chat.config.showReasoning,
-      mode: chat.permissions.preset,
-      autoAvailable: this.shellSandbox !== undefined,
+      mode: chat.mode,
       ...(this.sandboxPlatform === "linux" ? { linuxShellStatus: this.shellSandbox ? "available" : "unavailable" } : {}),
       sessionId: chat.sessionId,
       draft: this.readDraft(workspace, chat),

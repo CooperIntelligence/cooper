@@ -1,0 +1,262 @@
+name: Package validation
+
+on:
+  push:
+    branches:
+      - main
+      - refactor/permission-hardening
+      - 'release/**'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  npm-package:
+    needs: linux-runtime
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.13.0"
+          cache: npm
+      - run: npm ci
+      - name: Use a non-8.3 temp directory
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path 'C:\Temp' -Force | Out-Null
+          "TEMP=C:\Temp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "TMP=C:\Temp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - run: npm run typecheck
+      - name: Test (excluding the slow model-tier TUI on CI)
+        run: |
+          npm test --workspace @cooper/core
+          npm test --workspace @cooper/desktop
+          npm test --workspace @cooper-intelligence/cooper-code -- --exclude "**/model-tiers.test.tsx"
+      - uses: actions/download-artifact@v4
+        with:
+          name: package-npm
+          path: ${{ runner.temp }}/pack
+      - name: Install the npm tarball on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content apps/cli/package.json -Raw | ConvertFrom-Json).version
+          $packDir = Join-Path $env:RUNNER_TEMP 'pack'
+          New-Item -ItemType Directory -Path $packDir -Force | Out-Null
+          $tgz = Get-ChildItem -LiteralPath $packDir -Filter '*.tgz' | Select-Object -First 1
+          if (-not $tgz) { throw 'The npm artifact contains no tarball.' }
+
+          $prefix = Join-Path $env:RUNNER_TEMP 'npm-prefix'
+          npm install -g --prefix $prefix $tgz.FullName
+          $cooper = Join-Path $prefix 'cooper.cmd'
+          $actual = & $cooper --version
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $version) {
+            throw "Unexpected npm CLI version: '$actual' (expected '$version')."
+          }
+          & $cooper --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'npm CLI --help failed.' }
+      - name: Build and smoke the SEA executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content apps/cli/package.json -Raw | ConvertFrom-Json).version
+          $env:COOPER_BUILD_VERSION = $version
+          npm run package
+          $actual = & .\dist\cooper.exe --version
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $version) {
+            throw "Unexpected SEA version: '$actual' (expected '$version')."
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-windows
+          path: dist/cooper.exe
+          if-no-files-found: error
+
+  linux-runtime:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.13.0"
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux build and runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap libssl-dev pkg-config
+      - run: npm ci --workspace @cooper-intelligence/cooper-code --include-workspace-root
+      - name: Set build identity
+        run: |
+          version=$(node -p "require('./apps/cli/package.json').version")
+          echo "COOPER_BUILD_VERSION=$version" >> "$GITHUB_ENV"
+          echo "COOPER_BUILD_COMMIT=$GITHUB_SHA" >> "$GITHUB_ENV"
+      - name: Build the Linux sandbox helper
+        run: npm run build:linux-sandbox
+      - name: Pack and test the npm CLI on Linux
+        run: |
+          set -euo pipefail
+          pack_dir="$RUNNER_TEMP/pack"
+          prefix="$RUNNER_TEMP/npm-prefix"
+          mkdir -p "$pack_dir"
+          npm pack --workspace @cooper-intelligence/cooper-code --pack-destination "$pack_dir"
+          npm install -g --prefix "$prefix" "$pack_dir"/*.tgz
+          test "$("$prefix/bin/cooper" --version)" = "$COOPER_BUILD_VERSION"
+          "$prefix/bin/cooper" --help >/dev/null
+          runtime="$prefix/lib/node_modules/@cooper-intelligence/cooper-code/dist"
+          node --import tsx scripts/test-linux-sandbox.mjs "$runtime"
+      - name: Build the SEA executable
+        run: npm run package
+      - name: Package the runtime tarball
+        run: npm run package:linux
+      - name: Smoke the runtime tarball
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./apps/cli/package.json').version")
+          tarball=$(ls dist/cooper-*-linux-*.tar.gz)
+          test -n "$tarball"
+          listing="$RUNNER_TEMP/cooper-runtime.list"
+          tar -tzf "$tarball" > "$listing"
+          grep -q '/bin/cooper$' "$listing"
+          grep -q '/bin/sandbox/linux-[^/]*/cooper-shell-sandbox$' "$listing"
+          install_dir="$RUNNER_TEMP/cooper-runtime"
+          mkdir -p "$install_dir"
+          tar -xzf "$tarball" -C "$install_dir" --strip-components=1
+          test -x "$install_dir/bin/cooper"
+          test -x "$install_dir/bin/sandbox/linux-$(node -p 'process.arch')/cooper-shell-sandbox"
+          actual=$("$install_dir/bin/cooper" --version)
+          test "$actual" = "$version"
+          "$install_dir/bin/cooper" --help >/dev/null
+          if ldd "$install_dir/bin/sandbox/linux-$(node -p 'process.arch')/cooper-shell-sandbox" 2>&1 | grep 'not found'; then
+            echo "sandbox helper has unresolved shared libraries" >&2
+            exit 1
+          fi
+          bwrap --version
+      - name: Build and smoke the candidate image
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./apps/cli/package.json').version")
+          tarball=$(ls dist/cooper-*-linux-*.tar.gz)
+          docker build \
+            --build-arg COOPER_RUNTIME_TARBALL="$tarball" \
+            -f docker/exam/Dockerfile \
+            -t cooper-exam:ci .
+          actual=$(docker run --rm cooper-exam:ci --version)
+          test "$actual" = "$version"
+          docker run --rm cooper-exam:ci --help >/dev/null
+          test "$(docker run --rm --entrypoint id cooper-exam:ci -u)" = "1000"
+          docker run --rm --entrypoint sh cooper-exam:ci -c \
+            'test -x /opt/cooper/bin/cooper && test -x /opt/cooper/bin/sandbox/linux-x64/cooper-shell-sandbox'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-npm
+          path: ${{ runner.temp }}/pack/*.tgz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-linux
+          path: dist/cooper-*-linux-*.tar.gz
+          if-no-files-found: error
+
+  inno-installers:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.13.0"
+          cache: npm
+      - run: npm ci
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Inno Setup 7
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe'
+          $expected = '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup-7.1.1-x64.exe'
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $installer
+          $actual = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -cne $expected) { throw "Inno Setup download hash mismatch: $actual" }
+          Start-Process -FilePath $installer `
+            -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait
+
+          $iscc = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 7\ISCC.exe'),
+            'C:\Program Files\Inno Setup 7\ISCC.exe',
+            'C:\Program Files (x86)\Inno Setup 7\ISCC.exe'
+          ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $iscc) { throw 'ISCC.exe was not found after installing Inno Setup 7.' }
+          "ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Cache the bundled PowerShell runtime
+        uses: actions/cache@v4
+        with:
+          path: dist/tools
+          key: cooper-powershell-7.7.0
+      - name: Build CLI and Desktop installers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content apps/cli/package.json -Raw | ConvertFrom-Json).version
+          ./scripts/build-native-setup.ps1 -Version $version -InnoCompiler $env:ISCC
+          ./scripts/build-desktop-setup.ps1 -Version $version -InnoCompiler $env:ISCC
+      - name: Install and uninstall the CLI package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content apps/cli/package.json -Raw | ConvertFrom-Json).version
+          $setup = Get-ChildItem -LiteralPath 'dist/native-setup' -Filter 'CooperSetup-*.exe' |
+            Select-Object -First 1
+          if (-not $setup) { throw 'CLI installer was not produced.' }
+          $install = Join-Path $env:RUNNER_TEMP 'cooper-cli-install'
+          Start-Process -FilePath $setup.FullName `
+            -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$install") -Wait
+          $launcher = Join-Path $install 'bin\cooper.exe'
+          if (-not (Test-Path -LiteralPath $launcher)) { throw 'Installed CLI launcher is missing.' }
+          $launcherVersion = & $launcher --launcher-version
+          if ($LASTEXITCODE -ne 0 -or $launcherVersion -cne $version) {
+            throw "Unexpected Windows launcher version: '$launcherVersion' (expected '$version')."
+          }
+          $actual = & $launcher --version
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $version) {
+            throw "Unexpected installed CLI version: '$actual' (expected '$version')."
+          }
+          $uninstall = Join-Path $install 'unins000.exe'
+          if (Test-Path -LiteralPath $uninstall) {
+            Start-Process -FilePath $uninstall `
+              -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait
+          }
+      - name: Install and uninstall the Desktop package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem -LiteralPath 'dist/desktop-setup' -Filter 'CooperDesktopSetup-*.exe' |
+            Select-Object -First 1
+          if (-not $setup) { throw 'Desktop installer was not produced.' }
+          $install = Join-Path $env:RUNNER_TEMP 'cooper-desktop-install'
+          Start-Process -FilePath $setup.FullName `
+            -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$install") -Wait
+          $desktop = Join-Path $install 'Cooper Desktop.exe'
+          if (-not (Test-Path -LiteralPath $desktop)) { throw 'Installed Desktop executable is missing.' }
+          $uninstall = Join-Path $install 'unins000.exe'
+          if (Test-Path -LiteralPath $uninstall) {
+            Start-Process -FilePath $uninstall `
+              -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installers
+          path: |
+            dist/native-setup/*.exe
+            dist/desktop-setup/*.exe
+          if-no-files-found: error

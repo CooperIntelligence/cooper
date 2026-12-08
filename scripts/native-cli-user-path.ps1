@@ -1,4 +1,7 @@
 function Set-CooperUserPath([ValidateSet('add', 'remove')][string]$Action, [string]$Bin) {
+    # The installer passes %LOCALAPPDATA%\Cooper\bin rather than an expanded
+    # profile path, so the child PowerShell process never receives the username.
+    $Bin = [Environment]::ExpandEnvironmentVariables($Bin)
     if ($Bin.StartsWith('\\?\')) { $Bin = $Bin.Substring(4) }
     $environment = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
     try {

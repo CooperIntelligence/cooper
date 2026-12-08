@@ -1,11 +1,22 @@
 import { z } from "zod";
-import type { ToolCapability } from "../permissions.js";
+import type { ToolAction } from "../permission/action.js";
 import type { ToolSpec } from "../types.js";
 import type { ShellSandbox } from "./shell-sandbox.js";
+
+/** What a tool is capable of; a backstop, not the permission decision. */
+export type ToolCapability = "read" | "write" | "execute" | "network";
+
+/** True when the tool can change state outside its own process memory. */
+export function toolHasEffects(capabilities: readonly ToolCapability[] | undefined): boolean {
+  if (capabilities === undefined || capabilities.length === 0) return true;
+  return capabilities.some((capability) => capability !== "read");
+}
 
 export type ToolContext = {
   /** Absolute path of the workspace the tools are allowed to touch. */
   root: string;
+  /** Host policy for read-only tools that touch many workspace-relative paths. Only "allow" is readable. */
+  readDecision?: (relativePath: string) => Promise<"allow" | "ask" | "deny">;
   /** Aborts in-flight work when the user interrupts or the host shuts down. */
   signal?: AbortSignal;
   shellSandbox?: ShellSandbox;
@@ -67,6 +78,7 @@ export type Tool<S extends z.ZodType = z.ZodType> = {
    * policy treats missing capabilities as dangerous (fail closed).
    */
   capabilities: readonly ToolCapability[];
+  actionOf?(input: z.infer<S>): ToolAction;
   /** Short, human-readable description of a call, shown in approvals and the UI. */
   summarize?(input: z.infer<S>): string;
   /**

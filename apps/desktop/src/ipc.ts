@@ -1,4 +1,4 @@
-import type { PermissionPreset } from "@cooper/core";
+import type { ApprovalOutcome, ModeName } from "@cooper/core";
 import type { OnboardingResult } from "@cooper/host";
 
 export type ConnectionInput = Omit<OnboardingResult, "apiKey" | "contextWindow"> & { apiKey?: string };
@@ -12,7 +12,7 @@ export type ConnectionStatus =
   };
 export type ConnectionTest = { ok: true } | { ok: false; error: string };
 
-export type DesktopMode = PermissionPreset;
+export type DesktopMode = ModeName;
 export type ChatMessage = { role: "user" | "assistant"; text: string };
 export type ToolDisplay = {
   role: "tool";
@@ -42,7 +42,6 @@ export type DesktopState = {
   model: string;
   expandReasoning: boolean;
   mode: DesktopMode;
-  autoAvailable: boolean;
   linuxShellStatus?: "available" | "unavailable";
   sessionId: string | null;
   sessions: { id: string; title: string }[];
@@ -102,7 +101,7 @@ export type DesktopApi = {
   submit(key: string, input: string): Promise<DesktopSubmission>;
   continueTurn(turnId: string, confirmReview?: boolean): Promise<DesktopState>;
   stop(runId?: string): Promise<void>;
-  approve(id: string, allowed: boolean): Promise<void>;
+  approve(id: string, outcome: ApprovalOutcome): Promise<void>;
   openLink(url: string): Promise<void>;
   subscribe(listener: (event: DesktopEvent) => void): () => void;
 };

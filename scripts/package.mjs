@@ -14,6 +14,13 @@ import { inject } from "postject";
  */
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const nodeMajor = Number(process.versions.node.split(".")[0]);
+if (nodeMajor < 26) {
+  // Node 22.12 cannot embed the ESM bundle: the SEA runtime executes it as
+  // CommonJS and fails on the first import. npm itself still runs on 22.12.
+  console.error(`package: SEA packaging requires Node 26 or newer (running ${process.versions.node}).`);
+  process.exit(1);
+}
 const isWin = process.platform === "win32";
 const exeName = isWin ? "cooper.exe" : "cooper";
 const exePath = path.join(root, "dist", exeName);

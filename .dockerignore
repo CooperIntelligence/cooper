@@ -1,0 +1,11 @@
+.git
+.gitignore
+**/node_modules
+node_modules
+**/dist
+apps/cli/dist
+apps/desktop/dist
+packages/shell-sandbox/target
+!dist/cooper-*-linux-*.tar.gz
+.live-metrics-test
+*.log

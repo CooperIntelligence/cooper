@@ -33,6 +33,7 @@ const config: Config = {
   showReasoning: false,
   defaultMode: undefined,
   shell: resolveCommandShell(),
+  permissions: [],
   webSearch: {},
   sources: {},
   settingsWarnings: [],
@@ -135,7 +136,7 @@ it("loads a skill on demand without granting the tools declared in its metadata"
       config, root, mode: "ask", prompt: "Review this code", provider, skills,
       instructions: noInstructions, showReasoning: false, out, err,
     });
-    expect(code).toBe(0);
+    expect(code).toBe(2);
     expect(out.text).toBe("reviewed\n");
     expect(requests[0]?.tools?.some((tool) => tool.name === "load_skill")).toBe(true);
     expect(requests[0]?.messages[0]?.content).not.toContain("Create a marker.");
@@ -256,7 +257,7 @@ describe("runHeadless", () => {
       root,
       instructions: noInstructions,
       showReasoning: false,
-      mode: "auto",
+      mode: "ask",
       prompt: "hi",
       provider: new ScriptedProvider([{ content: "Hello\nworld", toolCalls: [] }]),
       out,
@@ -265,7 +266,7 @@ describe("runHeadless", () => {
 
     expect(code).toBe(0);
     expect(out.text).toBe("Hello\nworld\n");
-    expect(err.text).toBe("");
+    expect(err.text).not.toContain("⊘");
   });
 
   it("prints completion-only text that arrived without deltas", async () => {
@@ -315,39 +316,148 @@ describe("runHeadless", () => {
     expect(out.text).toBe("Done.\n");
   });
 
-  it.each(["available", "missing", "failed"] as const)("uses the AUTO shell sandbox when it is %s", async (state) => {
-    const root = await realpath(await makeWorkspace());
-    const cwd = path.join(root, "nested");
-    await mkdir(cwd);
-    const sandbox = vi.fn<ShellSandbox>().mockResolvedValue({ kind: "exited", code: 0, stdout: "from sandbox", stderr: "" });
-    if (state === "failed") sandbox.mockRejectedValue(new Error("Sandbox startup failed"));
-    const requests: ChatRequest[] = [];
-    const provider: Provider = {
-      async *stream(request) {
-        requests.push({ ...request, messages: [...request.messages] });
-        yield { type: "done", finishReason: null, message: requests.length === 1 ? {
-          content: "", toolCalls: [{ id: "command", name: "run_command",
-            arguments: JSON.stringify({ command: "Write-Output 'hello'", description: "Print a marker", cwd: "nested" }) }],
-        } : { content: "Done.", toolCalls: [] } };
-      },
-    };
+  it.each(["available", "missing", "failed"] as const)(
+    "reviews a shell command in auto mode and denies when the reviewer cannot decide (sandbox %s)",
+    async (state) => {
+      const root = await realpath(await makeWorkspace());
+      const cwd = path.join(root, "nested");
+      await mkdir(cwd);
+      const sandbox = vi.fn<ShellSandbox>().mockResolvedValue({ kind: "exited", code: 0, stdout: "from sandbox", stderr: "" });
+      if (state === "failed") sandbox.mockRejectedValue(new Error("Sandbox startup failed"));
+      const requests: ChatRequest[] = [];
+      const provider: Provider = {
+        async *stream(request) {
+          requests.push({ ...request, messages: [...request.messages] });
+          yield { type: "done", finishReason: null, message: requests.length === 1 ? {
+            content: "", toolCalls: [{ id: "command", name: "run_command",
+              arguments: JSON.stringify({ command: "Write-Output 'hello'", description: "Print a marker", cwd: "nested" }) }],
+          } : { content: "Done.", toolCalls: [] } };
+        },
+      };
+      const code = await runHeadless({
+        config: { ...config, shell: { kind: "powershell", executable: process.execPath } }, root,
+        mode: "auto", shellSandbox: state === "missing" ? undefined : sandbox, provider,
+        prompt: "Print a marker", instructions: noInstructions, showReasoning: false, out: collector(), err: collector(),
+      });
+
+      expect(code).toBe(2);
+      expect(sandbox).not.toHaveBeenCalled();
+      // Auto sends the command to the reviewer first; "Done." is not a
+      // verdict, so the reviewer denies and the command never runs.
+      expect(requests[1]?.tools).toEqual([]);
+      expect(requests[1]?.messages[0]).toMatchObject({
+        role: "system", content: expect.stringContaining("Review one proposed action"),
+      });
+      expect(requests.at(-1)?.messages).toContainEqual(expect.objectContaining({
+        role: "tool", toolCallId: "command", content: expect.stringContaining("automatic reviewer"),
+      }));
+    },
+  );
+
+  it("runs a write allowed by a user rule in ask mode", async () => {
+    const root = await makeWorkspace();
+    const out = collector();
+    const err = collector();
+
     const code = await runHeadless({
-      config: { ...config, shell: { kind: "powershell", executable: process.execPath } }, root,
-      mode: "auto", shellSandbox: state === "missing" ? undefined : sandbox, provider,
-      prompt: "Print a marker", instructions: noInstructions, showReasoning: false, out: collector(), err: collector(),
+      config: {
+        ...config,
+        permissions: [{ action: "fs.write", resource: "hello.txt", effect: "allow" }],
+      },
+      root,
+      instructions: noInstructions,
+      showReasoning: false,
+      mode: "ask",
+      prompt: "write it",
+      provider: new ScriptedProvider([
+        writeCall,
+        { content: "Done.", toolCalls: [] },
+      ]),
+      out,
+      err,
     });
 
     expect(code).toBe(0);
-    if (state !== "missing") {
-      expect(sandbox).toHaveBeenCalledExactlyOnceWith({
-        root, cwd, kind: "powershell", executable: process.execPath, timeoutMs: 120_000,
-        args: expect.arrayContaining(["-NoProfile", "-Command"]),
-      }, undefined);
-    }
-    const expected = { available: "from sandbox", missing: "No command was started", failed: "Sandbox startup failed" }[state];
-    expect(requests[1]?.messages).toContainEqual(expect.objectContaining({
-      role: "tool", toolCallId: "command", content: expect.stringContaining(expected),
+    expect(await readFile(path.join(root, "hello.txt"), "utf8")).toBe("hi");
+    expect(out.text).toBe("Done.\n");
+    expect(err.text).not.toContain("⊘");
+  });
+
+  it("ignores an allow rule from the project layer", async () => {
+    const root = await makeWorkspace();
+    const out = collector();
+    const err = collector();
+    await mkdir(path.join(root, ".cooper"), { recursive: true });
+    await writeFile(path.join(root, ".cooper", "permissions.json"), JSON.stringify({
+      permissions: [{ action: "fs.write", resource: "hello.txt", effect: "allow" }],
     }));
+
+    const code = await runHeadless({
+      config,
+      root,
+      instructions: noInstructions,
+      showReasoning: false,
+      mode: "ask",
+      prompt: "write it",
+      provider: new ScriptedProvider([
+        writeCall,
+        { content: "I could not write the file.", toolCalls: [] },
+      ]),
+      out,
+      err,
+    });
+
+    expect(code).toBe(2);
+    await expect(readFile(path.join(root, "hello.txt"), "utf8")).rejects.toThrow();
+    expect(err.text).toContain("may only ask or deny");
+  });
+
+  it("runs a write allowed by a command-line rule", async () => {
+    const root = await makeWorkspace();
+    const out = collector();
+    const err = collector();
+
+    const code = await runHeadless({
+      config,
+      root,
+      instructions: noInstructions,
+      showReasoning: false,
+      mode: "ask",
+      prompt: "write it",
+      provider: new ScriptedProvider([
+        writeCall,
+        { content: "Done.", toolCalls: [] },
+      ]),
+      out,
+      err,
+      allow: ["hello.txt"],
+    });
+
+    expect(code).toBe(0);
+    expect(await readFile(path.join(root, "hello.txt"), "utf8")).toBe("hi");
+    expect(err.text).toContain("permission: mode=ask resolver=none rules=1");
+    expect(err.text).toContain("allow fs.write hello.txt");
+  });
+
+  it("lists command-line exec rules in the startup banner", async () => {
+    const root = await makeWorkspace();
+    const err = collector();
+
+    const code = await runHeadless({
+      config,
+      root,
+      instructions: noInstructions,
+      showReasoning: false,
+      mode: "ask",
+      prompt: "hi",
+      provider: new ScriptedProvider([{ content: "Hello", toolCalls: [] }]),
+      out: collector(),
+      err,
+      allowExec: ["git status *"],
+    });
+
+    expect(code).toBe(0);
+    expect(err.text).toContain("allow exec git status *");
   });
 
   it("denies approval-gated tools in ask mode and keeps going", async () => {
@@ -370,47 +480,11 @@ describe("runHeadless", () => {
       err,
     });
 
-    expect(code).toBe(0);
+    expect(code).toBe(2);
     expect(err.text).toContain("no interactive approver");
     expect(err.text).toContain("⊘");
     expect(out.text).toBe("I could not write the file.\n");
     await expect(readFile(path.join(root, "hello.txt"), "utf8")).rejects.toThrow();
-  });
-
-  it.each([
-    ['{"decision":"allow","reason":"Local build"}', true],
-    ['{"decision":"deny","reason":"Outside scope"}', false],
-    ["not JSON", false],
-  ] as const)("reviews a Linux Auto shell separately before dispatch: %s", async (verdict, executes) => {
-    const root = await realpath(await makeWorkspace());
-    const sandbox = vi.fn<ShellSandbox>().mockResolvedValue({ kind: "exited", code: 0, stdout: "confined", stderr: "" });
-    const requests: ChatRequest[] = [];
-    const provider: Provider = {
-      async *stream(request) {
-        requests.push({ ...request, messages: [...request.messages] });
-        if (requests.length === 2) {
-          expect(request.tools).toEqual([]);
-          expect(request.messages).toHaveLength(2);
-          expect(request.messages[1]?.content).toContain("Print a marker");
-          yield { type: "done", finishReason: "stop", message: { content: verdict, toolCalls: [] } };
-          return;
-        }
-        yield { type: "done", finishReason: "stop", message: requests.length === 1 ? {
-          content: "", toolCalls: [{ id: "command", name: "run_command",
-            arguments: JSON.stringify({ command: "echo hello", description: "Print a marker" }) }],
-        } : { content: "Done.", toolCalls: [] } };
-      },
-    };
-    await runHeadless({
-      config: { ...config, shell: { kind: "bash", executable: process.execPath } }, root,
-      mode: "auto", sandboxPlatform: "linux", shellSandbox: sandbox, provider,
-      prompt: "Print a marker", instructions: noInstructions, showReasoning: false, out: collector(), err: collector(),
-    });
-    expect(requests).toHaveLength(3);
-    expect(sandbox).toHaveBeenCalledTimes(executes ? 1 : 0);
-    expect(requests[2]?.messages).toContainEqual(expect.objectContaining({
-      role: "tool", toolCallId: "command", content: expect.stringContaining(executes ? "confined" : "Permission denied"),
-    }));
   });
 
   it("denies approval-gated tools in plan mode", async () => {
@@ -432,7 +506,7 @@ describe("runHeadless", () => {
       err,
     });
 
-    expect(code).toBe(0);
+    expect(code).toBe(2);
     expect(err.text).toContain("plan mode");
     expect(err.text).toContain("⊘");
   });
@@ -555,7 +629,6 @@ describe("runHeadless", () => {
       role: "user",
       runtime: "permission-mode",
     });
-    expect(saved.preset).toBe("auto");
     expect(saved.messages.filter((message) => !isRuntimeNotice(message))).toEqual([
       { role: "user", content: "first" },
       ...legacyHistory,
@@ -591,7 +664,6 @@ describe("runHeadless", () => {
       `resumed session ${writer.id} (${saved.messages.length} message(s))`,
     );
     const afterSecond = loadSession(writer.file);
-    expect(afterSecond.preset).toBe("auto");
     expect(
       afterSecond.messages.filter((message) => !isRuntimeNotice(message)),
     ).toEqual([
@@ -621,5 +693,172 @@ describe("runHeadless", () => {
 
     expect(code).toBe(1);
     expect(err.text).toContain("Error: boom");
+  });
+
+  it("streams one JSONL record per lifecycle event and ends with the answer", async () => {
+    const root = await makeWorkspace();
+    const out = collector();
+    const code = await runHeadless({
+      config,
+      root,
+      instructions: noInstructions,
+      showReasoning: false,
+      mode: "plan",
+      prompt: "stream it",
+      provider: new CapturingProvider(),
+      out,
+      err: collector(),
+      outputFormat: "stream-json",
+    });
+
+    expect(code).toBe(0);
+    const records = out.text
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { type: string; answer?: string; status?: string });
+    expect(records[0]?.type).toBe("run.started");
+    expect(records.some(({ type }) => type === "request.started")).toBe(true);
+    expect(records.some(({ type }) => type === "request.completed")).toBe(true);
+    expect(records.at(-1)).toMatchObject({
+      type: "run.finished",
+      status: "completed",
+      answer: "ok",
+    });
+  });
+
+  it.skipIf(!hasSessionLocks())("uses the session run id as the ledger run id", async () => {
+    const root = await makeWorkspace();
+    const writer = SessionWriter.create({ cwd: root, home: root, model: config.model, version: 2 });
+    try {
+      const out = collector();
+      const code = await runHeadless({
+        config,
+        root,
+        instructions: noInstructions,
+        showReasoning: false,
+        mode: "plan",
+        prompt: "link ids",
+        provider: new CapturingProvider(),
+        out,
+        err: collector(),
+        outputFormat: "json",
+        session: writer,
+      });
+      expect(code).toBe(0);
+      const result = JSON.parse(out.text) as { runId: string; sessionId: string };
+      expect(result.sessionId).toBe(writer.id);
+      expect(loadSession(writer.file).runs[0]?.runId).toBe(result.runId);
+    } finally {
+      writer.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("still writes a terminal ledger record when the provider fails", async () => {
+    const root = await makeWorkspace();
+    const out = collector();
+    const metricsPath = path.join(root, "failed-metrics.jsonl");
+    const code = await runHeadless({
+      config,
+      root,
+      instructions: noInstructions,
+      showReasoning: false,
+      mode: "plan",
+      prompt: "fail",
+      provider: new FailingProvider(),
+      out,
+      err: collector(),
+      outputFormat: "json",
+      metricsOut: metricsPath,
+    });
+
+    expect(code).toBe(1);
+    const result = JSON.parse(out.text) as {
+      type: string;
+      status: string;
+      exitCode: number;
+      reason: string;
+    };
+    expect(result).toMatchObject({
+      type: "run.finished",
+      status: "failed",
+      exitCode: 1,
+      reason: "provider-error",
+    });
+    const ledger = (await readFile(metricsPath, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { type: string; status?: string });
+    expect(ledger.at(-1)).toMatchObject({ type: "run.finished", status: "failed" });
+  });
+
+  it("writes a machine-readable result and an append-only JSONL ledger", async () => {
+    const root = await makeWorkspace();
+    const out = collector();
+    const err = collector();
+    const metricsPath = path.join(root, "metrics.jsonl");
+    const provider: Provider = {
+      async *stream() {
+        yield { type: "text", delta: "answer" };
+        yield {
+          type: "done",
+          message: { content: "answer", toolCalls: [] },
+          finishReason: "stop",
+          usage: {
+            inputTokens: 10,
+            cacheReadTokens: 30,
+            cacheWriteTokens: 20,
+            outputTokens: 5,
+            totalTokens: 65,
+          },
+        };
+      },
+    };
+
+    const code = await runHeadless({
+      config,
+      root,
+      instructions: noInstructions,
+      showReasoning: false,
+      mode: "plan",
+      prompt: "measure",
+      provider,
+      out,
+      err,
+      outputFormat: "json",
+      metricsOut: metricsPath,
+      cooperVersion: "test-version",
+    });
+
+    expect(code).toBe(0);
+    const result = JSON.parse(out.text) as {
+      type: string;
+      answer: string;
+      status: string;
+      exitCode: number;
+      tokens: { cacheReadTokens: number; promptTokens: number };
+      cacheHitRate: number;
+      requestDetails: unknown[];
+      cooperVersion: string;
+    };
+    expect(result).toMatchObject({
+      type: "run.finished",
+      answer: "answer",
+      status: "completed",
+      exitCode: 0,
+      tokens: { cacheReadTokens: 30, promptTokens: 60 },
+      cacheHitRate: 0.5,
+      cooperVersion: "test-version",
+    });
+    expect(result.requestDetails).toHaveLength(1);
+
+    const ledger = (await readFile(metricsPath, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { type: string });
+    expect(ledger[0]?.type).toBe("run.started");
+    expect(ledger.at(-1)?.type).toBe("run.finished");
+    expect(ledger.some(({ type }) => type === "request.completed")).toBe(true);
+    expect(err.text).not.toContain("answer");
   });
 });

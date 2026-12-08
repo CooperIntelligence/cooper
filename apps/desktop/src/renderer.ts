@@ -1,3 +1,4 @@
+import type { ApprovalOutcome } from "@cooper/core";
 import { isSlashInput } from "@cooper/host/commands";
 import { bindCommandMenu } from "./command-menu.js";
 import { DESKTOP_COMMANDS } from "./commands.js";
@@ -28,6 +29,7 @@ const sendButton = element<HTMLButtonElement>("send");
 const stopButton = element<HTMLButtonElement>("stop");
 const approvalStopButton = element<HTMLButtonElement>("stop-approval");
 const allowButton = element<HTMLButtonElement>("allow");
+const allowSessionButton = element<HTMLButtonElement>("allow-session");
 const denyButton = element<HTMLButtonElement>("deny");
 const mode = element<HTMLSelectElement>("mode");
 const autoMode = element<HTMLOptionElement>("mode-auto");
@@ -81,7 +83,7 @@ let retryStatus = "";
 const commandMenu = bindCommandMenu(prompt, element("command-menu"), availableCommands, saveCurrentDraft);
 
 function availableCommands() {
-  return DESKTOP_COMMANDS.filter(({ name }) => name !== "auto" || state?.autoAvailable);
+  return DESKTOP_COMMANDS;
 }
 
 function scrollToEnd(): void {
@@ -309,7 +311,6 @@ function displayState(next: DesktopState, resetConversation: boolean): void {
   newWorkspace.setAttribute("aria-label", `Change workspace from ${newWorkspace.textContent}`);
   model.textContent = next.model;
   model.title = next.model;
-  autoMode.hidden = autoMode.disabled = !next.autoAvailable;
   askMode.textContent = next.linuxShellStatus === "available" ? "Ask · Sandboxed shell"
     : next.linuxShellStatus === "unavailable" ? "Ask · Shell unavailable" : "Ask · Host shell";
   mode.value = next.mode;
@@ -441,6 +442,7 @@ function receive(event: DesktopEvent): void {
       element("approval-preview").textContent = event.preview;
       approval.hidden = false;
       allowButton.disabled = false;
+      allowSessionButton.disabled = false;
       denyButton.disabled = false;
       denyButton.focus({ preventScroll: true });
       break;
@@ -455,12 +457,13 @@ function receive(event: DesktopEvent): void {
   updateControls();
 }
 
-async function approve(allowed: boolean): Promise<void> {
+async function approve(outcome: ApprovalOutcome): Promise<void> {
   if (!pendingApproval) return;
   allowButton.disabled = true;
+  allowSessionButton.disabled = true;
   denyButton.disabled = true;
   try {
-    await api.approve(pendingApproval, allowed);
+    await api.approve(pendingApproval, outcome);
   } catch (error) {
     showError(error);
   }
@@ -524,8 +527,9 @@ for (const button of [openButton, newWorkspace]) {
 }
 newButton.addEventListener("click", () => { void transition(() => api.newChat()).then(focusNewPrompt); });
 mode.addEventListener("change", () => { void transition(() => api.setMode(mode.value as DesktopMode), false); });
-allowButton.addEventListener("click", () => { void approve(true); });
-denyButton.addEventListener("click", () => { void approve(false); });
+allowButton.addEventListener("click", () => { void approve("allow"); });
+allowSessionButton.addEventListener("click", () => { void approve("allow-session"); });
+denyButton.addEventListener("click", () => { void approve("deny"); });
 for (const button of [stopButton, approvalStopButton]) {
   button.addEventListener("click", () => {
     const runId = displayedRun?.status === "running" ? displayedRun.runId : undefined;

@@ -246,9 +246,21 @@ export class OpenAIResponsesProvider implements Provider {
             message: { content, toolCalls, continuation },
             finishReason: toolCalls.length > 0 ? "tool_calls" : "stop",
             usage: usage ? {
-              inputTokens: usage.input_tokens,
+              inputTokens: Math.max(0,
+                usage.input_tokens
+                - (usage.input_tokens_details?.cached_tokens ?? 0)
+                - (usage.input_tokens_details?.cache_write_tokens ?? 0)),
+              ...((usage.input_tokens_details?.cached_tokens ?? 0) > 0
+                ? { cacheReadTokens: usage.input_tokens_details.cached_tokens }
+                : {}),
+              ...((usage.input_tokens_details?.cache_write_tokens ?? 0) > 0
+                ? { cacheWriteTokens: usage.input_tokens_details.cache_write_tokens }
+                : {}),
               outputTokens: usage.output_tokens,
-              reasoningTokens: usage.output_tokens_details?.reasoning_tokens,
+              ...(usage.output_tokens_details?.reasoning_tokens === undefined
+                ? {}
+                : { reasoningTokens: usage.output_tokens_details.reasoning_tokens }),
+              totalTokens: usage.total_tokens,
             } : undefined,
           };
           return;

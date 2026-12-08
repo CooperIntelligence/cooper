@@ -1,10 +1,10 @@
 import { setTimeout as wait } from "node:timers/promises";
 import type { Message, ProviderData, ToolCall } from "./types.js";
 import type { Provider, TokenUsage } from "./provider/types.js";
+import { inputTokenCount } from "./provider/types.js";
 import type { Continuation } from "./provider/continuation.js";
 import { providerRetryDelay } from "./provider/retry.js";
 import path from "node:path";
-import { reviewShellCommand } from "./shell-review.js";
 import { resolveInRoot, resolveSandboxProjectRoot } from "./tools/paths.js";
 import {
   DEFAULT_CONTEXT_CONFIG,
@@ -21,19 +21,23 @@ import {
   type Calibration,
 } from "./context/estimator.js";
 import {
+  toolHasEffects,
   toToolSpec,
   type Tool,
+  type ToolCapability,
   type ToolContext,
   type ToolPreview,
   type ToolResult,
 } from "./tools/tool.js";
-import {
-  needsApproval,
-  supportsProcessGrant,
-  type ApprovalOutcome,
-  type PermissionPolicy,
-  type ToolCapability,
-} from "./permissions.js";
+import type { ApprovalOutcome, AskResolver, AskReview } from "./permission/ask.js";
+import type { ShellSandboxPlatform } from "./tools/shell-sandbox.js";
+import { isReadOnlyAction, resolveAction, type Action } from "./permission/action.js";
+import { makeRoots, type CanonicalRoots } from "./permission/contain.js";
+import { decide, type Decision } from "./permission/decide.js";
+import { MODES, type ModeName } from "./permission/mode.js";
+import type { SessionGrants } from "./permission/grants.js";
+import { PRESETS, type Preset } from "./permission/preset.js";
+import type { Rule } from "./permission/rules.js";
 
 export type ApprovalRequest = {
   call: ToolCall;
@@ -51,12 +55,14 @@ export type ApprovalRequest = {
   preview?: ToolPreview;
   /** A new request for the same call after its file preview changed. */
   previewChanged?: boolean;
-  allowProcessGrant?: boolean;
+  /** The surface can keep an approval for this conversation, in memory only. */
+  allowSessionGrant?: boolean;
   reviewReason?: string;
 };
 
 export type AgentEvent =
   | { type: "turn-start"; turn: number }
+  | { type: "model-attempt"; turn: number; attempt: number; estimatedInputTokens: number }
   | { type: "retry-wait"; attempt: number; maxAttempts: number; delayMs: number }
   | { type: "text-delta"; delta: string }
   /** Ephemeral reasoning summary. Never added to `messages`. */
@@ -66,13 +72,23 @@ export type AgentEvent =
       content: string;
       toolCalls: ToolCall[];
       usage?: TokenUsage;
+      /** Provider finish reason, when the adapter reported one. */
+      finishReason?: string | null;
+      /** Wall time from request start to the completed response. */
+      durationMs?: number;
+      /** Time from request start to the first text/reasoning delta. */
+      ttftMs?: number;
+      /** 1-based attempt that produced this response. */
+      attempt?: number;
       /** Protocol state that must be replayed to the same provider. */
       continuation?: Continuation;
       /** Legacy continuation data from older adapters/sessions. */
       providerData?: ProviderData;
     }
-  | { type: "tool-start"; call: ToolCall; summary: string }
-  | { type: "tool-approval"; call: ToolCall; summary: string; outcome: ApprovalOutcome }
+  | { type: "tool-start"; call: ToolCall; summary: string; actionKind?: Action["kind"]; mutable?: boolean }
+  | { type: "tool-approval"; call: ToolCall; summary: string; outcome: ApprovalOutcome; review?: AskReview }
+  /** One resolver call that actually ran; emitted for every reviewer attempt. */
+  | { type: "review-completed"; call: ToolCall; toolName: string; review: AskReview }
   | {
       type: "tool-end";
       call: ToolCall;
@@ -81,6 +97,12 @@ export type AgentEvent =
       isError: boolean;
       denied: boolean;
       durationMs: number;
+      /** Permission action the tool declared, when it has one. */
+      actionKind?: Action["kind"];
+      /** Whether the tool is capable of changing state. */
+      mutable?: boolean;
+      /** Time spent waiting for a human or reviewer decision. */
+      approvalWaitMs?: number;
       approval?: "user-denied" | "process-grant";
       requiresReview?: boolean;
     }
@@ -90,6 +112,8 @@ export type AgentEvent =
       /** Estimated tokens in the conversation before and after compaction. */
       before: number;
       after: number;
+      /** Provider usage for a summarizer request, when one ran. */
+      usage?: TokenUsage;
     }
   | { type: "max-turns"; turns: number };
 
@@ -105,7 +129,17 @@ export type RunAgentOptions = {
    * fail-closed, so forgetting an approver denies gated tools instead of
    * running them unattended.
    */
-  permissions: PermissionPolicy;
+  /**
+   * The user-facing mode. It bundles the preset ceiling with whoever answers
+   * `ask`; the agent takes it as given and never falls back to another mode.
+   */
+  mode: ModeName;
+  sandboxPlatform?: ShellSandboxPlatform;
+  rules?: readonly Rule[];
+  /** Memory-only approvals for this conversation; never persisted. */
+  grants?: SessionGrants;
+  /** Answers `ask` on the user's behalf; installed by the Auto mode. */
+  resolveAsk?: AskResolver;
   maxTurns?: number;
   signal?: AbortSignal;
   /**
@@ -139,14 +173,24 @@ const USER_DENIED_MESSAGE =
 const NO_APPROVER_MESSAGE =
   `Permission denied: this run has no interactive approver, so the tool was not executed. ${NO_RETRY}`;
 
-function policyDeniedMessage(policy: PermissionPolicy): string {
-  if (policy.preset === "plan") {
-    return (
-      "Permission denied: plan mode is read-only, so tools that change the " +
-      `workspace, execute commands, or make web requests are not allowed. ${NO_RETRY}`
-    );
+/** Map a user-facing mode to the preset that carries its ceiling and defaults. */
+function actionPreset(mode: ModeName): Preset {
+  switch (mode) {
+    case "plan": return PRESETS.plan;
+    case "ask": return PRESETS.manual;
+    case "acceptEdits":
+    case "auto": return PRESETS.acceptEdits;
   }
-  return NO_APPROVER_MESSAGE;
+}
+
+function actionDeniedMessage(verdict: Decision): string {
+  if (verdict.by === "ceiling") {
+    return `Permission denied: the path is outside the workspace, or this preset does not allow the action. ${NO_RETRY}`;
+  }
+  if (verdict.by === "floor") {
+    return `Permission denied by a protected-path rule. ${NO_RETRY}`;
+  }
+  return `Permission denied. ${NO_RETRY}`;
 }
 
 const CONTEXT_ERROR_PATTERN =
@@ -186,8 +230,14 @@ async function requestToolApproval(
   tool: Tool,
   request: ApprovalRequest,
   context: ToolContext,
-): Promise<{ outcome: ApprovalOutcome; preview?: ToolPreview } | { error: string; denied?: boolean }> {
+  resolve?: (request: ApprovalRequest) => Promise<AskReview>,
+): Promise<
+  | { outcome: ApprovalOutcome; preview?: ToolPreview; review?: AskReview; reviews?: AskReview[] }
+  | { error: string; denied?: boolean; reviews?: AskReview[] }
+> {
   let previewChanged = false;
+  let reviewerPreviewRejections = 0;
+  const reviews: AskReview[] = [];
   for (;;) {
     let preview: ToolPreview | undefined;
     try {
@@ -198,6 +248,47 @@ async function requestToolApproval(
     context.signal?.throwIfAborted();
     if (preview?.kind === "invalid") return { error: preview.reason };
 
+    if (resolve) {
+      let review: AskReview;
+      try {
+        review = await resolve({ ...request, preview, previewChanged });
+      } catch {
+        context.signal?.throwIfAborted();
+        review = { decision: "deny", reason: "The automatic reviewer failed." };
+      }
+      reviews.push(review);
+      context.signal?.throwIfAborted();
+      if (review.decision === "allow") {
+        // The reviewer approved the preview it was shown. If the file or
+        // working directory changed since then, review the new preview
+        // instead of executing an effect nobody approved.
+        if (
+          (preview?.kind !== "diff" && preview?.kind !== "command") ||
+          !preview.revalidate || await preview.revalidate()
+        ) {
+          context.signal?.throwIfAborted();
+          return { outcome: "allow", preview, review, reviews };
+        }
+        context.signal?.throwIfAborted();
+        reviewerPreviewRejections += 1;
+        if (reviewerPreviewRejections >= 3) {
+          return {
+            outcome: "deny",
+            review: { decision: "deny", reason: "The preview kept changing during review." },
+            reviews,
+          };
+        }
+        previewChanged = true;
+        continue;
+      }
+      // The reviewer is the decision maker in Auto: uncertainty is a denial,
+      // never another prompt to the user.
+      const denial: AskReview = review.decision === "deny"
+        ? review
+        : { decision: "deny", reason: review.reason };
+      return { outcome: "deny", review: denial, reviews };
+    }
+
     let outcome: ApprovalOutcome;
     try {
       outcome = await approve({ ...request, preview, previewChanged });
@@ -205,8 +296,7 @@ async function requestToolApproval(
       return { error: "The approval request could not be completed.", denied: true };
     }
     if (outcome !== "allow" && outcome !== "allow-session") return { outcome: "deny" };
-    if (outcome === "allow-session" &&
-        (request.allowProcessGrant === false || !supportsProcessGrant(tool.capabilities))) {
+    if (outcome === "allow-session" && request.allowSessionGrant !== true) {
       return { outcome: "deny" };
     }
     context.signal?.throwIfAborted();
@@ -220,14 +310,6 @@ async function requestToolApproval(
     context.signal?.throwIfAborted();
     previewChanged = true;
   }
-}
-
-async function ordinaryWorkspaceEdit(request: ApprovalRequest, root: string): Promise<boolean> {
-  if (request.preview?.kind !== "diff") return false;
-  const protectedPath = (file: string) => /(?:^|[/\\])(?:\.git|\.cooper|\.ssh|\.env(?:\.[^/\\]*)?|agents\.md|cooper\.md)(?:$|[/\\])/i.test(file);
-  const realRoot = await resolveSandboxProjectRoot(root);
-  const absolute = await resolveInRoot(realRoot, request.preview.path);
-  return !protectedPath(request.preview.path) && !protectedPath(path.relative(realRoot, absolute));
 }
 
 /**
@@ -246,7 +328,7 @@ export async function* runAgent(
   const toolContext: ToolContext = {
     ...context,
     ...(options.signal !== undefined ? { signal: options.signal } : {}),
-    requireShellSandbox: Boolean(options.permissions.sandboxPlatform) || options.permissions.preset === "auto",
+    requireShellSandbox: Boolean(options.sandboxPlatform),
   };
   const maxTurns = options.maxTurns ?? 25;
   const specs = tools.map(toToolSpec);
@@ -256,6 +338,26 @@ export async function* runAgent(
       if (!toolsByName.has(alias)) toolsByName.set(alias, tool);
     }
   }
+
+  // Containment needs canonical roots once per run. If they cannot be
+  // resolved, tools that describe an action fall back to the legacy policy.
+  let roots: CanonicalRoots | undefined;
+  try {
+    roots = await makeRoots({ workspace: context.root });
+  } catch {
+    roots = undefined;
+  }
+  toolContext.readDecision = async (relativePath) => {
+    if (!roots) return "deny";
+    try {
+      const action = await resolveAction({ kind: "fs.read", path: relativePath }, roots);
+      const { effect } = decide(action, actionPreset(options.mode), options.rules ?? []);
+      if (effect === "ask" && options.grants?.allows(action)) return "allow";
+      return effect;
+    } catch {
+      return "deny";
+    }
+  };
 
   const contextConfig =
     options.contextBudget === false
@@ -300,6 +402,9 @@ export async function* runAgent(
     let retried = false;
     let attempt = 0;
     let waitedMs = 0;
+    let finishReason: string | null = null;
+    let requestStartedAt = 0;
+    let firstTokenAt: number | undefined;
 
     for (;;) {
       options.signal?.throwIfAborted();
@@ -310,11 +415,21 @@ export async function* runAgent(
       continuation = undefined;
       providerData = undefined;
       emittedText = false;
+      finishReason = null;
+      firstTokenAt = undefined;
 
       const wireEstimate = options.useProviderEstimate
         ? provider.estimateInputTokens?.({ model, messages, tools: specs }) : undefined;
       const estimated = wireEstimate === undefined
         ? estimateContextTokens(messages, specs, calibration) : applyCalibration(wireEstimate, calibration);
+
+      yield {
+        type: "model-attempt",
+        turn,
+        attempt,
+        estimatedInputTokens: estimated,
+      };
+      requestStartedAt = Date.now();
 
       try {
         let completed = false;
@@ -327,10 +442,12 @@ export async function* runAgent(
           options.signal?.throwIfAborted();
           if (event.type === "text") {
             emittedText = true;
+            firstTokenAt ??= Date.now();
             content += event.delta;
             yield { type: "text-delta", delta: event.delta };
           } else if (event.type === "reasoning") {
             emittedText = true;
+            firstTokenAt ??= Date.now();
             yield { type: "reasoning-delta", delta: event.delta };
           } else if (event.type === "done") {
             if ((options.requireCompleteResponse || event.message.toolCalls.length) &&
@@ -341,12 +458,14 @@ export async function* runAgent(
             content = event.message.content;
             toolCalls = event.message.toolCalls;
             usage = event.usage;
+            finishReason = event.finishReason;
             continuation = event.message.continuation;
             providerData = event.message.providerData;
-            if (event.usage?.inputTokens) {
+            const observedInput = inputTokenCount(event.usage);
+            if (observedInput > 0) {
               calibration = updateCalibration(
                 calibration,
-                event.usage.inputTokens,
+                observedInput,
                 estimated,
               );
             }
@@ -414,11 +533,17 @@ export async function* runAgent(
                 : {}),
           },
     );
+    const durationMs = Date.now() - requestStartedAt;
+    const ttftMs = firstTokenAt === undefined ? undefined : firstTokenAt - requestStartedAt;
     yield {
       type: "assistant-done",
       content,
       toolCalls,
       usage,
+      finishReason,
+      durationMs,
+      ...(ttftMs === undefined ? {} : { ttftMs }),
+      attempt,
       ...(continuation !== undefined ? { continuation } : {}),
       ...(providerData !== undefined ? { providerData } : {}),
     };
@@ -457,6 +582,9 @@ export async function* runAgent(
       let denied = false;
       let approval: "user-denied" | "process-grant" | undefined;
       let approvedPreview: ToolPreview | undefined;
+      let actionKind: Action["kind"] | undefined;
+      let mutable = false;
+      let approvalWaitMs: number | undefined;
 
       if (!tool || invalid) {
         result = {
@@ -464,76 +592,132 @@ export async function* runAgent(
           isError: true,
         };
       } else {
-        const decision = options.permissions.decide(tool);
-        const needsDecision = decision === "prompt" || decision === "review-shell" || decision === "check-edit";
+        mutable = toolHasEffects(tool.capabilities);
+        let action: Action | undefined;
+        if (tool.actionOf && roots) {
+          try {
+            action = await resolveAction(tool.actionOf(input), roots);
+            actionKind = action.kind;
+          } catch (error) {
+            result = {
+              content: `Error: ${error instanceof Error ? error.message : String(error)}`,
+              isError: true,
+            };
+          }
+        }
 
-        if (options.recoveryReadOnly && needsApproval(tool.capabilities)) {
-          denied = true;
-          result = { content: "This continuation is a read-only recovery check. Report what you can verify and ask the user how to proceed.", isError: true };
-        } else if (decision === "deny") {
-          denied = true;
-          result = {
-            content: policyDeniedMessage(options.permissions),
-            isError: true,
-          };
-        } else if (tool.name === "shell" && toolContext.requireShellSandbox && !toolContext.shellSandbox) {
+        if (action && tool.name === "shell" && toolContext.requireShellSandbox && !toolContext.shellSandbox) {
+          // A sandboxed shell that cannot start must not fall back to the host,
+          // and there is no point asking for approval before saying so.
           denied = true;
           result = { content: "The shell sandbox is unavailable. No command was started.", isError: true };
-        } else if (needsDecision && (decision !== "prompt" || options.approve)) {
-          let denialReason: string | undefined;
-          const decideCall = async (request: ApprovalRequest): Promise<ApprovalOutcome> => {
-            const platform = options.permissions.sandboxPlatform;
-            if (decision === "check-edit" && platform && await ordinaryWorkspaceEdit(request, toolContext.root)) return "allow";
-            if (decision === "review-shell" && platform) {
-              const verdict = await reviewShellCommand(provider, model, request, messages, {
-                workspace: toolContext.root,
-                network: toolContext.shellNetwork === true,
-              }, toolContext.signal);
-              if (verdict.decision === "allow") return "allow";
-              denialReason = verdict.reason;
-              if (verdict.decision === "deny") return "deny";
-              request = { ...request, reviewReason: verdict.reason };
-            }
-            if (options.approve) {
-              denialReason = undefined;
-              return options.approve(request);
-            }
-            denialReason ??= "This action requires interactive approval.";
-            return "deny";
-          };
-          const response = await requestToolApproval(decideCall, tool, {
-            call, toolName: tool.name, summary, input, capabilities: tool.capabilities,
-            allowProcessGrant: options.permissions.preset === "ask",
-          }, toolContext);
-          if (options.beforeTool) toolContext.signal?.throwIfAborted();
-          if ("error" in response) {
-            denied = response.denied === true;
-            result = { content: `Error: ${response.error}`, isError: true };
-          } else {
-            const { outcome } = response;
-            approvedPreview = response.preview;
-            if (outcome === "deny") {
+        } else if (action) {
+          // New engine: tools that describe their action go through decide().
+          const verdict = decide(action, actionPreset(options.mode), options.rules ?? []);
+          if (options.recoveryReadOnly && !isReadOnlyAction(action.kind)) {
+            denied = true;
+            result = { content: "This continuation is a read-only recovery check. Report what you can verify and ask the user how to proceed.", isError: true };
+          } else if (verdict.effect === "deny") {
+            denied = true;
+            result = { content: actionDeniedMessage(verdict), isError: true };
+          } else if (verdict.effect === "ask" && options.grants?.allows(action)) {
+            // Approved earlier in this conversation; the grant is memory only.
+            approval = "process-grant";
+          } else if (verdict.effect === "ask") {
+            const approver = options.approve;
+            const resolverKind = MODES[options.mode].resolver;
+            const reviewer = resolverKind === "reviewer" ? options.resolveAsk : undefined;
+            if (resolverKind === "none") {
               denied = true;
-              approval = denialReason === undefined ? "user-denied" : undefined;
-              result = { content: denialReason === undefined ? USER_DENIED_MESSAGE :
-                `Permission denied. ${denialReason} ${NO_RETRY}`, isError: true };
-            } else if (outcome === "allow-session") {
-              options.permissions.grantSession(tool.name);
+              result = {
+                content: `Permission denied: Plan mode cannot approve this action, so the tool was not executed. ${NO_RETRY}`,
+                isError: true,
+              };
+            } else if (resolverKind === "reviewer" && reviewer === undefined) {
+              denied = true;
+              result = {
+                content: `Permission denied: Auto mode needs a configured reviewer, so the action was not run. ${NO_RETRY}`,
+                isError: true,
+              };
+            } else if (reviewer || approver) {
+              const approvalStartedAt = Date.now();
+              const response = await requestToolApproval(
+                reviewer ? (() => "deny" as const) : approver!,
+                tool,
+                {
+                  call, toolName: tool.name, summary, input, capabilities: tool.capabilities,
+                  allowSessionGrant: options.grants !== undefined,
+                },
+                toolContext,
+                reviewer === undefined
+                  ? undefined
+                  : (request) => reviewer({
+                    callId: call.id,
+                    toolName: tool.name,
+                    summary,
+                    input,
+                    action,
+                    ...(request.preview === undefined ? {} : { preview: request.preview }),
+                    messages,
+                    context: toolContext,
+                  }),
+              );
+              approvalWaitMs = Date.now() - approvalStartedAt;
+              if (options.beforeTool) toolContext.signal?.throwIfAborted();
+              if ("error" in response) {
+                denied = response.denied === true;
+                result = { content: `Error: ${response.error}`, isError: true };
+              } else {
+                approvedPreview = response.preview;
+                for (const review of response.reviews ?? []) {
+                  if (review.call !== undefined) {
+                    yield { type: "review-completed", call, toolName: tool.name, review };
+                  }
+                }
+                if (response.outcome === "allow-session") {
+                  options.grants?.grant(action);
+                } else if (response.outcome !== "allow") {
+                  denied = true;
+                  if (reviewer) {
+                    result = {
+                      content: `Permission denied by the automatic reviewer${
+                        response.review?.reason ? `: ${response.review.reason}` : ""
+                      }. ${NO_RETRY}`,
+                      isError: true,
+                    };
+                  } else {
+                    approval = "user-denied";
+                    result = { content: USER_DENIED_MESSAGE, isError: true };
+                  }
+                }
+                yield {
+                  type: "tool-approval", call, summary, outcome: response.outcome,
+                  ...(response.review === undefined ? {} : { review: response.review }),
+                };
+              }
+            } else {
+              denied = true;
+              result = { content: NO_APPROVER_MESSAGE, isError: true };
             }
-            yield { type: "tool-approval", call, summary, outcome };
           }
-        } else if (decision === "prompt") {
-          denied = true;
-          result = { content: NO_APPROVER_MESSAGE, isError: true };
-        } else if (
-          options.permissions.preset === "ask" && needsApproval(tool.capabilities) &&
-          options.permissions.isSessionAllowed(tool.name)
-        ) {
-          approval = "process-grant";
+        } else if (result === undefined) {
+          // A tool that does not describe its action cannot be judged. Reading
+          // is the only capability that needs no judgment, so anything that
+          // can write, execute, or use the network is denied until it
+          // implements `actionOf`.
+          if (toolHasEffects(tool.capabilities)) {
+            denied = true;
+            result = {
+              content: `Permission denied: this tool does not describe its permission action. ${NO_RETRY}`,
+              isError: true,
+            };
+          }
         }
 
         if (result === undefined) {
-          if (options.permissions.sandboxPlatform && (tool.name === "write" || tool.name === "edit")) {
+          const sandboxWrite = options.sandboxPlatform !== undefined &&
+            action?.kind === "fs.write";
+          if (sandboxWrite) {
             try {
               await resolveSandboxProjectRoot(toolContext.root);
             } catch (error) {
@@ -543,11 +727,11 @@ export async function* runAgent(
           }
         }
         if (result === undefined) {
-          yield { type: "tool-start", call, summary };
+          yield { type: "tool-start", call, summary, actionKind, mutable };
           toolContext.signal?.throwIfAborted();
-          options.beforeTool?.(call, needsApproval(tool.capabilities));
+          options.beforeTool?.(call, toolHasEffects(tool.capabilities));
           startedAt = Date.now();
-          executedWithEffects = needsApproval(tool.capabilities);
+          executedWithEffects = toolHasEffects(tool.capabilities);
           result = await executeTool(tool, input, toolContext, approvedPreview);
         }
       }
@@ -567,6 +751,9 @@ export async function* runAgent(
         isError: result.isError === true,
         denied,
         durationMs,
+        actionKind,
+        mutable,
+        ...(approvalWaitMs === undefined ? {} : { approvalWaitMs }),
         ...(executedWithEffects && toolContext.signal?.aborted && result.isError ? { requiresReview: true } : {}),
         ...(approval === undefined ? {} : { approval }),
       };

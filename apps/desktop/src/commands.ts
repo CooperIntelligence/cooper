@@ -1,6 +1,6 @@
 import { BUILTIN_COMMANDS, type CommandSpec } from "@cooper/host/commands";
 
-const desktopCommandNames = ["help", "plan", "ask", "auto", "clear", "sessions", "resume", "status", "config"] as const;
+const desktopCommandNames = ["help", "plan", "ask", "accept-edits", "auto", "clear", "sessions", "resume", "status", "config"] as const;
 export type DesktopCommandName = (typeof desktopCommandNames)[number];
 type BuiltinCommand = (typeof BUILTIN_COMMANDS)[number];
 

@@ -21,9 +21,11 @@ npm run dev -- <参数>       # 带参数运行
 npm run build              # 打包到 apps/cli/dist/cooper.mjs（bin 名 cooper）
 ```
 
+考试机考生镜像使用预构建的 Linux 运行时 tarball，不在镜像内构建 Cooper；产物布局、镜像安装和 sandbox 权限见 [考生镜像](docs/exam-image.md)。
+
 ### Linux 沙箱
 
-Linux 的 Ask 和 Auto 通过 MXC Bubblewrap 执行命令。源码构建需要 Rust、OpenSSL 开发库和发行版的 `bubblewrap`。运行 `npm run build:linux-sandbox` 后，CLI 和 Desktop 开发入口会使用构建出的助手。
+Linux 上经批准的 shell 命令通过 MXC Bubblewrap 执行；各模式的差别在授权，不在沙箱。源码构建需要 Rust、OpenSSL 开发库和发行版的 `bubblewrap`。运行 `npm run build:linux-sandbox` 后，CLI 和 Desktop 开发入口会使用构建出的助手。
 助手必须位于可写的工作区之外。从 Cooper 源码启动时，可选择另一个项目作为工作区，例如 `npm run dev -- --cwd /home/alice/projects/example`。
 
 默认 shell 禁止出站。可以在用户配置中为一个工作区的真实绝对路径开启出站。条目只匹配该工作区，子工作区需各自配置。
@@ -39,9 +41,12 @@ Linux 的 Ask 和 Auto 通过 MXC Bubblewrap 执行命令。源码构建需要 R
 | 参数 | 行为 |
 | --- | --- |
 | `-p` / `--print [文本]` | 显式启动无头单次请求，省略文本或写 `-` 时从 stdin 读取 |
+| `--output-format <格式>` | 无头 stdout：`text`（默认，只有回答）、`json`（一条最终结果）、`stream-json`（逐行运行账本） |
+| `--json` | `--output-format json` 的简写 |
+| `--metrics-out <文件>` | 把运行账本写成 JSONL（可与任意 stdout 格式同时使用） |
 | `update [--check]` | 更新命令，当前构建会提示在线更新尚未接入 |
 | `rollback` | 通过原生 launcher 激活上一个本地安装版本 |
-| `-m` / `--mode <模式>` | 启动模式：`plan`、`ask`、`auto` |
+| `-m` / `--mode <模式>` | 启动模式：`plan`、`ask`、`acceptEdits`、`auto` |
 | `-C` / `--cwd <目录>` | 工作区目录，默认启动目录 |
 | `-r` / `--resume <id>` | 继续已保存的会话；接受完整 id 或唯一前缀 |
 | `--sessions` | 列出当前工作区的会话后退出 |
@@ -56,9 +61,9 @@ Linux 的 Ask 和 Auto 通过 MXC Bubblewrap 执行命令。源码构建需要 R
 规则与优先级：
 
 - 长参数支持 `--flag=value`；未知参数直接报错。
-- 只能有一个提示；`--resume` 不能与 `--no-session` 同用；`--sessions` 不能与提示或 `--resume` 同用。
+- 只能有一个提示；`--resume` 不能与 `--no-session` 同用；`--sessions` 不能与提示或 `--resume` 同用；`--output-format`、`--json` 和 `--metrics-out` 只用于 `-p`。
 - 工作区由 `--cwd` 决定，文件工具、命令启动目录、项目指令、项目级 MCP 配置和会话都归属它。
-- 启动模式取值顺序：`--mode` > 会话保存的 `plan`/`ask` > `config.json` 的 `mode` > `ask`。配置里的 `mode` 只接受 `plan` 和 `ask`，环境变量不参与选择；要在一个新进程里启用自动批准，必须显式传 `--mode auto`。
+- 启动模式取值顺序：`--mode` > `config.json` 的 `mode` > `ask`。配置里的 `mode` 只接受 `plan`、`ask` 和 `acceptEdits`，环境变量不参与选择；会话不会恢复模式。要启用 Auto 的 reviewer，必须显式传 `--mode auto` 或在界面里选择 `auto`。
 
 ## 无头模式（`-p`）
 
@@ -71,8 +76,9 @@ echo "列出行数最多的文件" | npm run dev -- -p
 ```
 
 - stdout 只写模型的回答，可直接重定向；工具进度、会话状态、模式提示、MCP 状态、诊断和推理输出走 stderr。
-- 退出码：成功 `0`，错误或达到轮次上限 `1`，被中断 `130`。
-- 无头模式下，`ask` 和 `plan` 都会拒绝写文件、执行命令和网络请求。Linux `--mode auto` 会校验普通文件改动并单独审核 `shell`，其他需要人工审批的调用会被拒绝。Windows 版提供 `plan` 和 `ask`。
+- 需要给考试机或评测脚本读取时，用 `--output-format json` 输出一条最终 `run.finished`，或用 `--output-format stream-json` 逐行输出账本；`--metrics-out <文件>` 同时落 JSONL。字段定义见 [运行指标](docs/run-metrics.md)。
+- 退出码：成功 `0`；错误或达到轮次上限 `1`；运行正常结束且期间有工具被拒绝时 `2`；被中断 `130`。
+- 无头模式没有审批者：读取默认允许；`plan` 在规则之前就拒绝写、命令、网络与 MCP（`--allow` 也不能放宽它）；`ask` 对需要审批的动作一律拒绝，除非规则或 `--allow` / `--allow-exec` 放行；`acceptEdits` 自动接受工作区文件写入，命令、网络与 MCP 仍需规则；`--mode auto` 让 reviewer 审核 `ask`，拿不准同样拒绝。所有平台行为一致。
 - 配置缺少必填字段时无头启动直接报错，不进入首次引导。
 - 提示里写 `/skill <name> [请求]` 可以在本次请求中启用一个 Skill。
 
@@ -80,7 +86,7 @@ echo "列出行数最多的文件" | npm run dev -- -p
 
 - 终端中输入 `/` 浏览命令，方向键选择，Tab 补全，Enter 执行，Esc 关闭候选。
 - Desktop 的候选菜单中，方向键选择，Enter 或 Tab 确认补全。随后用已配置的发送键执行命令。
-- 审批面板：`←` / `→` 翻页查看差异或命令，`y` 批准本次，`n` 或 Esc 拒绝，`a` 查看并授予该工具的进程内授权范围（再按 `y` 确认），Enter 不触发批准。
+- 审批面板：`←` / `→` 翻页查看差异或命令，`y` 批准本次，`a` 查看并批准同一个**资源键**直到会话结束（再按 `y` 确认），`n` 或 Esc 拒绝，Enter 不触发批准。
 - 推理默认只显示进度；用 `--show-reasoning` 或配置 `showReasoning` 打开后，推理按完整行追加显示。
 
 ## 斜杠命令
@@ -88,12 +94,13 @@ echo "列出行数最多的文件" | npm run dev -- -p
 | 命令 | 用途 |
 | --- | --- |
 | `/help`、`/exit` | 显示帮助或退出 |
-| `/plan`、`/ask`、`/auto` | 空闲时切换权限模式 |
+| `/plan`、`/ask`、`/accept-edits`、`/auto` | 空闲时切换权限模式 |
 | `/clear`（`/new`、`/reset`） | 开启新对话，保留原会话文件与当前模式 |
 | `/sessions`、`/resume <id>` | 列出会话，或切换到已有会话（id 可用唯一前缀） |
 | `/compact` | 在达到摘要阈值时手动压缩上下文 |
 | `/sera`、`/cher`、`/thr` | 切换模型档位 |
 | `/status` | 查看生效配置、来源与上下文占用 |
+| `/metrics` | 查看本进程最近一次 run 的 token、缓存、延迟、工具与审批汇总 |
 | `/config [设置项]` | 打开配置编辑器：Enter 编辑，Ctrl+S 保存并应用，Esc 先退出编辑态、再按一次关闭编辑器 |
 | `/reload` | 重新读取外部修改过的 `config.json` |
 | `/tools`、`/mcp`、`/skills` | 查看工具与能力、MCP 状态、已发现的 Skill |
@@ -103,19 +110,22 @@ echo "列出行数最多的文件" | npm run dev -- -p
 
 ## 权限模式
 
-| 模式 | 读取类工具 | 写文件 / 执行命令 / 网络请求 |
-| --- | --- | --- |
-| `plan` | 允许 | 直接拒绝 |
-| `ask`（交互） | 允许 | 每次询问。CLI 可以在确认时授权整个工具到进程退出 |
-| `ask`（无头 `-p`） | 允许 | 直接拒绝 |
-| `auto`（Linux） | 允许 | 普通工作区编辑通过校验后执行。`shell` 单独审核。敏感编辑和其他受管控工具在交互界面转人工，无头运行拒绝 |
+用户只选一个模式；模式同时决定默认怎么处理，以及 `ask` 由谁回答。
 
-- 网络工具在 `ask` 下逐次确认，不能被进程内授权覆盖。
-- CLI 对其他受管控工具提供按工具名授权到进程退出的选项。授权只保存在内存，切换到 `plan` 后仍执行只读限制。Desktop 当前只支持批准本次调用。
-- 恢复会话只会带回 `plan` 或 `ask`；保存过 `auto` 的会话在新进程里不会自动恢复为 `auto`，需要 `--mode auto` 或 TUI 里 `/auto`。
-- Windows 版提供 `Plan` 和 `Ask`。交互 `Ask` 经用户批准后，以当前用户的文件和网络权限运行宿主 shell。
-- Linux 的 Ask 和 Auto 共用 MXC Bubblewrap。Auto 复用会话模型端点，独立审核命令、用户授权和执行范围。审核无法给出有效结论时转人工，无头运行拒绝。
-- macOS 的交互 Ask 经用户批准使用宿主 shell，CLI Auto 下内置 shell 因缺少沙箱而停止。Desktop 检测到 Linux 沙箱助手后才开放 `auto`。
+| 模式 | 读取 | 工作区写文件 | 命令 / 网络 / MCP |
+| --- | --- | --- | --- |
+| `plan` | 允许 | 拒绝 | 拒绝 |
+| `ask` | 允许 | 每次询问 | 每次询问 |
+| `acceptEdits` | 允许 | 直接允许（受保护路径除外） | 每次询问 |
+| `auto` | 允许 | 直接允许（受保护路径除外） | 由独立 reviewer 审核；拿不准即拒绝 |
+
+- 受保护路径由内置 floor 决定：`.git/**` 与 `.cooper/**` 的写入直接拒绝，`AGENTS.md` 的写入与 `.env*` 的读取需要确认。floor 只能加严，任何 allow 规则都不能把它放松。
+- **授权只限本次或本会话**：审批面板的 `y` 只允许这一次，`a` 允许同一个**资源键**直到会话结束。键是 `exec:命令`、`fs.write:路径`、`net:主机`、`mcp:server__tool`、`mcp.read:server`、`skill.read:ref`，不包含 cwd、MCP 参数或 URL 路径，所以同一键的后续调用会复用这次授权。授权只存在内存，`/clear` 与 `/resume` 会清空，进程退出后 `--resume` 不会恢复。没有“总是允许并写规则”的选项。
+- `auto` 的 reviewer 是一次独立模型调用：它只看这次动作、资源、预览、摘要，加上最近几条用户消息、最近工具调用的名称与参数（有长度上限），以及工作区、隔离和网络边界；它不能推翻 `deny`、floor 或上限，拿不准就是拒绝，不会把问题退回给你。审查模型由 `reviewModel` 指定，缺省等于当前对话模型。
+- 规则分三层：用户 `~/.cooper/config.json` 的 `permissions`（allow/ask/deny）、工作区 `.cooper/permissions.local.json`（只能 ask/deny，allow 会被丢弃并警告）、工作区 `.cooper/permissions.json`（只能 ask/deny，allow 会被丢弃并警告）。合并顺序是用户 → 本地 → 项目，最后匹配赢；放行只能来自用户层。TUI 与 headless 在启动时读取规则，desktop 在每轮开始前读取；规则文件写错会让启动（或 desktop 的该轮运行）失败。本地层放在工作区里，只适合本机手写调整，不要随仓库提交。
+- 模式不作为可恢复状态保存，也不会随 `--resume` 恢复；会话里只有给模型看的 `<cooper-runtime>` 通知文本，启动时不会据此选择模式。启动顺序是 `--mode` > `config.json` 的 `mode` > `ask`；`auto` 只能通过 `--mode auto` 或界面显式选择。配置默认只接受 `plan`、`ask`、`acceptEdits`。
+- Linux 的 shell 沙箱不改变规则与审批的判断，只决定“批准之后命令在哪里跑”。例外是宿主要求沙箱而沙箱不可用：命令会在审批前被直接拒绝，不会退回宿主；Linux 上的文件写入还会在批准后校验沙箱项目根，校验失败同样拒绝。Auto 与沙箱无关，所有平台都可用。
+- `plan` 会直接拒绝仍需审批的读取，例如读取尚未获得会话授权的 `.env`。
 
 ## 配置文件
 
@@ -136,7 +146,7 @@ echo "列出行数最多的文件" | npm run dev -- -p
 | --- | --- |
 | `maxOutputTokens` | 64,000 |
 | `showReasoning` | `false`；`--show-reasoning` 优先 |
-| `mode` | `plan` 或 `ask`，默认 `ask` |
+| `mode` | `plan`、`ask` 或 `acceptEdits`，默认 `ask` |
 | `context.window` | 按模型窗口表推断，未知模型按 200,000 tokens |
 | `context.reserveOutputTokens` | 16,384 |
 | `context.compact` | `true` |
@@ -240,7 +250,7 @@ export TAVILY_API_KEY=...        # 可用 webSearch.apiKeyEnv 改用其他变量
 ```
 
 - 显式配置密钥模式后，密钥缺失或格式不合法会禁用搜索并给出警告。设置 `"webSearch": false` 可关闭搜索。编辑配置后在 TUI 用 `/reload` 应用。
-- 两个工具都声明 `network`。交互 `ask` 和 Linux 交互 `auto` 每次确认出站请求参数，`plan`、无头 `ask` 和 Linux 无头 `auto` 拒绝。 [权限模式](#权限模式)
+- 两个工具都声明 `network`。默认 `ask` 每次确认出站参数，`auto` 交给 reviewer 审核，`plan` 与无头 `ask` 拒绝；命中 `net` 规则时按规则执行（allow 不再问，deny 直接拒）。 [权限模式](#权限模式)
 
 ## 相关文档
 

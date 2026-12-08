@@ -24,6 +24,8 @@ Cooper 的审批模式原本在启动时确定一次：`App` 用启动参数构�
 权限模式现在是会话内可切换、可持久恢复的策略状态。系统提示保持模式无关，模式
 通过追加的 runtime notice 传达；`PermissionPolicy` 仍然是唯一的执行边界。
 
+文件动作的决定已改由 [Permission Action Model](../../proposed/architecture/2026-11-26-permission-action-model.md) 计算；本 note 描述的 runtime notice、会话 `policy` 记录与切换机制在迁移完成前继续有效。
+
 ### Core
 
 - `PermissionPolicy.preset` 是 getter，`setPreset(next)` 可以在宿主空闲时切换。

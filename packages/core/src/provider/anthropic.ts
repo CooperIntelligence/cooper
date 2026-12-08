@@ -307,14 +307,15 @@ export function toAnthropicTools(tools: ToolSpec[]): Tool[] {
 
 function toUsage(usage: Anthropic.Usage | undefined): TokenUsage | undefined {
   if (usage === undefined) return undefined;
+  const cacheRead = usage.cache_read_input_tokens ?? 0;
+  const cacheWrite = usage.cache_creation_input_tokens ?? 0;
   return {
-    // Cache reads/writes are still prompt tokens; include them so context
-    // calibration reflects the whole request.
-    inputTokens:
-      usage.input_tokens +
-      (usage.cache_creation_input_tokens ?? 0) +
-      (usage.cache_read_input_tokens ?? 0),
+    // Anthropic reports cache buckets separately from uncached input.
+    inputTokens: usage.input_tokens,
+    ...(cacheRead > 0 ? { cacheReadTokens: cacheRead } : {}),
+    ...(cacheWrite > 0 ? { cacheWriteTokens: cacheWrite } : {}),
     outputTokens: usage.output_tokens,
+    totalTokens: usage.input_tokens + cacheRead + cacheWrite + usage.output_tokens,
   };
 }
 

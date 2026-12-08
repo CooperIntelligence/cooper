@@ -94,7 +94,7 @@ it("edits and reloads settings in a running TUI without losing the conversation"
     expect(workspace).toContain("██  ▄  ██");
     expect(workspace).toContain(path.basename(root));
     expect(startup).not.toMatch(/\/help|Context:|Instructions:|MCP:|Session:/);
-    await enter("/skills", "review (project) · Inspect changes");
+    await enter("/skills", "review (project · agents) · Inspect changes");
     expect(fetch).not.toHaveBeenCalled();
     await enter("/skill review first prompt", "reply 1");
     const firstRequest = JSON.parse(String(fetch.mock.calls[0]?.[1].body));

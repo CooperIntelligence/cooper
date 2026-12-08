@@ -22,13 +22,19 @@ export const BUILTIN_COMMANDS = [
     name: "ask",
     aliases: [],
     usage: "/ask",
-    description: "approve writes, commands, and web requests",
+    description: "approve writes, commands, web requests, and MCP calls",
+  },
+  {
+    name: "accept-edits",
+    aliases: [],
+    usage: "/accept-edits",
+    description: "accept workspace edits; commands, web requests, and MCP calls still need approval",
   },
   {
     name: "auto",
     aliases: [],
     usage: "/auto",
-    description: "use automatic approval rules and require a sandbox for shell",
+    description: "accept edits and let an independent reviewer judge commands, web requests, and MCP calls",
   },
   {
     name: "clear",
@@ -83,6 +89,12 @@ export const BUILTIN_COMMANDS = [
     aliases: [],
     usage: "/status",
     description: "show effective settings and where each value came from",
+  },
+  {
+    name: "metrics",
+    aliases: [],
+    usage: "/metrics",
+    description: "show the last run's token, cache, latency, tool, and approval totals",
   },
   {
     name: "config",

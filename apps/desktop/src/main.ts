@@ -111,7 +111,7 @@ function openWindow(): void {
     return runtime.newChat(id);
   });
   handle("cooper:mode", (mode) => {
-    if (mode !== "ask" && mode !== "plan" && mode !== "auto") throw new Error("Unsupported permission mode.");
+    if (mode !== "ask" && mode !== "plan" && mode !== "auto" && mode !== "acceptEdits") throw new Error("Unsupported permission mode.");
     return runtime.setMode(mode);
   });
   handle("cooper:draft", (key, text) => {
@@ -136,9 +136,11 @@ function openWindow(): void {
     if (runId !== undefined && typeof runId !== "string") throw new Error("Invalid run.");
     runtime.stop(runId);
   });
-  handle("cooper:approve", (id, allowed) => {
-    if (typeof id !== "string" || typeof allowed !== "boolean") throw new Error("Invalid approval.");
-    return runtime.approve(id, allowed);
+  handle("cooper:approve", (id, outcome) => {
+    if (typeof id !== "string" || (outcome !== "allow" && outcome !== "allow-session" && outcome !== "deny")) {
+      throw new Error("Invalid approval.");
+    }
+    return runtime.approve(id, outcome);
   });
   handle("cooper:link", (url) => {
     const address = typeof url === "string" ? webLink(url) : undefined;

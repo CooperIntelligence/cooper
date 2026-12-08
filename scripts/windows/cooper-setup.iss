@@ -64,14 +64,42 @@ var
 function SetChildVariable(Name, Value: String): Integer;
   external 'SetEnvironmentVariableW@kernel32.dll stdcall';
 
+function PortableBinPath(Path: String): String;
+var
+  Prefix: String;
+begin
+  Prefix := AddBackslash(ExpandConstant('{localappdata}'));
+  if CompareText(Copy(Path, 1, Length(Prefix)), Prefix) = 0 then
+  begin
+    Result := '%LOCALAPPDATA%\' + Copy(Path, Length(Prefix) + 1, Length(Path));
+    Exit;
+  end;
+
+  Prefix := AddBackslash(ExpandConstant('{userappdata}'));
+  if CompareText(Copy(Path, 1, Length(Prefix)), Prefix) = 0 then
+  begin
+    Result := '%APPDATA%\' + Copy(Path, Length(Prefix) + 1, Length(Path));
+    Exit;
+  end;
+
+  Prefix := AddBackslash(ExpandConstant('{userprofile}'));
+  if CompareText(Copy(Path, 1, Length(Prefix)), Prefix) = 0 then
+  begin
+    Result := '%USERPROFILE%\' + Copy(Path, Length(Prefix) + 1, Length(Path));
+    Exit;
+  end;
+
+  Result := Path;
+end;
+
 function EditUserPath(Action: String): Boolean;
 var
   ExitCode: Integer;
 begin
-  Log('Cooper user PATH ' + Action + ' for ' + ManagedBin);
+  Log('Cooper user PATH ' + Action + ' requested.');
   Result := False;
   if (SetChildVariable('COOPER_SETUP_PATH_ACTION', Action) = 0) or
-     (SetChildVariable('COOPER_SETUP_BIN', ManagedBin) = 0) then
+     (SetChildVariable('COOPER_SETUP_BIN', PortableBinPath(ManagedBin)) = 0) then
     Exit;
   if Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
       '-NoProfile -NonInteractive -EncodedCommand {#PathScript}', '', SW_HIDE,

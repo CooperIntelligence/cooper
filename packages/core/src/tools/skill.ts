@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { readSkill, type SkillCatalog } from "../skills.js";
+import { readSkill, resolveSkill, skillRef, type SkillCatalog } from "../skills.js";
 import type { Tool } from "./tool.js";
 
 const schema = z.object({
@@ -14,6 +14,11 @@ export function createSkillTool(catalog: SkillCatalog): Tool<typeof schema> {
     description: "Load a skill, read one of its bundled text resources, or browse the catalog.",
     inputSchema: schema,
     capabilities: ["read"],
+    actionOf({ name, file }) {
+      if (name === undefined) return { kind: "skill.read" };
+      const skill = resolveSkill(catalog, name);
+      return { kind: "skill.read", ref: skillRef(skill, catalog), ...(file === undefined ? {} : { file }) };
+    },
     summarize({ name, file }) {
       return name === undefined ? "List skills" : "Load " + name + (file === undefined ? "" : "/" + file);
     },
@@ -21,7 +26,12 @@ export function createSkillTool(catalog: SkillCatalog): Tool<typeof schema> {
       if (name === undefined) {
         if (file !== undefined) throw new Error("Provide the skill name when reading a resource.");
         const page = Array.from(catalog.skills.values()).slice(offset, offset + 10)
-          .map(({ name, description }) => ({ name, description }));
+          .map((skill) => ({
+            name: skillRef(skill, catalog),
+            description: skill.description,
+            scope: skill.scope,
+            source: skill.source,
+          }));
         const next = offset + page.length;
         return { content: JSON.stringify({ skills: page, nextOffset: next < catalog.skills.size ? next : null }) };
       }

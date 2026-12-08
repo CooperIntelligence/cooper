@@ -33,9 +33,14 @@ const settingsSchema = z.object({
   model: z.string().trim().min(1).optional(),
   baseURL: z.string().trim().min(1).optional(),
   apiKey: z.string().trim().min(1).optional(),
+  /** Model that answers Auto's approvals; defaults to `model`. */
+  reviewModel: z.string().trim().min(1).optional(),
   maxOutputTokens: z.number().int().positive().optional(),
   showReasoning: z.boolean().optional(),
-  mode: z.enum(["plan", "ask"]).optional(),
+  mode: z.enum(["plan", "ask", "acceptEdits"]).optional(),
+  // Validated by @cooper/core when the effective rules are loaded, so the
+  // permission error names the rule path instead of "invalid settings".
+  permissions: z.array(z.unknown()).optional(),
   linuxNetworkWorkspaces: z.array(z.string().startsWith("/")).optional(),
   shell: z.object({
     kind: z.enum(commandShellKinds),
@@ -59,9 +64,11 @@ const KNOWN_SHAPE: Record<string, string[] | true> = {
   model: true,
   baseURL: true,
   apiKey: true,
+  reviewModel: true,
   maxOutputTokens: true,
   showReasoning: true,
   mode: true,
+  permissions: true,
   linuxNetworkWorkspaces: true,
   shell: ["kind", "executable"],
   context: ["window", "reserveOutputTokens", "compact", "summaryModel"],

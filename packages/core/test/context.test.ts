@@ -4,6 +4,7 @@ import type {
   ChatRequest,
   Provider,
   ProviderEvent,
+  TokenUsage,
 } from "../src/provider/types.js";
 import { estimateConversationTokens } from "../src/context/estimator.js";
 import {
@@ -21,7 +22,7 @@ import { groupMessages } from "../src/context/groups.js";
 class ScriptedProvider implements Provider {
   readonly requests: ChatRequest[] = [];
 
-  constructor(private readonly text: string) {}
+  constructor(private readonly text: string, private readonly usage?: TokenUsage) {}
 
   async *stream(request: ChatRequest): AsyncIterable<ProviderEvent> {
     this.requests.push(request);
@@ -30,6 +31,7 @@ class ScriptedProvider implements Provider {
       type: "done",
       message: { content: this.text, toolCalls: [] },
       finishReason: "stop",
+      ...(this.usage === undefined ? {} : { usage: this.usage }),
     };
   }
 }
@@ -167,7 +169,11 @@ describe("prepareContext", () => {
 
   it("summarizes the prefix and keeps the recent tail", async () => {
     const messages = chatHistory(40, 2000);
-    const provider = new ScriptedProvider("Summary: the goal was X.");
+    const provider = new ScriptedProvider("Summary: the goal was X.", {
+      inputTokens: 7,
+      outputTokens: 3,
+      totalTokens: 10,
+    });
     const before = estimateConversationTokens(messages);
     const originalLength = messages.length;
 
@@ -183,6 +189,8 @@ describe("prepareContext", () => {
     // Long prefixes are summarized in chunks, so one summarize action can mean
     // several provider calls.
     expect(provider.requests.length).toBeGreaterThan(0);
+    expect(actions[0]?.usage?.inputTokens).toBe(7 * provider.requests.length);
+    expect(actions[0]?.usage?.outputTokens).toBe(3 * provider.requests.length);
     for (const request of provider.requests) {
       expect(request.tools).toEqual([]);
     }

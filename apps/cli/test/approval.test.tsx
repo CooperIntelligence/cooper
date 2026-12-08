@@ -45,7 +45,8 @@ it("shows the full web request and offers single approval only", async () => {
   try {
     await app.submit("Read the docs", "GET https://example.com/docs?version=22");
     expect(app.history()).toContain("y Allow once");
-    expect(app.history()).not.toContain("Allow this tool until exit");
+    expect(app.history()).toContain("a Allow for this session");
+    expect(app.history()).not.toContain("until exit");
     await app.press("n", "Denied");
   } finally {
     await app.close();
@@ -123,7 +124,7 @@ it.runIf(process.platform === "win32")("updates the typed character without repa
   }
 });
 
-it("discards an outdated approval and its pending process grant", async () => {
+it("discards an outdated approval when the file changes", async () => {
   const fixtureApp = fixture(() => [
     call("call_first", "edit", { path: "first.txt", old_string: "old", new_string: "new" }),
     call("call_second", "edit", { path: "second.txt", old_string: "old", new_string: "new" }),
@@ -135,7 +136,6 @@ it("discards an outdated approval and its pending process grant", async () => {
   fs.writeFileSync(second, "old\n");
   try {
     await submit("Edit both files", "first.txt · +1 −1");
-    await press("a", "Confirm tool permission");
     fs.writeFileSync(first, "new heading\nold at a different location\n");
     await press("y", "File changed. Review the updated preview.");
     expect(fs.readFileSync(first, "utf8")).toBe("new heading\nold at a different location\n");
@@ -165,7 +165,6 @@ it("asks again when a command's working directory changes during approval", asyn
     fs.symlinkSync(first, linked, linkType);
     await submit("Run in linked directory", "Waiting for approval · Run command");
     expect(history()).toContain("first");
-    await press("a", "Confirm tool permission");
     fs.unlinkSync(linked);
     fs.symlinkSync(second, linked, linkType);
     await press("y", "Working directory changed. Review the updated preview.");
@@ -184,31 +183,24 @@ it("asks again when a command's working directory changes during approval", asyn
   }
 });
 
-it("retains tool grants on reload and revokes only the command grant when the shell changes", async () => {
-  const fixtureApp = fixture((prompt) => [prompt.startsWith("write")
-    ? call(prompt, "write", { path: `${prompt}.txt`, content: "written\n" })
-    : call(prompt, prompt === "command-second" ? "shell" : "run_command", {
-      command: "echo cooper-approval", description: "Check shell output after approval.",
-    })]);
-  const { root, press, submit, writeConfig } = fixtureApp;
+it("asks again after a reload because a command approval is never a standing grant", async () => {
+  const fixtureApp = fixture((prompt) => [call(prompt, prompt === "command-second" ? "shell" : "run_command", {
+    command: "echo cooper-approval", description: "Check shell output after approval.",
+  })]);
+  const { press, submit, writeConfig, history } = fixtureApp;
   try {
-    await submit("write-first", "Waiting for approval · Create file");
-    await press("a", "Confirm tool permission");
-    await press("y", "Finished write-first");
     await submit("command-first", "Waiting for approval · Run command");
-    await press("a", "Confirm tool permission");
     await press("y", "Finished command-first");
     await submit("/clear", "COOPER");
     await submit("/reload", "Configuration reloaded");
-    await submit("command-second", "Finished command-second");
-    expect(fixtureApp.history()).toContain("process grant");
+    await submit("command-second", "Waiting for approval · Run command");
+    expect(history()).not.toContain("Allowed until exit");
+    await press("n", "Finished command-second");
 
     writeConfig({ shell: { kind: process.platform === "win32" ? "cmd" : "sh" } });
     await submit("/reload", "Configuration reloaded");
     await submit("command-third", "Waiting for approval · Run command");
     await press("n", "Finished command-third");
-    await submit("write-second", "Finished write-second");
-    expect(fs.readFileSync(path.join(root, "write-second.txt"), "utf8")).toBe("written\n");
   } finally {
     await fixtureApp.close();
   }
@@ -224,7 +216,6 @@ it("shows a long command through its redirection at the end", async () => {
     expect(fixtureApp.history()).toContain(`Purpose: ${description}`);
     await fixtureApp.press("\x1b[C", "Page 2/3");
     await fixtureApp.press("\x1b[C", "echo tail | more > result.txt");
-    await fixtureApp.press("a", "Confirm tool permission");
     await fixtureApp.press("n", "Finished Long command");
     expect(fs.existsSync(path.join(fixtureApp.root, "result.txt"))).toBe(false);
   } finally {
