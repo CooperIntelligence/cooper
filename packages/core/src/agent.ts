@@ -87,6 +87,8 @@ export type AgentEvent =
     }
   | { type: "tool-start"; call: ToolCall; summary: string; actionKind?: Action["kind"]; mutable?: boolean }
   | { type: "tool-approval"; call: ToolCall; summary: string; outcome: ApprovalOutcome; review?: AskReview }
+  /** One resolver call that actually ran; emitted for every reviewer attempt. */
+  | { type: "review-completed"; call: ToolCall; toolName: string; review: AskReview }
   | {
       type: "tool-end";
       call: ToolCall;
@@ -230,11 +232,12 @@ async function requestToolApproval(
   context: ToolContext,
   resolve?: (request: ApprovalRequest) => Promise<AskReview>,
 ): Promise<
-  | { outcome: ApprovalOutcome; preview?: ToolPreview; review?: AskReview }
-  | { error: string; denied?: boolean }
+  | { outcome: ApprovalOutcome; preview?: ToolPreview; review?: AskReview; reviews?: AskReview[] }
+  | { error: string; denied?: boolean; reviews?: AskReview[] }
 > {
   let previewChanged = false;
   let reviewerPreviewRejections = 0;
+  const reviews: AskReview[] = [];
   for (;;) {
     let preview: ToolPreview | undefined;
     try {
@@ -253,6 +256,7 @@ async function requestToolApproval(
         context.signal?.throwIfAborted();
         review = { decision: "deny", reason: "The automatic reviewer failed." };
       }
+      reviews.push(review);
       context.signal?.throwIfAborted();
       if (review.decision === "allow") {
         // The reviewer approved the preview it was shown. If the file or
@@ -263,7 +267,7 @@ async function requestToolApproval(
           !preview.revalidate || await preview.revalidate()
         ) {
           context.signal?.throwIfAborted();
-          return { outcome: "allow", preview, review };
+          return { outcome: "allow", preview, review, reviews };
         }
         context.signal?.throwIfAborted();
         reviewerPreviewRejections += 1;
@@ -271,6 +275,7 @@ async function requestToolApproval(
           return {
             outcome: "deny",
             review: { decision: "deny", reason: "The preview kept changing during review." },
+            reviews,
           };
         }
         previewChanged = true;
@@ -281,7 +286,7 @@ async function requestToolApproval(
       const denial: AskReview = review.decision === "deny"
         ? review
         : { decision: "deny", reason: review.reason };
-      return { outcome: "deny", review: denial };
+      return { outcome: "deny", review: denial, reviews };
     }
 
     let outcome: ApprovalOutcome;
@@ -664,6 +669,11 @@ export async function* runAgent(
                 result = { content: `Error: ${response.error}`, isError: true };
               } else {
                 approvedPreview = response.preview;
+                for (const review of response.reviews ?? []) {
+                  if (review.call !== undefined) {
+                    yield { type: "review-completed", call, toolName: tool.name, review };
+                  }
+                }
                 if (response.outcome === "allow-session") {
                   options.grants?.grant(action);
                 } else if (response.outcome !== "allow") {

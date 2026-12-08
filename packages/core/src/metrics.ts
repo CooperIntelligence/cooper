@@ -1,5 +1,5 @@
 import type { AgentEvent } from "./agent.js";
-import type { ApprovalOutcome } from "./permission/ask.js";
+import type { ApprovalOutcome, AskVerdict } from "./permission/ask.js";
 import type { ActionKind } from "./permission/action.js";
 import {
   inputTokenCount,
@@ -67,6 +67,29 @@ export type RunMetricsCompaction = {
   tokens?: RunMetricsTokens;
 };
 
+/** One Auto-mode reviewer call. `decision` is the raw verdict, before `ask`→deny. */
+export type RunMetricsReview = {
+  at: string;
+  callId: string;
+  name: string;
+  model: string;
+  decision: AskVerdict;
+  durationMs: number;
+  usage?: TokenUsage;
+  tokens?: RunMetricsTokens;
+};
+
+export type RunMetricsReviewer = {
+  calls: number;
+  allow: number;
+  deny: number;
+  ask: number;
+  /** Calls whose provider reported usage; `tokens` only sums those. */
+  usageCalls: number;
+  durationMs: number;
+  tokens: RunMetricsTokens;
+};
+
 export type RunMetricsToolBreakdown = {
   name: string;
   calls: number;
@@ -80,12 +103,14 @@ export type RunMetricsTiming = {
   ttftMs: number;
   /** Number of requests that reported a first token. */
   ttftSamples: number;
-  /** Sum of request wall times (including retries that completed). */
+  /** Main-request wall times plus reviewer call wall times. */
   modelMs: number;
   /** Sum of executed tool wall times; denied calls are excluded. */
   toolMs: number;
   /** Sum of time spent waiting for a human or reviewer decision. */
   approvalWaitMs: number;
+  /** Subset of `modelMs` and `approvalWaitMs` spent inside reviewer calls. */
+  reviewerMs: number;
   /** Run wall clock; includes scheduler, approval, and retry waits. */
   wallMs: number;
   /** outputTokens / modelMs. Null when no model time was measured. */
@@ -118,6 +143,7 @@ export type RunMetricsSummary = {
   toolDenied: number;
   approvals: number;
   compactions: number;
+  reviewer: RunMetricsReviewer;
   tokens: RunMetricsTokens;
   cacheHitRate: number | null;
   timing: RunMetricsTiming;
@@ -125,6 +151,7 @@ export type RunMetricsSummary = {
   requestDetails: RunMetricsRequest[];
   toolDetails: RunMetricsTool[];
   compactionDetails: RunMetricsCompaction[];
+  reviewDetails: RunMetricsReview[];
 };
 
 type RunMetricsBase = {
@@ -191,6 +218,17 @@ export type ApprovalCompletedRecord = RunMetricsBase & {
   reviewReason: string | null;
 };
 
+export type ReviewerCompletedRecord = RunMetricsBase & {
+  type: "reviewer.completed";
+  callId: string;
+  name: string;
+  model: string;
+  decision: AskVerdict;
+  durationMs: number;
+  usage?: TokenUsage;
+  tokens?: RunMetricsTokens;
+};
+
 export type ToolCompletedRecord = RunMetricsBase & {
   type: "tool.completed";
   callId: string;
@@ -222,6 +260,7 @@ export type RunMetricsRecord =
   | RequestCompletedRecord
   | ToolStartedRecord
   | ApprovalCompletedRecord
+  | ReviewerCompletedRecord
   | ToolCompletedRecord
   | ContextCompactedRecord
   | RunMetricsSummary;
@@ -304,8 +343,10 @@ export class RunMetricsCollector {
   private readonly requests: RunMetricsRequest[] = [];
   private readonly tools: RunMetricsTool[] = [];
   private readonly compactions: RunMetricsCompaction[] = [];
+  private readonly reviews: RunMetricsReview[] = [];
   private readonly approvalOutcomes = new Map<string, ApprovalOutcome>();
   private readonly toolAggregates = new Map<string, RunMetricsToolBreakdown>();
+  private readonly reviewerTokens = zeroTokens();
   private turns = 0;
   private modelAttempts = 0;
   private requestCount = 0;
@@ -314,11 +355,17 @@ export class RunMetricsCollector {
   private toolDenied = 0;
   private approvalCount = 0;
   private compactionCount = 0;
+  private reviewerCalls = 0;
+  private reviewerAllow = 0;
+  private reviewerDeny = 0;
+  private reviewerAsk = 0;
+  private reviewerUsageCalls = 0;
   private ttftMs = 0;
   private ttftSamples = 0;
   private modelMs = 0;
   private toolMs = 0;
   private approvalWaitMs = 0;
+  private reviewerMs = 0;
   private endedAtMs: number | null = null;
   private status: RunMetricsStatus = "completed";
   private reason: string | null = null;
@@ -459,6 +506,38 @@ export class RunMetricsCollector {
           reviewReason: event.review?.reason ?? null,
         };
 
+      case "review-completed": {
+        const call = event.review.call;
+        if (call === undefined) return null;
+        this.reviewerCalls += 1;
+        if (event.review.decision === "allow") this.reviewerAllow += 1;
+        else if (event.review.decision === "deny") this.reviewerDeny += 1;
+        else this.reviewerAsk += 1;
+        const durationMs = Number.isFinite(call.durationMs) ? Math.max(0, call.durationMs) : 0;
+        this.reviewerMs += durationMs;
+        // Reviewer calls are model calls too: they belong in the model-time
+        // denominator even though they are not main-loop `requests`.
+        this.modelMs += durationMs;
+        const tokens = call.usage === undefined ? undefined : tokenCounts(call.usage);
+        if (tokens !== undefined) {
+          this.reviewerUsageCalls += 1;
+          addTokens(this.reviewerTokens, tokens);
+          addTokens(this.tokens, tokens);
+        }
+        const review: RunMetricsReview = {
+          at: this.at(),
+          callId: event.call.id,
+          name: event.toolName,
+          model: call.model,
+          decision: event.review.decision,
+          durationMs,
+          ...(call.usage === undefined ? {} : { usage: call.usage }),
+          ...(tokens === undefined ? {} : { tokens }),
+        };
+        this.reviews.push(review);
+        return { ...this.base(), type: "reviewer.completed", ...review };
+      }
+
       case "tool-end": {
         this.toolCallCount += 1;
         const status: RunMetricsToolStatus = event.denied
@@ -583,6 +662,15 @@ export class RunMetricsCollector {
       toolDenied: this.toolDenied,
       approvals: this.approvalCount,
       compactions: this.compactionCount,
+      reviewer: {
+        calls: this.reviewerCalls,
+        allow: this.reviewerAllow,
+        deny: this.reviewerDeny,
+        ask: this.reviewerAsk,
+        usageCalls: this.reviewerUsageCalls,
+        durationMs: this.reviewerMs,
+        tokens: { ...this.reviewerTokens },
+      },
       tokens: { ...this.tokens },
       cacheHitRate,
       timing: {
@@ -591,6 +679,7 @@ export class RunMetricsCollector {
         modelMs: this.modelMs,
         toolMs: this.toolMs,
         approvalWaitMs: this.approvalWaitMs,
+        reviewerMs: this.reviewerMs,
         wallMs,
         outputTokensPerSecond:
           this.modelMs > 0 ? this.tokens.outputTokens / (this.modelMs / 1_000) : null,
@@ -600,6 +689,7 @@ export class RunMetricsCollector {
       requestDetails: [...this.requests],
       toolDetails: [...this.tools],
       compactionDetails: [...this.compactions],
+      reviewDetails: [...this.reviews],
     };
   }
 }

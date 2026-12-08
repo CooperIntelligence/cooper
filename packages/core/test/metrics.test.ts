@@ -172,4 +172,85 @@ describe("RunMetricsCollector", () => {
     expect(summary.timing.toolMs).toBe(0);
     expect(summary.exitCode).toBe(2);
   });
+
+  it("bills Auto reviewer calls in the run total and as a separate breakdown", () => {
+    let now = 1_000;
+    const collector = new RunMetricsCollector({
+      runId: "run-4",
+      model: "test-model",
+      mode: "auto",
+      startedAt: new Date(0),
+      now: () => now,
+    });
+    collector.record({ type: "turn-start", turn: 1 });
+    now = 1_100;
+    collector.record({
+      type: "review-completed",
+      call: { id: "call-1", name: "shell", arguments: "{}" },
+      toolName: "shell",
+      review: {
+        decision: "allow",
+        reason: "routine",
+        call: {
+          model: "review-model",
+          durationMs: 400,
+          usage: {
+            inputTokens: 40,
+            cacheReadTokens: 10,
+            outputTokens: 5,
+            totalTokens: 55,
+          },
+        },
+      },
+    });
+    now = 1_200;
+    collector.record({
+      type: "tool-end",
+      call: { id: "call-1", name: "shell", arguments: "{}" },
+      summary: "run git status",
+      result: { content: "clean" },
+      isError: false,
+      denied: false,
+      durationMs: 50,
+      actionKind: "exec",
+      mutable: true,
+      approvalWaitMs: 400,
+    });
+
+    const summary = collector.finish("completed", null, 0, 2_000);
+    expect(summary.reviewer).toEqual({
+      calls: 1,
+      allow: 1,
+      deny: 0,
+      ask: 0,
+      usageCalls: 1,
+      durationMs: 400,
+      tokens: {
+        inputTokens: 40,
+        cacheReadTokens: 10,
+        cacheWriteTokens: 0,
+        outputTokens: 5,
+        reasoningTokens: 0,
+        promptTokens: 50,
+        totalTokens: 55,
+      },
+    });
+    expect(summary.tokens).toMatchObject({
+      inputTokens: 40,
+      cacheReadTokens: 10,
+      outputTokens: 5,
+      promptTokens: 50,
+      totalTokens: 55,
+    });
+    expect(summary.reviewDetails[0]).toMatchObject({
+      callId: "call-1",
+      name: "shell",
+      model: "review-model",
+      decision: "allow",
+      durationMs: 400,
+    });
+    expect(summary.timing.reviewerMs).toBe(400);
+    expect(summary.timing.modelMs).toBe(400);
+    expect(summary.timing.approvalWaitMs).toBe(400);
+  });
 });

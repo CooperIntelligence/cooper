@@ -243,6 +243,13 @@ export function formatRunMetrics(metrics: RunMetricsSummary | null): string {
     `Tools ${metrics.toolCalls} calls · ${metrics.toolErrors} errors · ${metrics.toolDenied} denied · ` +
       `${metrics.approvals} approvals · ${metrics.compactions} compactions`,
   ];
+  if (metrics.reviewer.calls > 0) {
+    lines.push(
+      `Reviewer: ${metrics.reviewer.calls} calls · ${metrics.reviewer.allow} allow · ` +
+        `${metrics.reviewer.deny} deny · ${metrics.reviewer.ask} ask · ` +
+        `${compactMs(metrics.reviewer.durationMs)} · ${compactCount(metrics.reviewer.tokens.totalTokens)} tokens`,
+    );
+  }
   for (const tool of metrics.toolBreakdown.slice(0, 5)) {
     lines.push(
       `  ${tool.name}: ${tool.calls} calls · ${tool.errors} errors · ${tool.denied} denied · ${compactMs(tool.durationMs)}`,

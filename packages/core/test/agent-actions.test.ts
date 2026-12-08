@@ -338,12 +338,22 @@ function previewWriteTool(
 describe("ask resolver", () => {
   it("lets the reviewer allow without prompting the user", async () => {
     const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "deny");
-    const resolveAsk = vi.fn<AskResolver>(async () => ({ decision: "allow", reason: "routine status check" }));
+    const resolveAsk = vi.fn<AskResolver>(async () => ({
+      decision: "allow",
+      reason: "routine status check",
+      call: { model: "review-model", durationMs: 120 },
+    }));
     const events = await run(gitTool, {}, "auto", approve, undefined, undefined, resolveAsk);
     expect(resolveAsk).toHaveBeenCalledTimes(1);
     expect(approve).not.toHaveBeenCalled();
     expect(toolEnd(events).denied).toBe(false);
     expect(toolEnd(events).result.content).toBe("clean");
+    const reviews = events.filter((event) => event.type === "review-completed");
+    expect(reviews).toHaveLength(1);
+    expect(reviews[0]).toMatchObject({
+      toolName: "fake_git",
+      review: { decision: "allow", call: { model: "review-model" } },
+    });
   });
 
   it("re-reviews when the preview changed after the reviewer allowed it", async () => {
@@ -371,7 +381,11 @@ describe("ask resolver", () => {
   it("denies when the preview keeps changing during review", async () => {
     const revalidate = vi.fn(async () => false);
     const execute = vi.fn(async () => ({ content: "written" }));
-    const resolveAsk = vi.fn<AskResolver>(async () => ({ decision: "allow", reason: "small file" }));
+    const resolveAsk = vi.fn<AskResolver>(async () => ({
+      decision: "allow",
+      reason: "small file",
+      call: { model: "review-model", durationMs: 10 },
+    }));
     const events = await run(
       previewWriteTool(revalidate, execute),
       { path: "probe.txt" },
@@ -386,6 +400,7 @@ describe("ask resolver", () => {
     expect(execute).not.toHaveBeenCalled();
     expect(toolEnd(events).denied).toBe(true);
     expect(toolEnd(events).result.content).toContain("kept changing");
+    expect(events.filter((event) => event.type === "review-completed")).toHaveLength(3);
   });
 
   it("lets the reviewer deny without prompting the user", async () => {

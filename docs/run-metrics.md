@@ -45,6 +45,7 @@ turn.started
 request.started          # 每个 attempt 一条
 request.completed        # 只有成功的 attempt 一条
 tool.started             # 按需
+reviewer.completed       # 按需；Auto 的每次 reviewer 调用
 approval.completed       # 按需；只记录结果，不记录授权
 tool.completed
 context.compacted        # 按需
@@ -52,7 +53,7 @@ context.compacted        # 按需
 run.finished
 ```
 
-`request.retry` 出现在可重试的失败之后、下一次 `request.started` 之前。`context.compacted` 是独立事务，不计入 `request` 或 `tool`。
+`request.retry` 出现在可重试的失败之后、下一次 `request.started` 之前。`context.compacted` 是独立事务，不计入 `request` 或 `tool`。`reviewer.completed` 是审批等待期间发生的模型调用，独立记录，不计入 `requests`。
 
 ## 字段语义
 
@@ -125,6 +126,8 @@ cacheHitRate = cacheReadTokens / promptTokens
 - `reasoningTokens` 已包含在 `outputTokens` 中，**不能再次相加**。
 - `cacheHitRate` 在 `promptTokens === 0` 时为 `null`。
 
+`run.finished.tokens` 是整次 run 的模型用量：主循环请求、compaction 摘要和 Auto reviewer 调用都计入；`requestDetails` 仍只列主循环请求，reviewer 的逐条明细在 `reviewDetails`。
+
 ### 失败与重试
 
 - `modelAttempts`：实际发起的模型 attempt 总数。
@@ -138,9 +141,10 @@ cacheHitRate = cacheReadTokens / promptTokens
 | --- | --- |
 | `timing.ttftMs` | 各请求首 token 延迟之和 |
 | `timing.ttftSamples` | 报告了首 token 的请求数 |
-| `timing.modelMs` | 成功请求从发出到完成的墙钟时间之和 |
+| `timing.modelMs` | 主循环成功请求与 reviewer 调用从发出到完成的墙钟时间之和 |
 | `timing.toolMs` | 已执行工具的耗时之和；被拒绝的调用不计入 |
 | `timing.approvalWaitMs` | 等待人或 reviewer 决策的时间之和 |
+| `timing.reviewerMs` | 其中花在 reviewer 模型调用上的时间；同时是 `modelMs` 的子集 |
 | `timing.wallMs` | 整个 run 的墙钟时间，包含调度、审批与重试等待 |
 | `timing.outputTokensPerSecond` | `outputTokens / (modelMs / 1000)`，没有模型时间时为 `null` |
 
@@ -160,6 +164,18 @@ cacheHitRate = cacheReadTokens / promptTokens
 
 `approval.completed` 只记录决策结果与 reviewer 理由摘要；session grant 本身仍然只存在于内存中，不写入账本，也不参与恢复。
 
+### Auto reviewer
+
+`reviewer.completed` 每次 reviewer 模型调用一条，包括预览变化后的重审。字段：
+
+- `callId`、`name`：被审的工具调用与工具名；
+- `decision`：reviewer 的原始结论 `allow` / `deny` / `ask`；
+- `model`、`durationMs`、`usage`、`tokens`：这次 review 调用的模型与用量。
+
+`run.finished.reviewer` 汇总 `calls`、`allow`、`deny`、`ask`、`usageCalls`、`durationMs`、`tokens`；`reviewDetails` 逐条列出。`decision=ask` 是 reviewer 的“无法判断”，执行层仍按 `deny` 处理，`reviewer.ask` 单独计数。
+
+reviewer 的 token 计入 `run.finished.tokens`，reviewer 的耗时计入 `timing.modelMs`；`timing.reviewerMs` 是 `modelMs` 和 `approvalWaitMs` 的子集，不要再次相加。`requests`、`modelAttempts` 和 `requestDetails` 仍只覆盖主循环，因此 `requests` 可能小于实际模型调用数。
+
 ### 压缩
 
 `context.compacted` 记录 `action`、`before`、`after`、`saved`。摘要调用成功且形成压缩动作时，`usage` 与 `tokens` 会附在该记录上，并计入 `run.finished.tokens`；摘要失败或被回滚时不会伪造 usage。`requestDetails` 仍只列普通模型轮次，因此 `requests` 可能小于实际发生的摘要调用数。
@@ -173,6 +189,7 @@ status, reason, exitCode
 turns, modelAttempts, requests, retries
 toolCalls, toolErrors, toolDenied, approvals, compactions
 tokens, cacheHitRate, timing
+reviewer, reviewDetails
 toolBreakdown, requestDetails, toolDetails, compactionDetails
 ```
 

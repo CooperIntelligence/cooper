@@ -1,3 +1,4 @@
+import type { TokenUsage } from "../provider/types.js";
 import type { ToolPreview, ToolContext } from "../tools/tool.js";
 import type { Message } from "../types.js";
 import type { Action } from "./action.js";
@@ -7,9 +8,21 @@ export type AskVerdict = "allow" | "deny" | "ask";
 /** What the approval surface may answer. */
 export type ApprovalOutcome = "allow" | "allow-session" | "deny";
 
+/**
+ * Accounting for one resolver call. The verdict is the decision; this is what
+ * the ledger needs to bill the model call that produced it.
+ */
+export type ReviewCall = {
+  model: string;
+  durationMs: number;
+  usage?: TokenUsage;
+};
+
 export type AskReview = {
   decision: AskVerdict;
   reason: string;
+  /** Present when a model call actually produced this verdict. */
+  call?: ReviewCall;
 };
 
 /**

@@ -79,6 +79,11 @@
       "type": "array",
       "items": { "$ref": "#/$defs/compaction" }
     },
+    "reviewer": { "$ref": "#/$defs/reviewer" },
+    "reviewDetails": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/review" }
+    },
     "answer": {
       "type": "string",
       "description": "Present on the stdout result; never written to the JSONL ledger."
@@ -125,6 +130,7 @@
         "modelMs": { "type": "number", "minimum": 0 },
         "toolMs": { "type": "number", "minimum": 0 },
         "approvalWaitMs": { "type": "number", "minimum": 0 },
+        "reviewerMs": { "type": "number", "minimum": 0 },
         "wallMs": { "type": "number", "minimum": 0 },
         "outputTokensPerSecond": { "type": ["number", "null"], "minimum": 0 }
       },
@@ -198,6 +204,35 @@
         "after": { "type": "integer", "minimum": 0 },
         "saved": { "type": "integer", "minimum": 0 },
         "usage": { "type": "object" },
+        "tokens": { "$ref": "#/$defs/tokens" }
+      },
+      "additionalProperties": false
+    },
+    "review": {
+      "type": "object",
+      "required": ["at", "callId", "name", "model", "decision", "durationMs"],
+      "properties": {
+        "at": { "type": "string", "format": "date-time" },
+        "callId": { "type": "string" },
+        "name": { "type": "string" },
+        "model": { "type": "string" },
+        "decision": { "enum": ["allow", "deny", "ask"] },
+        "durationMs": { "type": "number", "minimum": 0 },
+        "usage": { "type": "object" },
+        "tokens": { "$ref": "#/$defs/tokens" }
+      },
+      "additionalProperties": false
+    },
+    "reviewer": {
+      "type": "object",
+      "required": ["calls", "allow", "deny", "ask", "usageCalls", "durationMs", "tokens"],
+      "properties": {
+        "calls": { "type": "integer", "minimum": 0 },
+        "allow": { "type": "integer", "minimum": 0 },
+        "deny": { "type": "integer", "minimum": 0 },
+        "ask": { "type": "integer", "minimum": 0 },
+        "usageCalls": { "type": "integer", "minimum": 0 },
+        "durationMs": { "type": "number", "minimum": 0 },
         "tokens": { "$ref": "#/$defs/tokens" }
       },
       "additionalProperties": false

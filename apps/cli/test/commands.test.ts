@@ -358,6 +358,34 @@ describe("formatRunMetrics", () => {
     expect(text).toContain("Tools 0 calls");
   });
 
+  it("shows Auto reviewer calls separately", () => {
+    const collector = new RunMetricsCollector({
+      runId: "run-reviewer",
+      model: "test-model",
+      mode: "auto",
+      startedAt: new Date(0),
+      now: () => 1_000,
+    });
+    collector.record({
+      type: "review-completed",
+      call: { id: "call-1", name: "shell", arguments: "{}" },
+      toolName: "shell",
+      review: {
+        decision: "ask",
+        reason: "uncertain",
+        call: {
+          model: "review-model",
+          durationMs: 350,
+          usage: { inputTokens: 90, outputTokens: 10, totalTokens: 100 },
+        },
+      },
+    });
+    const text = formatRunMetrics(collector.finish("completed", null, 0, 1_000));
+    expect(text).toContain("Reviewer: 1 calls");
+    expect(text).toContain("1 ask");
+    expect(text).toContain("100 tokens");
+  });
+
   it("has an explicit empty state", () => {
     expect(formatRunMetrics(null)).toBe("No run metrics in this process yet.");
   });

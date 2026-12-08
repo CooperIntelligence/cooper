@@ -1,6 +1,6 @@
 import { z } from "zod";
-import type { AskResolver, AskResolverInput } from "./permission/ask.js";
-import type { Provider } from "./provider/types.js";
+import type { AskResolver, AskResolverInput, AskReview } from "./permission/ask.js";
+import type { Provider, TokenUsage } from "./provider/types.js";
 import type { Message } from "./types.js";
 
 const verdictSchema = z.strictObject({
@@ -145,8 +145,24 @@ export function createAutoReviewer(
   return async (input) => {
     const evidence = buildEvidence(input, boundary);
     if (evidence.length > MAX_EVIDENCE_CHARS) {
-      return { decision: "deny", reason: "The evidence for this action is too large to review." };
+      // No provider call happened, but the review did: count it, with no usage.
+      return {
+        decision: "deny",
+        reason: "The evidence for this action is too large to review.",
+        call: { model, durationMs: 0 },
+      };
     }
+
+    const startedAt = Date.now();
+    let usage: TokenUsage | undefined;
+    const finish = (review: AskReview): AskReview => ({
+      ...review,
+      call: {
+        model,
+        durationMs: Math.max(0, Date.now() - startedAt),
+        ...(usage === undefined ? {} : { usage }),
+      },
+    });
 
     const deadline = AbortSignal.timeout(DEFAULT_CALL_TIMEOUT_MS);
     const signal = input.context.signal
@@ -161,19 +177,20 @@ export function createAutoReviewer(
       })) {
         signal.throwIfAborted();
         if (event.type !== "done") continue;
+        usage = event.usage;
         if (event.message.toolCalls.length ||
             ["length", "max_tokens", "incomplete"].includes(event.finishReason ?? "")) {
-          return { decision: "ask", reason: "The reviewer returned an incomplete answer." };
+          return finish({ decision: "ask", reason: "The reviewer returned an incomplete answer." });
         }
         const content = event.message.content.trim();
         if (content.length > 1_024) {
-          return { decision: "ask", reason: "The reviewer answer is too long." };
+          return finish({ decision: "ask", reason: "The reviewer answer is too long." });
         }
-        return verdictSchema.parse(JSON.parse(content));
+        return finish(verdictSchema.parse(JSON.parse(content)));
       }
     } catch {
       input.context.signal?.throwIfAborted();
     }
-    return { decision: "ask", reason: "The reviewer did not return a verdict." };
+    return finish({ decision: "ask", reason: "The reviewer did not return a verdict." });
   };
 }

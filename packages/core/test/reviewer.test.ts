@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { AskResolverInput } from "../src/permission/ask.js";
 import { execAction, fileAction, mcpAction, netAction, type Action } from "../src/permission/action.js";
-import type { ChatRequest, Provider } from "../src/provider/types.js";
+import type { ChatRequest, Provider, TokenUsage } from "../src/provider/types.js";
 import { createAutoReviewer } from "../src/reviewer.js";
 
 const boundary = { workspace: "/ws", network: false, isolation: "none" };
 
-function providerReturning(content: string, requests: ChatRequest[] = []): Provider {
+function providerReturning(content: string, requests: ChatRequest[] = [], usage?: TokenUsage): Provider {
   return {
     async *stream(request) {
       requests.push(request);
@@ -14,6 +14,7 @@ function providerReturning(content: string, requests: ChatRequest[] = []): Provi
         type: "done",
         finishReason: "stop",
         message: { content, toolCalls: [] },
+        ...(usage === undefined ? {} : { usage }),
       };
     },
   };
@@ -39,12 +40,31 @@ describe("createAutoReviewer", () => {
     const requests: ChatRequest[] = [];
     const reviewer = createAutoReviewer(providerReturning('{"decision":"allow","reason":"routine"}', requests), "review-model", boundary);
     const review = await reviewer(input(exec));
-    expect(review).toEqual({ decision: "allow", reason: "routine" });
+    expect(review).toMatchObject({ decision: "allow", reason: "routine" });
     expect(requests).toHaveLength(1);
     expect(requests[0]?.model).toBe("review-model");
     const evidence = requests[0]?.messages[1]?.content ?? "";
     expect(evidence).toContain("git status");
     expect(evidence).toContain('"isolation":"none"');
+  });
+
+  it("records the review call's model, duration and usage", async () => {
+    const reviewer = createAutoReviewer(
+      providerReturning('{"decision":"allow","reason":"routine"}', [], {
+        inputTokens: 40,
+        cacheReadTokens: 10,
+        outputTokens: 5,
+        totalTokens: 55,
+      }),
+      "review-model",
+      boundary,
+    );
+    const review = await reviewer(input(exec));
+    expect(review.call).toMatchObject({
+      model: "review-model",
+      usage: { inputTokens: 40, cacheReadTokens: 10, outputTokens: 5, totalTokens: 55 },
+    });
+    expect(review.call?.durationMs).toBeGreaterThanOrEqual(0);
   });
 
   it("reviews a web request by URL and host", async () => {
@@ -64,7 +84,7 @@ describe("createAutoReviewer", () => {
       input: { title: "bug" },
       summary: "MCP github · create_issue",
     }));
-    expect(review).toEqual({ decision: "deny", reason: "external write" });
+    expect(review).toMatchObject({ decision: "deny", reason: "external write" });
     const evidence = requests[0]?.messages[1]?.content ?? "";
     expect(evidence).toContain("github");
     expect(evidence).toContain("create_issue");
@@ -116,6 +136,9 @@ describe("createAutoReviewer", () => {
       },
     };
     const reviewer = createAutoReviewer(failing, "m", boundary);
-    expect((await reviewer(input(exec))).decision).toBe("ask");
+    const review = await reviewer(input(exec));
+    expect(review.decision).toBe("ask");
+    expect(review.call?.model).toBe("m");
+    expect(review.call?.usage).toBeUndefined();
   });
 });
