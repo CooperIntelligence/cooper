@@ -64,6 +64,7 @@ Claude Code 的实际做法（拆包核对过 0.2.x、1.0.x、2.1.322 三个阶�
 
 ### 发布流程
 
+- npm 发布包由 Linux x64 构建任务生成，构建完成的沙箱助手随包进入 `dist/sandbox/linux-x64/`。CI 安装该包验证 Linux 沙箱，再用同一个包验证 Windows CLI。发布时使用这个 `package-npm` 产物，单独在 Windows 执行 `npm pack` 会漏掉 Linux 助手。
 - **首发手动**：`npm login`（发布账号）→ `npm pack --dry-run` 检查内容 →
   `AUTHORIZED=true npm publish --access public`（tag 按纪律显式指定）→
   全局安装冒烟。先验证整条链路。
