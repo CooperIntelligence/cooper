@@ -124,6 +124,33 @@ it.runIf(process.platform === "win32")("updates the typed character without repa
   }
 });
 
+it("wraps input at the remaining terminal columns after switching modes", async () => {
+  const app = fixture(() => []);
+  try {
+    await app.submit("/plan", "plan > Ask Cooper");
+    await app.submit("/auto", "auto > Ask Cooper");
+    await app.submit("/accept-edits", "acceptEdits > Ask Cooper");
+
+    const editInput = "b".repeat(66);
+    const editUpdate = await app.press(`${editInput}xy`, "b".repeat(50));
+    expect(editUpdate.split("\n").map((line) => line.trimEnd()).filter(Boolean)).toEqual([
+      `acceptEdits > ${editInput}`,
+      `${" ".repeat(14)}xy`,
+    ]);
+
+    await app.press("\r", "Finished");
+    await app.submit("/ask", "ask > Ask Cooper");
+    const askInput = "c".repeat(74);
+    const askUpdate = await app.press(`${askInput}yz`, "c".repeat(50));
+    expect(askUpdate.split("\n").map((line) => line.trimEnd()).filter(Boolean)).toEqual([
+      `ask > ${askInput}`,
+      `${" ".repeat(6)}yz`,
+    ]);
+  } finally {
+    await app.close();
+  }
+});
+
 it("discards an outdated approval when the file changes", async () => {
   const fixtureApp = fixture(() => [
     call("call_first", "edit", { path: "first.txt", old_string: "old", new_string: "new" }),

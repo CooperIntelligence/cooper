@@ -339,6 +339,7 @@ export function App({
   rules?: readonly Rule[];
 }) {
   const { exit } = useApp();
+  const { columns } = useWindowSize();
   const active = useRef({
     config: initialConfig,
     provider: initialProvider,
@@ -1527,6 +1528,11 @@ export function App({
   const activeIndex = Math.min(suggestionIndex, Math.max(0, matches.length - 1));
   const suggestionsVisible = !busy && !suggestionsDismissed && matches.length > 0;
   const usageWidth = Math.max(...matches.map((spec) => spec.usage.length), 1);
+  const promptPrefix = `${modeState} > `;
+  const prefixWidth = promptPrefix.length;
+  // Keep both widths integral so Yoga cannot round the input beyond the terminal edge.
+  const inlinePrompt = columns - prefixWidth >= 2;
+  const inputWidth = inlinePrompt ? columns - prefixWidth : columns;
 
   return (
     <Box flexDirection="column">
@@ -1595,31 +1601,33 @@ export function App({
                 ))}
               </Box>
             ) : null}
-            <Box>
-              <Text color={modePromptColor(modeState)}>
-                {`${modeState} > `}
-              </Text>
-              <TextInput
-                value={input}
-                onChange={(value) => {
-                  setInput(value);
-                  setSuggestionIndex(0);
-                  setSuggestionsDismissed(false);
-                }}
-                onSubmit={(value) => {
-                  // Enter runs the highlighted match when the popup is up, so
-                  // `/re` + Enter behaves like `/resume` without typing it out.
-                  if (suggestionsVisible) {
-                    const spec = matches[activeIndex];
-                    if (spec !== undefined) {
-                      void submit(completeCommand(value, spec));
-                      return;
+            <Box flexDirection={inlinePrompt ? "row" : "column"}>
+              <Box flexShrink={0} width={inlinePrompt ? prefixWidth : columns}>
+                <Text color={modePromptColor(modeState)} wrap="truncate-end">{promptPrefix}</Text>
+              </Box>
+              <Box flexShrink={0} width={inputWidth}>
+                <TextInput
+                  value={input}
+                  onChange={(value) => {
+                    setInput(value);
+                    setSuggestionIndex(0);
+                    setSuggestionsDismissed(false);
+                  }}
+                  onSubmit={(value) => {
+                    // Enter runs the highlighted match when the popup is up, so
+                    // `/re` + Enter behaves like `/resume` without typing it out.
+                    if (suggestionsVisible) {
+                      const spec = matches[activeIndex];
+                      if (spec !== undefined) {
+                        void submit(completeCommand(value, spec));
+                        return;
+                      }
                     }
-                  }
-                  void submit(value);
-                }}
-                placeholder="Ask Cooper to inspect or change the project…"
-              />
+                    void submit(value);
+                  }}
+                  placeholder="Ask Cooper to inspect or change the project…"
+                />
+              </Box>
             </Box>
           </Box>
         )}
