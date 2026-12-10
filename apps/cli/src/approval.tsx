@@ -5,6 +5,13 @@ import { buildPreviewRows, visiblePreviewText, wrapPreviewText, type PreviewRow 
 
 const colors = { add: "green", remove: "red", hunk: "cyan", context: "gray" } as const;
 
+type ApprovalOption = {
+  number: string;
+  label: string;
+  outcome?: ApprovalOutcome;
+  confirm?: boolean;
+};
+
 function describePreview(request: ApprovalRequest) {
   const { preview, summary, toolName } = request;
   if (preview?.kind === "diff") {
@@ -55,6 +62,7 @@ export function ApprovalPanel({ request, onDecision, onInterrupt }: {
   const [page, setPage] = useState(0);
   const [confirming, setConfirming] = useState(false);
   const [confirmPage, setConfirmPage] = useState(0);
+  const [selected, setSelected] = useState<number | null>(null);
   const canGrantSession = request.allowSessionGrant === true;
   const preview = useMemo(() => describePreview(request), [request]);
   const fullTarget = useMemo(() => wrapPreviewText(preview.target, width), [preview.target, width]);
@@ -70,10 +78,33 @@ export function ApprovalPanel({ request, onDecision, onInterrupt }: {
       ? [...fullTarget.map((text) => ({ text, tone: "context" as const })), ...body]
       : body;
   }, [confirming, fullTarget, preview.rows, request.toolName, width]);
-  const grantControl = canGrantSession ? " · a Allow for this session…" : "";
-  const controls = wrapPreviewText(confirming
-    ? "y Confirm · Esc Back · n Deny"
-    : `y Allow once${grantControl} · n/Esc Deny`, width);
+  const options: ApprovalOption[] = confirming
+    ? [
+        { number: "1", label: "Confirm", outcome: "allow-session" as const },
+        { number: "2", label: "Deny", outcome: "deny" as const },
+      ]
+    : canGrantSession
+      ? [
+          { number: "1", label: "Allow once", outcome: "allow" as const },
+          { number: "2", label: "Allow for this session…", confirm: true },
+          { number: "3", label: "Deny", outcome: "deny" as const },
+        ]
+      : [
+          { number: "1", label: "Allow once", outcome: "allow" as const },
+          { number: "2", label: "Deny", outcome: "deny" as const },
+        ];
+  const controls = [
+    ...options.flatMap((option, index) => wrapPreviewText(
+      `${selected === index ? "> " : "  "}${option.number} ${option.label}`,
+      width,
+    ).map((text) => ({ text, selected: selected === index }))),
+    ...wrapPreviewText(
+      confirming
+        ? "↑↓ Select · Enter Confirm (after selection) · Esc Back"
+        : "↑↓ Select · Enter Confirm (after selection) · Esc Deny",
+      width,
+    ).map((text) => ({ text, selected: false })),
+  ];
   const changed = request.previewChanged && !confirming;
   const changedTarget = request.preview?.kind === "command" ? "Working directory" : "File";
   // Borders, heading, target, page label and keys stay visible. Keep a spare
@@ -82,9 +113,20 @@ export function ApprovalPanel({ request, onDecision, onInterrupt }: {
   const pages = Math.max(1, Math.ceil(wrappedRows.length / pageSize));
   const current = Math.min(confirming ? confirmPage : page, pages - 1);
 
+  const choose = (index: number) => {
+    const option = options[index];
+    if (!option) return;
+    if (option.confirm === true) {
+      setConfirming(true);
+      setConfirmPage(0);
+      setSelected(null);
+      return;
+    }
+    if (option.outcome !== undefined) onDecision(option.outcome);
+  };
+
   useInput((input, key) => {
-    const choice = input.toLowerCase();
-    if (key.ctrl && choice === "c") {
+    if (key.ctrl && input === "c") {
       onInterrupt();
       return;
     }
@@ -94,13 +136,23 @@ export function ApprovalPanel({ request, onDecision, onInterrupt }: {
       (confirming ? setConfirmPage : setPage)(next);
     } else if (key.escape && confirming) {
       setConfirming(false);
-    } else if (key.escape || choice === "n") {
+      setSelected(null);
+    } else if (key.escape) {
       onDecision("deny");
-    } else if (choice === "y") {
-      onDecision(confirming ? "allow-session" : "allow");
-    } else if (choice === "a" && canGrantSession && !confirming) {
-      setConfirmPage(0);
-      setConfirming(true);
+    } else if (key.upArrow || key.downArrow) {
+      setSelected((currentSelection) => {
+        if (currentSelection === null) return key.upArrow ? options.length - 1 : 0;
+        const delta = key.upArrow ? -1 : 1;
+        return (currentSelection + delta + options.length) % options.length;
+      });
+    } else if (key.tab && !key.ctrl && !key.meta) {
+      setSelected((currentSelection) =>
+        currentSelection === null ? 0 : (currentSelection + 1) % options.length);
+    } else if (key.return && input.length === 1 && selected !== null) {
+      choose(selected);
+    } else if (input.length === 1 && !key.ctrl && !key.meta) {
+      const index = options.findIndex((option) => option.number === input);
+      if (index >= 0) choose(index);
     }
   });
 
@@ -117,7 +169,17 @@ export function ApprovalPanel({ request, onDecision, onInterrupt }: {
       <Text dimColor wrap="truncate-end">
         {`Page ${current + 1}/${pages}${pages > 1 ? " · ←/→ Browse" : ""}`}
       </Text>
-      {controls.map((line, index) => <Text key={index} dimColor wrap="truncate-end">{line}</Text>)}
+      {controls.map((line, index) => (
+        <Text
+          key={index}
+          color={line.selected ? "cyan" : undefined}
+          dimColor={!line.selected}
+          bold={line.selected}
+          wrap="truncate-end"
+        >
+          {line.text}
+        </Text>
+      ))}
     </Box>
   );
 }

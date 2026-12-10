@@ -56,7 +56,7 @@ import {
   type ParsedCommand,
 } from "./commands.js";
 import { ApprovalPanel } from "./approval.js";
-import { visiblePreviewText } from "./preview.js";
+import { visiblePreviewText, wrapPreviewText } from "./preview.js";
 import { createMarkdownFormatter, type MarkdownLine } from "./markdown.js";
 import type { ModeResolution } from "./args.js";
 import { linuxWorkspaceNetwork, describeModel, loadConfig, modelRequestError, modelSelectionChanged, resolveConfig, selectModelTier, type ApprovalMode, type Config } from "@cooper/host";
@@ -82,15 +82,71 @@ export const tuiRenderOptions = {
 type ModelConfirmation = { text: string; resolve: (confirmed: boolean) => void };
 
 function ModelConfirmationPanel({ confirmation }: { confirmation: ModelConfirmation }) {
+  const { columns } = useWindowSize();
+  const width = Math.max(2, columns - 4);
+  const [selected, setSelected] = useState<number | null>(null);
+  const options = [
+    { number: "1", label: "Compact and switch", value: true },
+    { number: "2", label: "Keep current session", value: false },
+  ];
+  const controls = [
+    ...options.flatMap((option, index) => wrapPreviewText(
+      `${selected === index ? "> " : "  "}${option.number} ${option.label}`,
+      width,
+    ).map((text) => ({ text, selected: selected === index }))),
+    ...wrapPreviewText("↑↓ Select · Enter Confirm (after selection) · Esc Keep current session", width)
+      .map((text) => ({ text, selected: false })),
+  ];
+  const choose = (index: number) => {
+    const option = options[index];
+    if (option) confirmation.resolve(option.value);
+  };
+
   useInput((input, key) => {
-    if (key.escape || input === "n" || (key.ctrl && input === "c")) confirmation.resolve(false);
-    else if (input === "y" && !key.ctrl && !key.meta) confirmation.resolve(true);
+    if (key.ctrl && input === "c") {
+      confirmation.resolve(false);
+      return;
+    }
+    if (key.escape) {
+      confirmation.resolve(false);
+      return;
+    }
+    if (key.upArrow || key.downArrow) {
+      setSelected((current) => {
+        if (current === null) return key.upArrow ? options.length - 1 : 0;
+        const delta = key.upArrow ? -1 : 1;
+        return (current + delta + options.length) % options.length;
+      });
+      return;
+    }
+    if (key.tab && !key.ctrl && !key.meta) {
+      setSelected((current) => current === null ? 0 : (current + 1) % options.length);
+      return;
+    }
+    if (key.return && input.length === 1 && selected !== null) {
+      choose(selected);
+      return;
+    }
+    if (input.length === 1 && !key.ctrl && !key.meta) {
+      const index = options.findIndex((option) => option.number === input);
+      if (index >= 0) choose(index);
+    }
   });
   return (
     <Box flexDirection="column" borderStyle="round" borderColor="yellow" paddingX={1}>
       <Text>{visiblePreviewText(confirmation.text)}</Text>
       <Text>Earlier context may be summarized or dropped.</Text>
-      <Text dimColor>y Compact and switch · n/Esc Keep current session</Text>
+      {controls.map((line, index) => (
+        <Text
+          key={index}
+          color={line.selected ? "cyan" : undefined}
+          dimColor={!line.selected}
+          bold={line.selected}
+          wrap="truncate-end"
+        >
+          {line.text}
+        </Text>
+      ))}
     </Box>
   );
 }

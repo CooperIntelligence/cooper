@@ -201,10 +201,11 @@ it("confirms an overflowing TUI switch, then restores the tier and compacted his
     );
     const before = fs.readFileSync(writer.file, "utf8");
     await switchToSmall();
-    await press("n", "Ask Cooper");
+    await press("2", "Ask Cooper");
     expect(fs.readFileSync(writer.file, "utf8")).toBe(before);
     await switchToSmall();
-    await press("y", "Context compacted for the selected model");
+    await press("\x1b[B", "> 1 Compact and switch");
+    await press("\r", "Context compacted for the selected model");
     const loaded = loadSession(writer.file);
     expect(loaded.modelSelection?.tier).toBe("cher");
     expect(loaded.messages.some((message) => message.content === "Last visible reply")).toBe(true);
