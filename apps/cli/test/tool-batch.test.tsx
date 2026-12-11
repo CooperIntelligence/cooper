@@ -82,9 +82,9 @@ it("keeps both approvals visible for two writes in one model response", async ()
     stdin.write("\r");
     await setImmediate();
     expect(fs.existsSync(path.join(root, "first.txt"))).toBe(false);
-    stdin.write("y");
+    stdin.write("1");
     const second = await approvalFor("second.txt");
-    stdin.write("n");
+    stdin.write("3");
     await waitForText("Batch complete.");
     expect(fs.existsSync(path.join(root, "first.txt"))).toBe(true);
     expect(fs.existsSync(path.join(root, "second.txt"))).toBe(false);
@@ -103,7 +103,7 @@ it("keeps both approvals visible for two writes in one model response", async ()
       expect(end).toBeGreaterThan(start);
       const panel = lines.slice(start, end + 1);
       expect(panel.length).toBeLessThan(rows);
-      expect(panel.join("\n")).toContain("n/Esc Deny");
+      expect(panel.join("\n")).toContain("3 Deny");
     }
   } finally {
     app.unmount();

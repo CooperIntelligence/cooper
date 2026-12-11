@@ -56,7 +56,8 @@ import {
   type ParsedCommand,
 } from "./commands.js";
 import { ApprovalPanel } from "./approval.js";
-import { visiblePreviewText } from "./preview.js";
+import { useNumericMenu } from "./numeric-menu.js";
+import { visiblePreviewText, wrapPreviewText } from "./preview.js";
 import { createMarkdownFormatter, type MarkdownLine } from "./markdown.js";
 import type { ModeResolution } from "./args.js";
 import { linuxWorkspaceNetwork, describeModel, loadConfig, modelRequestError, modelSelectionChanged, resolveConfig, selectModelTier, type ApprovalMode, type Config } from "@cooper/host";
@@ -82,15 +83,52 @@ export const tuiRenderOptions = {
 type ModelConfirmation = { text: string; resolve: (confirmed: boolean) => void };
 
 function ModelConfirmationPanel({ confirmation }: { confirmation: ModelConfirmation }) {
-  useInput((input, key) => {
-    if (key.escape || input === "n" || (key.ctrl && input === "c")) confirmation.resolve(false);
-    else if (input === "y" && !key.ctrl && !key.meta) confirmation.resolve(true);
+  const { columns, rows } = useWindowSize();
+  const width = Math.max(2, columns - 4);
+  const options = [
+    { number: "1", label: "Compact and switch", value: true },
+    { number: "2", label: "Keep current session", value: false },
+  ];
+  const choose = (index: number) => {
+    const option = options[index];
+    if (option) confirmation.resolve(option.value);
+  };
+
+  const hint = rows >= 5
+    ? "↑↓ Select · Enter Confirm (after selection) · Esc Keep current session"
+    : "";
+  const menu = useNumericMenu({
+    options,
+    width,
+    hint,
+    onChoose: choose,
+    onEscape: () => confirmation.resolve(false),
+    onInterrupt: () => confirmation.resolve(false),
   });
+
+  const borderRows = 2;
+  const confirmationLines = wrapPreviewText(confirmation.text, width);
+  const textBudget = rows >= 4
+    ? Math.max(1, rows - borderRows - menu.controlLineCount)
+    : 0;
+  const visibleConfirmation = confirmationLines.slice(0, textBudget);
+  const remainingRows = rows - borderRows - menu.controlLineCount - visibleConfirmation.length;
+  const showExplanation = confirmationLines.length <= textBudget && remainingRows > 0;
+
   return (
-    <Box flexDirection="column" borderStyle="round" borderColor="yellow" paddingX={1}>
-      <Text>{visiblePreviewText(confirmation.text)}</Text>
-      <Text>Earlier context may be summarized or dropped.</Text>
-      <Text dimColor>y Compact and switch · n/Esc Keep current session</Text>
+    <Box
+      flexDirection="column"
+      borderStyle="round"
+      borderColor="yellow"
+      paddingX={1}
+      maxHeight={Math.max(1, rows)}
+      overflow="hidden"
+    >
+      {visibleConfirmation.map((line, index) => (
+        <Text key={index} wrap="truncate-end">{line || " "}</Text>
+      ))}
+      {showExplanation ? <Text>Earlier context may be summarized or dropped.</Text> : null}
+      {menu.controls}
     </Box>
   );
 }
