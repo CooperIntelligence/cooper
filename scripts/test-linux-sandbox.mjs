@@ -12,13 +12,6 @@ const runtime = process.argv[2];
 assert.ok(runtime, "Pass the directory containing the Linux sandbox helper.");
 const sandbox = localShellSandbox(runtime);
 assert.ok(sandbox, "The Linux sandbox helper must be executable.");
-const support = JSON.parse(execFileSync(path.join(runtime, "cooper-shell-sandbox"), ["--probe"], { encoding: "utf8" }));
-assert.equal(typeof support.isSupported, "boolean");
-assert.ok(Array.isArray(support.availableMethods));
-if (support.availableMethods.includes("bubblewrap")) {
-  assert.ok(support.bubblewrapNetwork, "Bubblewrap support must report its network capability.");
-  assert.ok(["supported", "unsupported"].includes(support.bubblewrapNetwork.proxyEnforcement));
-}
 
 const directory = await mkdtemp(path.join(os.tmpdir(), "cooper-linux-test-"));
 const root = path.join(directory, "workspace");
@@ -27,6 +20,24 @@ const outside = path.join(outsideDirectory, "sentinel");
 const shellTool = createRunCommandTool(resolveCommandShell({ kind: "bash" }));
 const quote = (value) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 const exists = async (file) => access(file).then(() => true, () => false);
+let helper;
+for (const candidate of [
+  path.join(runtime, "cooper-shell-sandbox"),
+  path.join(runtime, "sandbox", `linux-${process.arch}`, "cooper-shell-sandbox"),
+]) {
+  if (await exists(candidate)) {
+    helper = candidate;
+    break;
+  }
+}
+assert.ok(helper, "The Linux sandbox helper must be next to the runtime or under sandbox/<arch>.");
+const support = JSON.parse(execFileSync(helper, ["--probe"], { encoding: "utf8" }));
+assert.equal(typeof support.isSupported, "boolean");
+assert.ok(Array.isArray(support.availableMethods));
+if (support.availableMethods.includes("bubblewrap")) {
+  assert.ok(support.bubblewrapNetwork, "Bubblewrap support must report its network capability.");
+  assert.ok(["supported", "unsupported"].includes(support.bubblewrapNetwork.proxyEnforcement));
+}
 
 async function execute(command, options = {}) {
   return shellTool.execute(
