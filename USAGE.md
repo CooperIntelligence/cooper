@@ -26,7 +26,7 @@ npm run build              # 打包到 apps/cli/dist/cooper.mjs（bin 名 cooper
 ### Linux 沙箱
 
 Linux 上经批准的 shell 命令通过 MXC Bubblewrap 执行；各模式的差别在授权，不在沙箱。沙箱默认只读暴露系统工具、当前 shell/运行时目录，以及 `~/.local/bin`、`~/.cargo/bin`、`~/.rustup`、fnm/nvm/Volta/Bun/Deno/pnpm/Go 等已知用户级工具目录；`HOME`、`XDG_*` 和 `TMPDIR` 仍指向每条命令的私有 scratch 目录。源码构建需要 Rust、OpenSSL 开发库和发行版的 `bubblewrap`。运行 `npm run build:linux-sandbox` 后，CLI 和 Desktop 开发入口会使用构建出的助手。`/status` 会探测 Bubblewrap 与联网依赖是否可用。
-助手必须位于可写的工作区之外。从 Cooper 源码启动时，可选择另一个项目作为工作区，例如 `npm run dev -- --cwd /home/alice/projects/example`。
+助手必须位于可写的工作区之外。从 Cooper 源码启动时，可选择另一个项目作为工作区，例如 `npm run dev -- --cwd /home/alice/projects/example`；若要以仓库自身作为工作区，请把 `COOPER_LINUX_RUNTIME_DIR` 指向工作区之外的运行时目录。
 
 默认 shell 禁止出站。可以在用户配置中为一个工作区的真实绝对路径开启出站。条目只匹配该工作区，子工作区需各自配置。
 

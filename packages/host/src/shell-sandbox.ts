@@ -147,9 +147,17 @@ async function runLinuxShell(
     fs.realpath(request.cwd), fs.realpath(os.homedir()), fs.realpath(os.tmpdir()),
   ]);
   const configHome = await fs.realpath(cooperHome()).catch(() => cooperHome());
-  if (inside(workspace, helper)
-    || !inside(workspace, cwd) || inside(workspace, temp)) {
-    throw new Error("Choose a project directory separate from the user profile, Cooper runtime, and system temp directory.");
+  if (inside(workspace, helper)) {
+    throw new Error(
+      "The shell sandbox helper is inside the writable workspace. "
+      + "Set COOPER_LINUX_RUNTIME_DIR to a runtime directory outside the workspace, or choose a different workspace.",
+    );
+  }
+  if (!inside(workspace, cwd)) {
+    throw new Error("The command working directory must be inside the workspace.");
+  }
+  if (inside(workspace, temp)) {
+    throw new Error("Choose a project directory separate from the system temp directory.");
   }
   const scratch = await fs.mkdtemp(path.join(temp, "cooper-shell-"));
   try {

@@ -1,6 +1,8 @@
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { linuxSandboxUserToolPaths } from "@cooper/host";
+import { linuxSandboxUserToolPaths, localShellSandbox } from "@cooper/host";
 
 describe("linux sandbox user tool paths", () => {
   const home = path.resolve("home", "dev");
@@ -33,5 +35,26 @@ describe("linux sandbox user tool paths", () => {
     const result = linuxSandboxUserToolPaths(home, [entry, entry].join(path.delimiter));
 
     expect(result.pathEntries).toEqual([entry]);
+  });
+
+  it.skipIf(process.platform !== "linux")("explains when the helper is inside the writable workspace", async () => {
+    const appDirectory = await mkdtemp(path.join(os.tmpdir(), "cooper-sandbox-runtime-"));
+    const helper = path.join(appDirectory, "cooper-shell-sandbox");
+    try {
+      await writeFile(helper, "#!/bin/sh\nexit 0\n");
+      await chmod(helper, 0o755);
+      const sandbox = localShellSandbox(appDirectory);
+      expect(sandbox).toBeDefined();
+      await expect(sandbox!({
+        root: appDirectory,
+        cwd: appDirectory,
+        kind: "bash",
+        executable: "/bin/bash",
+        args: ["--noprofile", "--norc", "-c", "true"],
+        timeoutMs: 1_000,
+      })).rejects.toThrow(/helper is inside the writable workspace.*COOPER_LINUX_RUNTIME_DIR/s);
+    } finally {
+      await rm(appDirectory, { recursive: true, force: true });
+    }
   });
 });
