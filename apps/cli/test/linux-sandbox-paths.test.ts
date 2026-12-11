@@ -1,0 +1,37 @@
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { linuxSandboxUserToolPaths } from "@cooper/host";
+
+describe("linux sandbox user tool paths", () => {
+  const home = path.resolve("home", "dev");
+  const hostPath = [
+    path.join(home, ".local", "bin"),
+    path.join(home, ".cargo", "bin"),
+    path.join(home, ".rustup", "toolchains", "stable", "bin"),
+    path.join(home, ".ssh"),
+    home,
+    path.resolve("usr", "bin"),
+  ].join(path.delimiter);
+
+  it("keeps known user toolchain roots and filters the rest of the profile", () => {
+    const result = linuxSandboxUserToolPaths(home, hostPath);
+
+    expect(result.roots).toContain(path.join(home, ".local", "bin"));
+    expect(result.roots).toContain(path.join(home, ".rustup"));
+    expect(result.binRoots).toContain(path.join(home, ".cargo", "bin"));
+    expect(result.pathEntries).toEqual([
+      path.join(home, ".local", "bin"),
+      path.join(home, ".cargo", "bin"),
+      path.join(home, ".rustup", "toolchains", "stable", "bin"),
+    ]);
+    expect(result.pathEntries).not.toContain(path.join(home, ".ssh"));
+    expect(result.pathEntries).not.toContain(home);
+  });
+
+  it("deduplicates repeated PATH entries", () => {
+    const entry = path.join(home, ".local", "bin");
+    const result = linuxSandboxUserToolPaths(home, [entry, entry].join(path.delimiter));
+
+    expect(result.pathEntries).toEqual([entry]);
+  });
+});

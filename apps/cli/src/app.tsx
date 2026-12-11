@@ -1021,12 +1021,34 @@ export function App({
         const sessionInfo = sessionWriter !== null
           ? `Session ${sessionWriter.id} · resume with: cooper --resume ${sessionWriter.id}`
           : "Session: not saved (--no-session)";
+        const sandboxLines = await (async (): Promise<string[]> => {
+          if (sandboxPlatform !== "linux") return [];
+          if (!shellSandbox) return ["Shell sandbox: unavailable (helper not found)"];
+          if (!shellSandbox.probe) return ["Shell sandbox: available"];
+          try {
+            const support = await shellSandbox.probe();
+            const network = support.bubblewrapNetwork === undefined
+              ? "Shell network: not probed"
+              : support.bubblewrapNetwork.proxyEnforcement === "supported"
+                ? "Shell network: available"
+                : `Shell network: unavailable · ${support.bubblewrapNetwork.warnings.join("; ") || "missing host dependencies"}`;
+            return [
+              support.isSupported
+                ? `Shell sandbox: available (${support.availableMethods.join(", ")})`
+                : `Shell sandbox: unavailable${support.reason ? ` · ${support.reason}` : ""}`,
+              network,
+            ];
+          } catch (error) {
+            return [`Shell sandbox: probe failed · ${error instanceof Error ? error.message : String(error)}`];
+          }
+        })();
         notice([
           `Workspace: ${root}`,
           `Instructions: ${describeInstructions(instructions.sources, root)}`,
           sessionInfo,
           `Standing rules: ${permissionRules.current.length}`,
           `Approver: ${describeApprover(modeState)}`,
+          ...sandboxLines,
           ...(grants.current.list().length === 0
             ? []
             : [`Session grants: ${grants.current.list().join(", ")}`]),
@@ -1370,7 +1392,11 @@ export function App({
         model: config.model,
         tools,
         messages: history.current,
-        context: { root, shellSandbox, shellNetwork: linuxWorkspaceNetwork(root, config.linuxNetworkWorkspaces) },
+        context: {
+          root, shellSandbox,
+          shellNetwork: linuxWorkspaceNetwork(root, config.linuxNetworkWorkspaces),
+          ...(config.shellSandbox ? { shellSandboxSettings: config.shellSandbox } : {}),
+        },
         mode: modeRef.current,
         sandboxPlatform,
         rules: permissionRules.current,

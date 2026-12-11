@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ToolAction } from "../permission/action.js";
 import type { ToolSpec } from "../types.js";
-import type { ShellSandbox } from "./shell-sandbox.js";
+import type { ShellSandbox, ShellSandboxSettings } from "./shell-sandbox.js";
 
 /** What a tool is capable of; a backstop, not the permission decision. */
 export type ToolCapability = "read" | "write" | "execute" | "network";
@@ -22,6 +22,7 @@ export type ToolContext = {
   shellSandbox?: ShellSandbox;
   requireShellSandbox?: boolean;
   shellNetwork?: boolean;
+  shellSandboxSettings?: ShellSandboxSettings;
 };
 
 export type ToolResult = {

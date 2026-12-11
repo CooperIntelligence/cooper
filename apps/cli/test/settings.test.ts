@@ -82,6 +82,28 @@ describe("loadSettings", () => {
     expect(() => load()).toThrow(/protocol/);
   });
 
+  it("loads explicit Linux sandbox paths and environment", () => {
+    write(JSON.stringify({
+      shellSandbox: {
+        readOnly: ["/home/dev/.cargo/bin"],
+        readWrite: ["/home/dev/.cache/uv"],
+        env: { UV_CACHE_DIR: "/home/dev/.cache/uv" },
+      },
+    }));
+
+    expect(load().settings?.shellSandbox).toEqual({
+      readOnly: ["/home/dev/.cargo/bin"],
+      readWrite: ["/home/dev/.cache/uv"],
+      env: { UV_CACHE_DIR: "/home/dev/.cache/uv" },
+    });
+    expect(load().warnings).toEqual([]);
+  });
+
+  it("rejects relative Linux sandbox paths", () => {
+    write(JSON.stringify({ shellSandbox: { readOnly: [".local/bin"] } }));
+    expect(() => load()).toThrow(/shellSandbox\.readOnly/);
+  });
+
   it("rejects malformed JSON with the file path", () => {
     write("{ nope");
     expect(() => load()).toThrow(/Invalid JSON in .*config\.json/);

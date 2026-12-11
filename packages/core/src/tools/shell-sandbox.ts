@@ -2,6 +2,12 @@ import type { CommandShell } from "./shell.js";
 
 export type ShellSandboxPlatform = "linux";
 
+export type ShellSandboxSettings = {
+  readOnly?: readonly string[];
+  readWrite?: readonly string[];
+  env?: Readonly<Record<string, string>>;
+};
+
 export type ShellSandboxRequest = {
   root: string;
   cwd: string;
@@ -10,6 +16,7 @@ export type ShellSandboxRequest = {
   args: readonly string[];
   timeoutMs: number;
   network?: boolean;
+  settings?: ShellSandboxSettings;
 };
 
 export type ShellSandboxResult =
@@ -17,7 +24,20 @@ export type ShellSandboxResult =
   | { kind: "timed-out"; stdout: string; stderr: string }
   | { kind: "cancelled" };
 
-export type ShellSandbox = (
+export type ShellSandboxSupport = {
+  isSupported: boolean;
+  reason?: string | null;
+  availableMethods: string[];
+  bubblewrapNetwork?: {
+    proxyEnforcement: "supported" | "unsupported";
+    warnings: string[];
+  };
+};
+
+export type ShellSandbox = ((
   request: ShellSandboxRequest,
   signal?: AbortSignal,
-) => Promise<ShellSandboxResult>;
+) => Promise<ShellSandboxResult>) & {
+  /** Host capability probe used by `/status`; execution remains lazy. */
+  probe?: () => Promise<ShellSandboxSupport>;
+};
