@@ -1,12 +1,14 @@
 name: Package validation
 
 on:
+  # Push validation is limited to mainline and release branches.
   push:
     branches:
       - main
-      - refactor/permission-hardening
       - 'release/**'
+  # Pull requests run the same validation against the proposed merge.
   pull_request:
+  # Manual runs remain available for ad-hoc package checks.
   workflow_dispatch:
 
 permissions:
@@ -17,6 +19,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  test:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.13.0"
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Test (excluding the slow model-tier TUI on CI)
+        run: |
+          npm test --workspace @cooper/core
+          npm test --workspace @cooper/desktop
+          npm test --workspace @cooper-intelligence/cooper-code -- --exclude "**/model-tiers.test.tsx"
+
   npm-package:
     needs: linux-runtime
     runs-on: windows-latest
@@ -81,6 +100,7 @@ jobs:
           if-no-files-found: error
 
   linux-runtime:
+    needs: test
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
@@ -168,6 +188,7 @@ jobs:
           if-no-files-found: error
 
   inno-installers:
+    needs: test
     runs-on: windows-latest
     timeout-minutes: 30
     steps:

@@ -57,10 +57,11 @@ describe("session ids and paths", () => {
   });
 
   it("keys sessions by workspace and keeps the directory inspectable", () => {
-    const key = workspaceKey("D:\\projects\\cooper");
+    const sample = process.platform === "win32" ? "D:\\projects\\cooper" : "/projects/cooper";
+    const key = workspaceKey(sample);
     expect(key).toContain("projects-cooper");
     expect(key).toMatch(/-[0-9a-f]{8}$/);
-    expect(workspaceKey("D:\\projects\\cooper")).toBe(key);
+    expect(workspaceKey(sample)).toBe(key);
   });
 
   it("compares workspaces case-insensitively on Windows", () => {
