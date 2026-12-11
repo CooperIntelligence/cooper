@@ -28,7 +28,9 @@ it("renders the approval panel with the repository-root dev JSX transform", () =
       toolName: "write", summary: "Write sample.txt", input: {}, capabilities: ["write"],
       preview: { kind: "diff", path: "sample.txt", before: "", after: "1\\n", createsFile: true },
     };
-    console.log(renderToString(createElement(ApprovalPanel, { request, onDecision() {}, onInterrupt() {} })));
+    console.log(renderToString(createElement(ApprovalPanel, {
+      request, onDecision() {}, onInterrupt() {}, deferUntilReady: false,
+    })));
   `], {
     cwd: new URL("../../../", import.meta.url),
     env,

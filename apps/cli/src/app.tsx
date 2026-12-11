@@ -85,6 +85,7 @@ type ModelConfirmation = { text: string; resolve: (confirmed: boolean) => void }
 function ModelConfirmationPanel({ confirmation }: { confirmation: ModelConfirmation }) {
   const { columns, rows } = useWindowSize();
   const width = Math.max(2, columns - 4);
+  const [inputReady, setInputReady] = useState(false);
   const options = [
     { number: "1", label: "Compact and switch", value: true },
     { number: "2", label: "Keep current session", value: false },
@@ -114,6 +115,13 @@ function ModelConfirmationPanel({ confirmation }: { confirmation: ModelConfirmat
   const visibleConfirmation = confirmationLines.slice(0, textBudget);
   const remainingRows = rows - borderRows - menu.controlLineCount - visibleConfirmation.length;
   const showExplanation = confirmationLines.length <= textBudget && remainingRows > 0;
+
+  // Match ApprovalPanel: never render before this panel's input listener is
+  // attached, otherwise a fast keypress can race the same-render swap.
+  useEffect(() => {
+    setInputReady(true);
+  }, []);
+  if (!inputReady) return null;
 
   return (
     <Box
