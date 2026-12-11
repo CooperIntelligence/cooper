@@ -77,8 +77,8 @@ it("keeps both approvals visible for two writes in one model response", async ()
     stdout.rows = 20;
     const resizedAt = frames.length;
     stdout.emit("resize");
-    await vi.waitFor(() => expect(frames.slice(resizedAt).join("")).toContain("Page 3/5"), { timeout: 10_000 });
-    await press("\x1b[C", "first.txt line 38");
+    await vi.waitFor(() => expect(frames.slice(resizedAt).join("")).toContain("Page 3/4"), { timeout: 10_000 });
+    await press("\x1b[C", "first.txt line 39");
     stdin.write("\r");
     await setImmediate();
     expect(fs.existsSync(path.join(root, "first.txt"))).toBe(false);

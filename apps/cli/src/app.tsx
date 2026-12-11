@@ -56,6 +56,7 @@ import {
   type ParsedCommand,
 } from "./commands.js";
 import { ApprovalPanel } from "./approval.js";
+import { useNumericMenu } from "./numeric-menu.js";
 import { visiblePreviewText, wrapPreviewText } from "./preview.js";
 import { createMarkdownFormatter, type MarkdownLine } from "./markdown.js";
 import type { ModeResolution } from "./args.js";
@@ -82,71 +83,52 @@ export const tuiRenderOptions = {
 type ModelConfirmation = { text: string; resolve: (confirmed: boolean) => void };
 
 function ModelConfirmationPanel({ confirmation }: { confirmation: ModelConfirmation }) {
-  const { columns } = useWindowSize();
+  const { columns, rows } = useWindowSize();
   const width = Math.max(2, columns - 4);
-  const [selected, setSelected] = useState<number | null>(null);
   const options = [
     { number: "1", label: "Compact and switch", value: true },
     { number: "2", label: "Keep current session", value: false },
-  ];
-  const controls = [
-    ...options.flatMap((option, index) => wrapPreviewText(
-      `${selected === index ? "> " : "  "}${option.number} ${option.label}`,
-      width,
-    ).map((text) => ({ text, selected: selected === index }))),
-    ...wrapPreviewText("↑↓ Select · Enter Confirm (after selection) · Esc Keep current session", width)
-      .map((text) => ({ text, selected: false })),
   ];
   const choose = (index: number) => {
     const option = options[index];
     if (option) confirmation.resolve(option.value);
   };
 
-  useInput((input, key) => {
-    if (key.ctrl && input === "c") {
-      confirmation.resolve(false);
-      return;
-    }
-    if (key.escape) {
-      confirmation.resolve(false);
-      return;
-    }
-    if (key.upArrow || key.downArrow) {
-      setSelected((current) => {
-        if (current === null) return key.upArrow ? options.length - 1 : 0;
-        const delta = key.upArrow ? -1 : 1;
-        return (current + delta + options.length) % options.length;
-      });
-      return;
-    }
-    if (key.tab && !key.ctrl && !key.meta) {
-      setSelected((current) => current === null ? 0 : (current + 1) % options.length);
-      return;
-    }
-    if (key.return && input.length === 1 && selected !== null) {
-      choose(selected);
-      return;
-    }
-    if (input.length === 1 && !key.ctrl && !key.meta) {
-      const index = options.findIndex((option) => option.number === input);
-      if (index >= 0) choose(index);
-    }
+  const hint = rows >= 5
+    ? "↑↓ Select · Enter Confirm (after selection) · Esc Keep current session"
+    : "";
+  const menu = useNumericMenu({
+    options,
+    width,
+    hint,
+    onChoose: choose,
+    onEscape: () => confirmation.resolve(false),
+    onInterrupt: () => confirmation.resolve(false),
   });
+
+  const borderRows = 2;
+  const confirmationLines = wrapPreviewText(confirmation.text, width);
+  const textBudget = rows >= 4
+    ? Math.max(1, rows - borderRows - menu.controlLineCount)
+    : 0;
+  const visibleConfirmation = confirmationLines.slice(0, textBudget);
+  const remainingRows = rows - borderRows - menu.controlLineCount - visibleConfirmation.length;
+  const showExplanation = confirmationLines.length <= textBudget && remainingRows > 0;
+
   return (
-    <Box flexDirection="column" borderStyle="round" borderColor="yellow" paddingX={1}>
-      <Text>{visiblePreviewText(confirmation.text)}</Text>
-      <Text>Earlier context may be summarized or dropped.</Text>
-      {controls.map((line, index) => (
-        <Text
-          key={index}
-          color={line.selected ? "cyan" : undefined}
-          dimColor={!line.selected}
-          bold={line.selected}
-          wrap="truncate-end"
-        >
-          {line.text}
-        </Text>
+    <Box
+      flexDirection="column"
+      borderStyle="round"
+      borderColor="yellow"
+      paddingX={1}
+      maxHeight={Math.max(1, rows)}
+      overflow="hidden"
+    >
+      {visibleConfirmation.map((line, index) => (
+        <Text key={index} wrap="truncate-end">{line || " "}</Text>
       ))}
+      {showExplanation ? <Text>Earlier context may be summarized or dropped.</Text> : null}
+      {menu.controls}
     </Box>
   );
 }

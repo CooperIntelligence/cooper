@@ -166,7 +166,7 @@ it("headless declines a 300K resume into a 256K tier before changing the session
 it("confirms an overflowing TUI switch, then restores the tier and compacted history together", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cooper-model-tui-"));
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: vi.fn() });
-  const stdout = Object.assign(new PassThrough(), { columns: 120 });
+  const stdout = Object.assign(new PassThrough(), { columns: 120, rows: 6 });
   let output = "";
   stdout.on("data", (chunk) => { output += String(chunk); });
   vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: { message: "No summary" } }), {

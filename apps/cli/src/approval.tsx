@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
-import { Box, Text, useInput, useWindowSize } from "ink";
+import { Box, Text, useWindowSize } from "ink";
 import { editFileTool, writeFileTool, type ApprovalOutcome, type ApprovalRequest } from "@cooper/core";
+import { numericMenuLineCount, useNumericMenu } from "./numeric-menu.js";
 import { buildPreviewRows, visiblePreviewText, wrapPreviewText, type PreviewRow } from "./preview.js";
 
 const colors = { add: "green", remove: "red", hunk: "cyan", context: "gray" } as const;
@@ -62,7 +63,6 @@ export function ApprovalPanel({ request, onDecision, onInterrupt }: {
   const [page, setPage] = useState(0);
   const [confirming, setConfirming] = useState(false);
   const [confirmPage, setConfirmPage] = useState(0);
-  const [selected, setSelected] = useState<number | null>(null);
   const canGrantSession = request.allowSessionGrant === true;
   const preview = useMemo(() => describePreview(request), [request]);
   const fullTarget = useMemo(() => wrapPreviewText(preview.target, width), [preview.target, width]);
@@ -81,7 +81,7 @@ export function ApprovalPanel({ request, onDecision, onInterrupt }: {
   const options: ApprovalOption[] = confirming
     ? [
         { number: "1", label: "Confirm", outcome: "allow-session" as const },
-        { number: "2", label: "Deny", outcome: "deny" as const },
+        { number: "3", label: "Deny", outcome: "deny" as const },
       ]
     : canGrantSession
       ? [
@@ -93,23 +93,15 @@ export function ApprovalPanel({ request, onDecision, onInterrupt }: {
           { number: "1", label: "Allow once", outcome: "allow" as const },
           { number: "2", label: "Deny", outcome: "deny" as const },
         ];
-  const controls = [
-    ...options.flatMap((option, index) => wrapPreviewText(
-      `${selected === index ? "> " : "  "}${option.number} ${option.label}`,
-      width,
-    ).map((text) => ({ text, selected: selected === index }))),
-    ...wrapPreviewText(
-      confirming
-        ? "↑↓ Select · Enter Confirm (after selection) · Esc Back"
-        : "↑↓ Select · Enter Confirm (after selection) · Esc Deny",
-      width,
-    ).map((text) => ({ text, selected: false })),
-  ];
   const changed = request.previewChanged && !confirming;
   const changedTarget = request.preview?.kind === "command" ? "Working directory" : "File";
+  const hint = confirming
+    ? "↑↓ Select · Enter Confirm (after selection) · Esc Back"
+    : "↑↓ Select · Enter Confirm (after selection) · Esc Deny";
+  const controlLineCount = numericMenuLineCount(options, width, hint);
   // Borders, heading, target, page label and keys stay visible. Keep a spare
   // row so Ink can redraw the live panel without clearing the scrollback.
-  const pageSize = Math.max(1, rows - 6 - controls.length - (changed ? 1 : 0));
+  const pageSize = Math.max(1, rows - 6 - controlLineCount - (changed ? 1 : 0));
   const pages = Math.max(1, Math.ceil(wrappedRows.length / pageSize));
   const current = Math.min(confirming ? confirmPage : page, pages - 1);
 
@@ -119,41 +111,25 @@ export function ApprovalPanel({ request, onDecision, onInterrupt }: {
     if (option.confirm === true) {
       setConfirming(true);
       setConfirmPage(0);
-      setSelected(null);
       return;
     }
     if (option.outcome !== undefined) onDecision(option.outcome);
   };
 
-  useInput((input, key) => {
-    if (key.ctrl && input === "c") {
-      onInterrupt();
-      return;
-    }
-    if ((key.ctrl || key.meta) && !key.escape) return;
-    if (key.leftArrow || key.rightArrow) {
-      const next = Math.max(0, Math.min(current + (key.leftArrow ? -1 : 1), pages - 1));
+  const menu = useNumericMenu({
+    options,
+    width,
+    hint,
+    onChoose: choose,
+    onEscape: () => {
+      if (confirming) setConfirming(false);
+      else onDecision("deny");
+    },
+    onInterrupt,
+    onBrowse: (direction) => {
+      const next = Math.max(0, Math.min(current + direction, pages - 1));
       (confirming ? setConfirmPage : setPage)(next);
-    } else if (key.escape && confirming) {
-      setConfirming(false);
-      setSelected(null);
-    } else if (key.escape) {
-      onDecision("deny");
-    } else if (key.upArrow || key.downArrow) {
-      setSelected((currentSelection) => {
-        if (currentSelection === null) return key.upArrow ? options.length - 1 : 0;
-        const delta = key.upArrow ? -1 : 1;
-        return (currentSelection + delta + options.length) % options.length;
-      });
-    } else if (key.tab && !key.ctrl && !key.meta) {
-      setSelected((currentSelection) =>
-        currentSelection === null ? 0 : (currentSelection + 1) % options.length);
-    } else if (key.return && input.length === 1 && selected !== null) {
-      choose(selected);
-    } else if (input.length === 1 && !key.ctrl && !key.meta) {
-      const index = options.findIndex((option) => option.number === input);
-      if (index >= 0) choose(index);
-    }
+    },
   });
 
   return (
@@ -169,17 +145,7 @@ export function ApprovalPanel({ request, onDecision, onInterrupt }: {
       <Text dimColor wrap="truncate-end">
         {`Page ${current + 1}/${pages}${pages > 1 ? " · ←/→ Browse" : ""}`}
       </Text>
-      {controls.map((line, index) => (
-        <Text
-          key={index}
-          color={line.selected ? "cyan" : undefined}
-          dimColor={!line.selected}
-          bold={line.selected}
-          wrap="truncate-end"
-        >
-          {line.text}
-        </Text>
-      ))}
+      {menu.controls}
     </Box>
   );
 }

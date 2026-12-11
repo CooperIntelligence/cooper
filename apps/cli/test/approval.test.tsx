@@ -111,7 +111,7 @@ function fixture(callsFor: (prompt: string) => ToolCall[], renderOptions: Render
   };
 }
 
-it("requires an explicit selection before Enter and ignores multi-character input", async () => {
+it("requires an explicit selection, ignores legacy hotkeys, and accepts LF Enter", async () => {
   const fixtureApp = fixture(() => [
     call("call_safe", "edit", { path: "safe.txt", old_string: "old", new_string: "new" }),
   ]);
@@ -121,15 +121,42 @@ it("requires an explicit selection before Enter and ignores multi-character inpu
     await submit("Safe approval", "Waiting for approval");
 
     stdin.write("\r");
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await press("\x1b[B", "> 1 Allow once");
     expect(fs.readFileSync(path.join(root, "safe.txt"), "utf8")).toBe("old\n");
 
     stdin.write("11");
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await press("\x1b[B", "> 2 Allow for this session…");
     expect(fs.readFileSync(path.join(root, "safe.txt"), "utf8")).toBe("old\n");
 
-    await press("1", "Finished Safe approval");
+    stdin.write("y");
+    await press("\x1b[B", "> 3 Deny");
+    stdin.write("a");
+    await press("\x1b[B", "> 1 Allow once");
+    stdin.write("n");
+    await press("\x1b[B", "> 2 Allow for this session…");
+    expect(fs.readFileSync(path.join(root, "safe.txt"), "utf8")).toBe("old\n");
+
+    await press("\x1b[A", "> 1 Allow once");
+    stdin.write("\n");
+    await vi.waitFor(() => expect(fixtureApp.history()).toContain("Finished Safe approval"));
     expect(fs.readFileSync(path.join(root, "safe.txt"), "utf8")).toBe("new\n");
+  } finally {
+    await fixtureApp.close();
+  }
+});
+
+it("recognizes full-width numeric shortcuts", async () => {
+  const fixtureApp = fixture(() => [
+    call("call_full_width", "edit", { path: "full-width.txt", old_string: "old", new_string: "new" }),
+  ]);
+  const { root, press, submit, history } = fixtureApp;
+  fs.writeFileSync(path.join(root, "full-width.txt"), "old\n");
+  try {
+    await submit("Full-width approval", "Waiting for approval");
+    await press("２", "Confirm tool permission");
+    await press("１", "Allowed for this session");
+    await vi.waitFor(() => expect(history()).toContain("Finished Full-width approval"));
+    expect(fs.readFileSync(path.join(root, "full-width.txt"), "utf8")).toBe("new\n");
   } finally {
     await fixtureApp.close();
   }
@@ -146,7 +173,8 @@ it("supports arrow selection and a two-step session grant menu", async () => {
     await press("\x1b[B", "> 1 Allow once");
     await press("2", "Confirm tool permission");
     expect(history()).toContain("Allow this call and identical calls for the rest of this session.");
-    await press("1", "Finished Menu approval");
+    await press("1", "Allowed for this session");
+    await vi.waitFor(() => expect(history()).toContain("Finished Menu approval"));
     expect(fs.readFileSync(path.join(root, "menu.txt"), "utf8")).toBe("new\n");
   } finally {
     await fixtureApp.close();
@@ -209,7 +237,7 @@ it("discards an outdated approval when the file changes", async () => {
     await press("1", "File changed. Review the updated preview.");
     expect(fs.readFileSync(first, "utf8")).toBe("new heading\nold at a different location\n");
     expect(history()).toContain("+new at a different location");
-    expect(history()).not.toContain("Allowed until exit ·");
+    expect(history()).not.toContain("Allowed for this session ·");
     await press("1", "second.txt · +1 −1");
     expect(fs.readFileSync(first, "utf8")).toBe("new heading\nnew at a different location\n");
     await press("\x1b", "Finished Edit both files");
@@ -238,7 +266,7 @@ it("asks again when a command's working directory changes during approval", asyn
     fs.symlinkSync(second, linked, linkType);
     await press("1", "Working directory changed. Review the updated preview.");
     expect(history()).toContain("second");
-    expect(history()).not.toContain("Allowed until exit ·");
+    expect(history()).not.toContain("Allowed for this session ·");
     expect(fs.existsSync(path.join(first, "marker.txt"))).toBe(false);
     expect(fs.existsSync(path.join(second, "marker.txt"))).toBe(false);
 
@@ -263,7 +291,7 @@ it("asks again after a reload because a command approval is never a standing gra
     await submit("/clear", "COOPER");
     await submit("/reload", "Configuration reloaded");
     await submit("command-second", "Waiting for approval · Run command");
-    expect(history()).not.toContain("Allowed until exit");
+    expect(history()).not.toContain("Allowed for this session");
     await press("3", "Finished command-second");
 
     writeConfig({ shell: { kind: process.platform === "win32" ? "cmd" : "sh" } });
