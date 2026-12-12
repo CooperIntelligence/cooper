@@ -21,6 +21,14 @@ Cooper Code 是 AI 编码助手，提供终端界面和 Windows 桌面预览。�
 
 两个安装包都内置 PowerShell 7。首次启动时选择 API 协议，填写模型 ID、服务地址和 API 密钥。Desktop 随后会让你选择工作区。CLI 的安装、修复与卸载说明见 [使用参考](USAGE.md#windows-x64-原生试装)。
 
+### Linux 安装
+
+```bash
+curl -fsSL https://github.com/CooperIntelligence/cooper/releases/latest/download/install.sh | sh
+```
+
+一行安装原生 CLI 到 `~/.local/share/cooper` 并接入 `~/.local/bin`（需要 Linux x64/arm64 与 curl、tar、flock）。安装、升级、回滚与卸载说明见 [使用参考](USAGE.md#linux-原生安装)。
+
 ### npm CLI
 
 ```bash

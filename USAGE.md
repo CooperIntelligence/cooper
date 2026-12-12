@@ -10,6 +10,18 @@
 
 重跑安装包可以修复安装文件和用户 `PATH`。如果 Cooper CLI 正在运行，先退出相应实例。卸载入口在 Windows「已安装的应用」里的 **Cooper CLI**，重装后仍可使用 `~/.cooper` 下的配置和会话。
 
+### Linux 原生安装
+
+Linux x64 / arm64 上一行安装（安装脚本、运行时 tarball、launcher 与 `SHA256SUMS` 随每个 GitHub Release 发布）：
+
+```bash
+curl -fsSL https://github.com/CooperIntelligence/cooper/releases/latest/download/install.sh | sh
+```
+
+安装到 `~/.local/share/cooper`（`--install-root` 可覆盖），并在 `~/.local/bin/cooper` 放软链，打开新终端后 `cooper --version` 即可用。脚本需要 `curl`（或 `wget`）、`tar`、`sha256sum` 与 `flock`（util-linux）；下载后对照同一 Release 的 `SHA256SUMS` 校验，资产缺失或校验不匹配会拒绝安装，不留半装状态。
+
+重跑安装脚本会修复安装文件，`--version <版本>` 可安装并激活指定版本；如果 Cooper CLI 正在运行，安装会因运行锁立即报占用，先退出再重试。`cooper rollback` 回滚到上一个本地版本。卸载删除安装根与 `~/.local/bin/cooper` 软链即可，配置和会话仍在 `~/.cooper`。
+
 ### npm 与源码运行
 
 需要 Node.js 22.12.0 或更高版本。

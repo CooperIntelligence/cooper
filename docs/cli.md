@@ -38,6 +38,29 @@ SEA 打包需要 Node 26 或更新版本（ESM `mainFormat`）；npm 包本身�
 - 中断一个有工具调用的 Desktop 回合，重开后检查状态和只读核对，再验证继续。CLI 同时检查恢复会话和无头输出。
 - 安装新版本并检查用户配置和会话，验证 CLI 本地回滚。公开包与内部包并装后，分别检查启动入口、数据目录和独立卸载。
 
+## Linux 原生安装构建
+
+Linux 上准备 Rust 工具链与 Node 26。launcher 加安装脚本构成 Windows Setup 的对等物：`apps/cli/launcher`（跨平台状态机）+ `scripts/install-native-cli.sh`（对等 `install-native-cli.ps1`）。
+
+```bash
+version=$(node -p "require('./apps/cli/package.json').version")
+export COOPER_LAUNCHER_BUILD_VERSION=$version
+export COOPER_LAUNCHER_BUILD_CHANNEL=alpha   # 版本含 -alpha. 时用 alpha，否则 latest
+cargo test --manifest-path apps/cli/launcher/Cargo.toml --locked
+cargo build --manifest-path apps/cli/launcher/Cargo.toml --locked --release
+cp apps/cli/launcher/target/release/cooper "dist/cooper-launcher-$version-linux-$(node -p 'process.arch')"
+npm run package && npm run package:linux     # SEA + 运行时 tarball
+./scripts/install-native-cli.sh --from dist --version "$version" --install-root /tmp/cooper-test
+```
+
+首装走同卷暂存、暂存冒烟与原子改名；升级/修复持 `run.lock` 独占（`flock -n`，已有会话运行时立即报占用）后经 `--launcher-setup` 提交状态。遇到没有 `current.json` 的目录（解包过的 bundle）会拒绝覆盖。CI 的 `linux-runtime` job 构建并测试 launcher、shellcheck 安装脚本、并以 `--from dist` 走完整安装冒烟。
+
+发布时向 Release 追加的资产：`cooper-<版本>-linux-<arch>.tar.gz`、`cooper-launcher-<版本>-linux-<arch>`、`install.sh`（内容即 `scripts/install-native-cli.sh`）与 `SHA256SUMS`：
+
+```bash
+(cd dist && sha256sum cooper-*-linux-*.tar.gz cooper-launcher-* > SHA256SUMS)
+```
+
 ## Linux 沙箱助手构建
 
 在 Linux 上运行 `npm run build:linux-sandbox`。脚本从锁定的 Rust 依赖构建当前架构的助手，将它放进 CLI 与 Desktop 的输出目录。构建前需要 Rust 和 OpenSSL 开发库。源码调试可通过 `COOPER_LINUX_RUNTIME_DIR` 指定独立运行时目录。 [运行条件与网络配置](../USAGE.md#linux-沙箱)
