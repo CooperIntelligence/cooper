@@ -40,6 +40,19 @@ struct InstallState {
     channel: Channel,
 }
 
+fn expected_launcher_name() -> &'static str {
+    match (internal_launcher(), cfg!(windows)) {
+        (true, true) => "cooper-internal.exe",
+        (true, false) => "cooper-internal",
+        (false, true) => "cooper.exe",
+        (false, false) => "cooper",
+    }
+}
+
+fn payload_name() -> &'static str {
+    if cfg!(windows) { "cooper.exe" } else { "cooper" }
+}
+
 fn main() {
     match run() {
         Ok(code) => process::exit(code),
@@ -61,11 +74,7 @@ fn run() -> Result<i32> {
     }
 
     let executable = std::env::current_exe()?;
-    let expected_name = if internal_launcher() {
-        "cooper-internal.exe"
-    } else {
-        "cooper.exe"
-    };
+    let expected_name = expected_launcher_name();
     if !executable
         .file_name()
         .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(expected_name))
@@ -118,8 +127,18 @@ fn run() -> Result<i32> {
             check_version_channel(&state.active, internal_launcher())?;
             let program = installed_executable(root, &state.active)?;
             keep_launcher_alive_on_interrupt();
-            let status = Command::new(&program)
-                .args(args)
+            let mut command = Command::new(&program);
+            command.args(args);
+            #[cfg(unix)]
+            unsafe {
+                use std::os::unix::process::CommandExt;
+                // SIG_IGN survives exec; reset the child so Ctrl+C reaches it.
+                command.pre_exec(|| {
+                    libc::signal(libc::SIGINT, libc::SIG_DFL);
+                    Ok(())
+                });
+            }
+            let status = command
                 .status()
                 .map_err(|error| format!("could not start Cooper {}: {error}", state.active))?;
             Ok(status.code().unwrap_or(1))
@@ -138,7 +157,7 @@ fn installed_executable(root: &Path, version: &Version) -> Result<PathBuf> {
     let path = root
         .join("versions")
         .join(version.to_string())
-        .join("cooper.exe");
+        .join(payload_name());
     if !path.is_file() {
         return Err(format!("Cooper {version} is missing at {}", path.display()).into());
     }
@@ -154,10 +173,25 @@ fn open_lock(root: &Path, name: &str) -> io::Result<fs::File> {
         .open(root.join(name))
 }
 
+/// Windows: Setup and uninstall open this file with exclusive sharing, so a
+/// plain open fails while they run; concurrent launchers share it freely.
+#[cfg(windows)]
 fn hold_launch_lock(root: &Path) -> Result<fs::File> {
-    // Setup and uninstall open this file with exclusive sharing.
     open_lock(root, "run.lock")
         .map_err(|error| format!("could not open Cooper's launch lock: {error}").into())
+}
+
+/// Unix: an open alone is not mutual exclusion. A shared lock keeps concurrent
+/// launches side by side — the lock lives for the whole child session — while
+/// the installer's exclusive lock (held for the whole install) makes this call
+/// report busy, matching Setup on Windows.
+#[cfg(unix)]
+fn hold_launch_lock(root: &Path) -> Result<fs::File> {
+    let file = open_lock(root, "run.lock")
+        .map_err(|error| format!("could not open Cooper's launch lock: {error}"))?;
+    file.try_lock_shared()
+        .map_err(|error| format!("another Cooper installation is in progress: {error}"))?;
+    Ok(file)
 }
 
 fn setup_version(root: &Path, version: Version, internal: bool) -> Result<()> {
@@ -251,14 +285,22 @@ fn keep_launcher_alive_on_interrupt() {
     unsafe { SetConsoleCtrlHandler(Some(handle_interrupt), 1) };
 }
 
-#[cfg(not(windows))]
-compile_error!("the Cooper launcher currently targets Windows");
+/// Ctrl+C reaches the foreground process group, so the child still sees
+/// SIGINT; the launcher ignores it only to stay alive and forward the exit
+/// code. The spawn path resets the child's disposition because SIG_IGN
+/// survives exec.
+#[cfg(unix)]
+fn keep_launcher_alive_on_interrupt() {
+    unsafe { libc::signal(libc::SIGINT, libc::SIG_IGN); }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     use std::os::windows::fs::OpenOptionsExt;
 
+    #[cfg(windows)]
     #[test]
     fn setup_exclusive_lock_blocks_launch_and_version_switching() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -273,6 +315,26 @@ mod tests {
         Ok(())
     }
 
+    /// The installer's exclusive lock must exclude launchers, while
+    /// concurrent launchers (shared) coexist — the mirror image of the
+    /// Windows share-mode test above.
+    #[cfg(unix)]
+    #[test]
+    fn installer_lock_excludes_launchers_but_launchers_coexist() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let first = hold_launch_lock(dir.path())?;
+        let second = hold_launch_lock(dir.path())?;
+        let installer = open_lock(dir.path(), "run.lock")?;
+        assert!(installer.try_lock().is_err());
+        drop(first);
+        drop(second);
+        installer.try_lock()?;
+        assert!(hold_launch_lock(dir.path()).is_err());
+        drop(installer);
+        assert!(hold_launch_lock(dir.path()).is_ok());
+        Ok(())
+    }
+
     #[test]
     fn activation_and_rollback_commit_only_installed_versions() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -283,7 +345,7 @@ mod tests {
         for version in [&first, &second] {
             let installed = root.join("versions").join(version.to_string());
             fs::create_dir_all(&installed)?;
-            fs::write(installed.join("cooper.exe"), b"stub")?;
+            fs::write(installed.join(payload_name()), b"stub")?;
         }
         write_state(
             root,
@@ -319,7 +381,7 @@ mod tests {
         for version in [&public, &first, &second] {
             let directory = root.join("versions").join(version.to_string());
             fs::create_dir_all(&directory)?;
-            fs::write(directory.join("cooper.exe"), b"stub")?;
+            fs::write(directory.join(payload_name()), b"stub")?;
         }
         assert!(setup_version(root, public.clone(), true).is_err());
         assert!(setup_version(root, first.clone(), false).is_err());

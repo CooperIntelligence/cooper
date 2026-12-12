@@ -25,7 +25,7 @@ CLI 要求单次请求显式使用 `-p` 或 `--print`。`update [--check]` 和 `
 | 适配点 | Windows | Linux |
 | --- | --- | --- |
 | launcher 文件名 | `bin/cooper.exe`，internal 变体 `cooper-internal.exe` | `bin/cooper`，internal 变体 `cooper-internal`；文件名校验随平台放宽 |
-| `run.lock` 互斥 | Setup 以独占共享模式打开文件，launcher 打开失败即被阻塞 | 打开不构成互斥：launcher 改为 `try_lock()`，安装脚本持锁期间同样加锁 |
+| `run.lock` 互斥 | Setup 以独占共享模式打开文件，launcher 打开失败即被阻塞 | 打开不构成互斥：launcher 改为 `try_lock_shared()`——共享锁让并发会话共存（锁随子进程存活，独占会互斥两个 TUI），安装脚本全程持独占 `flock -n`，两侧互相报告占用 |
 | 中断处理 | `SetConsoleCtrlHandler` 使父进程在 Ctrl+C 后继续等待并回传子进程退出码 | launcher 等待期间忽略 SIGINT，信号由前台子进程响应，退出码同样回传 |
 | 安装与 PATH | Inno Setup 登记安装与卸载，广播环境变量变更 | 安装脚本解包到安装根，在 `~/.local/bin` 放 launcher 软链 |
 
@@ -33,7 +33,7 @@ CLI 要求单次请求显式使用 `-p` 或 `--print`。`update [--check]` 和 `
 
 安装脚本对应 [install-native-cli.ps1](../../../../scripts/install-native-cli.ps1) 的流程：同卷暂存 → 校验 staged launcher 能启动 → 移入安装根 → 写 `current.json` → 登记 PATH。安装根默认 `~/.local/share/cooper`（可用参数覆盖），PATH 入口是 `~/.local/bin/cooper` 软链到 `<root>/bin/cooper`。`current_exe()` 在 Linux 与 macOS 上解析软链得到真实路径，launcher 的安装根推导不受影响；软链避免修改 shell profile，也没有 Windows 那样的全局环境广播要发。
 
-安装、激活与卸载全程持有 `run.lock`。当前的 `open_lock` 只打开不加锁，在 Linux 上不构成任何互斥，接入前必须改为 `try_lock()`——这是把 launcher 带上 Linux 唯一必须修改的核心代码。
+安装、激活与卸载全程持有 `run.lock`。当前的 `open_lock` 只打开不加锁，在 Linux 上不构成任何互斥，接入前必须改为锁操作——launcher 侧 `try_lock_shared()`（共享：并发会话共存，安装的独占锁挡住双方），安装脚本侧 `flock -n` 独占（非阻塞：已有会话运行时立即报占用而非挂起）——这是把 launcher 带上 Linux 唯一必须修改的核心代码。Unix 上 launcher 等待子进程期间还须把 SIGINT 置为忽略、并在 `pre_exec` 里为子进程复位为默认（`SIG_IGN` 会穿过 exec 继承，Windows 的控制台处理器没有这个继承问题）。
 
 沙箱助手是版本资产，随版本目录放置，切换版本即切换助手；具体路径由安装脚本与宿主的查找约定决定，不进入 launcher 契约。卸载按安装根清理并移除软链，用户配置与会话继续由 `~/.cooper` 管理。
 
