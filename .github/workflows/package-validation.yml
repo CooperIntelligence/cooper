@@ -113,7 +113,7 @@ jobs:
       - name: Install Linux build and runtime dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bubblewrap libssl-dev pkg-config
+          sudo apt-get install -y --no-install-recommends bubblewrap libssl-dev pkg-config shellcheck
       - run: npm ci --workspace @cooper-intelligence/cooper-code --include-workspace-root
       - name: Set build identity
         run: |
@@ -138,6 +138,43 @@ jobs:
         run: npm run package
       - name: Package the runtime tarball
         run: npm run package:linux
+      - name: Build and test the native launcher
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./apps/cli/package.json').version")
+          case "$version" in
+            *-alpha.*) channel=alpha ;;
+            *-rc.*) channel=rc ;;
+            *) channel=latest ;;
+          esac
+          export COOPER_LAUNCHER_BUILD_VERSION="$version"
+          export COOPER_LAUNCHER_BUILD_CHANNEL="$channel"
+          cargo test --manifest-path apps/cli/launcher/Cargo.toml --locked
+          cargo build --manifest-path apps/cli/launcher/Cargo.toml --locked --release
+          launcher=apps/cli/launcher/target/release/cooper
+          actual=$("$launcher" --launcher-version)
+          test "$actual" = "$version"
+          cp "$launcher" "dist/cooper-launcher-$version-linux-$(node -p 'process.arch')"
+      - name: Lint the installer
+        run: shellcheck scripts/install-native-cli.sh
+      - name: Install through the native installer
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./apps/cli/package.json').version")
+          home="$RUNNER_TEMP/native-home"
+          mkdir -p "$home"
+          HOME="$home" ./scripts/install-native-cli.sh --from dist --version "$version"
+          root="$home/.local/share/cooper"
+          test "$("$root/bin/cooper" --launcher-version)" = "$version"
+          test "$("$root/bin/cooper" --version)" = "$version"
+          "$root/bin/cooper" --help >/dev/null
+          test -x "$root/versions/$version/sandbox/linux-$(node -p 'process.arch')/cooper-shell-sandbox"
+          test "$(readlink "$home/.local/bin/cooper")" = "$root/bin/cooper"
+          HOME="$home" ./scripts/install-native-cli.sh --from dist --version "$version"
+          if "$root/bin/cooper" rollback >/dev/null 2>&1; then
+            echo "rollback unexpectedly succeeded without a previous version" >&2
+            exit 1
+          fi
       - name: Smoke the runtime tarball
         run: |
           set -euo pipefail
@@ -185,6 +222,11 @@ jobs:
         with:
           name: package-linux
           path: dist/cooper-*-linux-*.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-linux-launcher
+          path: dist/cooper-launcher-*
           if-no-files-found: error
 
   inno-installers:
