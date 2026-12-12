@@ -143,8 +143,9 @@ if [ -n "$from_dir" ]; then
     [ -f "$from_dir/$launcher_name" ] || fail "missing artifact: $from_dir/$launcher_name"
   else
     set -- "$from_dir"/cooper-launcher-*-linux-"$arch"
-    [ $# -eq 1 ] && [ -f "$1" ] ||
+    if [ $# -ne 1 ] || [ ! -f "$1" ]; then
       fail "pass --version, or keep exactly one cooper-launcher-*-linux-$arch in $from_dir"
+    fi
     launcher_name=$(basename "$1")
     version=$(printf '%s' "$launcher_name" | sed 's/^cooper-launcher-\(.*\)-linux-[^-]*$/\1/')
   fi
