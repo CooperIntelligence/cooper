@@ -361,7 +361,11 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
       model: config.model,
       tools,
       messages,
-      context: { root, shellSandbox: options.shellSandbox, shellNetwork: linuxWorkspaceNetwork(root, config.linuxNetworkWorkspaces) },
+      context: {
+        root, shellSandbox: options.shellSandbox,
+        shellNetwork: linuxWorkspaceNetwork(root, config.linuxNetworkWorkspaces),
+        ...(config.shellSandbox ? { shellSandboxSettings: config.shellSandbox } : {}),
+      },
       mode,
       sandboxPlatform: options.sandboxPlatform,
       rules,

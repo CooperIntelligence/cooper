@@ -495,8 +495,11 @@ export class DesktopRuntime {
       });
       for await (const event of runAgent({
         provider: chat.provider, model: chat.config.model, tools: workspace.tools,
-        messages: chat.messages, context: { root: workspace.root, shellSandbox: this.shellSandbox,
-          shellNetwork: linuxWorkspaceNetwork(workspace.root, chat.config.linuxNetworkWorkspaces) }, mode: chat.mode, sandboxPlatform: this.sandboxPlatform,
+        messages: chat.messages, context: {
+          root: workspace.root, shellSandbox: this.shellSandbox,
+          shellNetwork: linuxWorkspaceNetwork(workspace.root, chat.config.linuxNetworkWorkspaces),
+          ...(chat.config.shellSandbox ? { shellSandboxSettings: chat.config.shellSandbox } : {}),
+        }, mode: chat.mode, sandboxPlatform: this.sandboxPlatform,
         rules: permissionRules.rules,
         grants: chat.grants,
         resolveAsk: chat.mode === "auto"

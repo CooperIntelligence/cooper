@@ -10,6 +10,7 @@ import {
   writeFileTool,
 } from "../src/tools/fs.js";
 import { createRunCommandTool, resolveCommandShell, runCommandTool } from "../src/tools/shell.js";
+import type { ShellSandboxRequest } from "../src/tools/shell-sandbox.js";
 import { toToolSpec } from "../src/tools/tool.js";
 
 let root: string;
@@ -370,18 +371,34 @@ describe("run_command", () => {
     'echo "${HOME:-fixture}"',
     "echo $global:HOME",
     "echo ${env:Home}",
-  ])("blocks the entire command when it contains %s", async (reference) => {
+  ])("blocks the entire host command when it contains %s", async (reference) => {
     const input = {
       command: `echo started > marker.txt; ${reference}`,
       description: "Check that the shell blocks HOME before any step runs.",
     };
-    expect(runCommandTool.inputSchema.safeParse(input).success).toBe(false);
+    expect(runCommandTool.inputSchema.safeParse(input).success).toBe(true);
     await expect(runCommandTool.preview?.(input, { root })).resolves.toMatchObject({ kind: "invalid" });
     await expect(runCommandTool.execute(input, { root })).resolves.toMatchObject({
       isError: true,
       content: expect.stringContaining("No command was started."),
     });
     await expect(fs.readdir(root)).resolves.toEqual([]);
+  });
+
+  it("passes HOME references to the platform sandbox", async () => {
+    const shellTool = createRunCommandTool({ kind: "bash", executable: "/bin/bash" });
+    const input = { command: "echo $HOME", description: "Print the sandbox home directory." };
+    const shellSandbox = vi.fn(async (_request: ShellSandboxRequest) => ({
+      kind: "exited" as const, code: 0, stdout: "scratch\n", stderr: "",
+    }));
+
+    expect(shellTool.inputSchema.safeParse(input).success).toBe(true);
+    await expect(shellTool.preview?.(input, { root, requireShellSandbox: true, shellSandbox }))
+      .resolves.toMatchObject({ kind: "command", command: input.command });
+    const result = await shellTool.execute(input, { root, requireShellSandbox: true, shellSandbox });
+    expect(result.isError).toBe(false);
+    expect(shellSandbox).toHaveBeenCalledTimes(1);
+    expect(shellSandbox.mock.calls[0]?.[0]?.args).toContain(input.command);
   });
 
   it("requires a nonblank description and carries it into the command preview", async () => {

@@ -20,11 +20,32 @@ const outside = path.join(outsideDirectory, "sentinel");
 const shellTool = createRunCommandTool(resolveCommandShell({ kind: "bash" }));
 const quote = (value) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 const exists = async (file) => access(file).then(() => true, () => false);
+let helper;
+for (const candidate of [
+  path.join(runtime, "cooper-shell-sandbox"),
+  path.join(runtime, "sandbox", `linux-${process.arch}`, "cooper-shell-sandbox"),
+]) {
+  if (await exists(candidate)) {
+    helper = candidate;
+    break;
+  }
+}
+assert.ok(helper, "The Linux sandbox helper must be next to the runtime or under sandbox/<arch>.");
+const support = JSON.parse(execFileSync(helper, ["--probe"], { encoding: "utf8" }));
+assert.equal(typeof support.isSupported, "boolean");
+assert.ok(Array.isArray(support.availableMethods));
+if (support.availableMethods.includes("bubblewrap")) {
+  assert.ok(support.bubblewrapNetwork, "Bubblewrap support must report its network capability.");
+  assert.ok(["supported", "unsupported"].includes(support.bubblewrapNetwork.proxyEnforcement));
+}
 
 async function execute(command, options = {}) {
   return shellTool.execute(
     { command, description: "Test Linux sandbox policy", timeout_ms: options.timeout ?? 30000 },
-    { root, requireShellSandbox: true, shellSandbox: sandbox, shellNetwork: options.network, signal: options.signal },
+    {
+      root, requireShellSandbox: true, shellSandbox: sandbox, shellNetwork: options.network,
+      signal: options.signal, shellSandboxSettings: options.settings,
+    },
   );
 }
 
@@ -47,9 +68,19 @@ try {
   assert.equal(linuxWorkspaceNetwork(alias, [root]), true);
   assert.equal(linuxWorkspaceNetwork(root, [alias]), false);
 
-  assert.match((await execute('touch "$HOME/cache-probe"')).content, /blocked/);
+  const homeProbeName = `cache-probe-${process.pid}`;
+  const homeProbe = await execute(`echo "$HOME"; touch "$HOME/${homeProbeName}"`);
+  assert.equal(homeProbe.isError, false, homeProbe.content);
+  assert.match(homeProbe.content, /cooper-shell-/);
+  assert.equal(await exists(path.join(os.homedir(), homeProbeName)), false);
   await allow("set -e; mkdir -p build/server; printf '%s\\n' \"it's working\" > build/server/check; touch \"$TMPDIR/cache-probe\"");
   assert.match(await allow("node --version"), /v\d+\.\d+/);
+  if (await exists(path.join(os.homedir(), ".local", "bin", "uv"))) {
+    assert.match(await allow("command -v uv"), /\.local[\\/]bin[\\/]uv/);
+  }
+  if (await exists(path.join(os.homedir(), ".cargo", "bin", "cargo"))) {
+    assert.match(await allow("cargo --version"), /cargo \d+\.\d+/);
+  }
   assert.equal(await readFile(path.join(root, "build/server/check"), "utf8"), "it's working\n");
   const denied = await execute("printf changed > " + quote(outside));
   assert.equal(denied.isError, true, denied.content);
@@ -57,6 +88,11 @@ try {
   assert.equal(await readFile(outside, "utf8"), "outside");
   const secret = await execute("cat .env");
   assert.ok(!secret.content.includes("test-marker"), secret.content);
+  const configuredCache = path.join(directory, "sandbox-cache");
+  await allow("test -d \"$COOPER_SANDBOX_CACHE\" && touch \"$COOPER_SANDBOX_CACHE/marker\"", {
+    settings: { readWrite: [configuredCache], env: { COOPER_SANDBOX_CACHE: configuredCache } },
+  });
+  assert.ok(await exists(path.join(configuredCache, "marker")));
   console.log("Offline workspace, private temp, protected file and outside writes verified.");
 
   const controller = new AbortController();

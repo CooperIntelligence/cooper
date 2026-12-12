@@ -25,8 +25,8 @@ npm run build              # 打包到 apps/cli/dist/cooper.mjs（bin 名 cooper
 
 ### Linux 沙箱
 
-Linux 上经批准的 shell 命令通过 MXC Bubblewrap 执行；各模式的差别在授权，不在沙箱。源码构建需要 Rust、OpenSSL 开发库和发行版的 `bubblewrap`。运行 `npm run build:linux-sandbox` 后，CLI 和 Desktop 开发入口会使用构建出的助手。
-助手必须位于可写的工作区之外。从 Cooper 源码启动时，可选择另一个项目作为工作区，例如 `npm run dev -- --cwd /home/alice/projects/example`。
+Linux 上经批准的 shell 命令通过 MXC Bubblewrap 执行；各模式的差别在授权，不在沙箱。沙箱默认只读暴露系统工具、当前 shell/运行时目录，以及 `~/.local/bin`、`~/.cargo/bin`、`~/.rustup`、fnm/nvm/Volta/Bun/Deno/pnpm/Go 等已知用户级工具目录；`HOME`、`XDG_*` 和 `TMPDIR` 仍指向每条命令的私有 scratch 目录。源码构建需要 Rust、OpenSSL 开发库和发行版的 `bubblewrap`。运行 `npm run build:linux-sandbox` 后，CLI 和 Desktop 开发入口会使用构建出的助手。`/status` 会探测 Bubblewrap 与联网依赖是否可用。
+助手必须位于可写的工作区之外。从 Cooper 源码启动时，可选择另一个项目作为工作区，例如 `npm run dev -- --cwd /home/alice/projects/example`；若要以仓库自身作为工作区，请把 `COOPER_LINUX_RUNTIME_DIR` 指向工作区之外的运行时目录。
 
 默认 shell 禁止出站。可以在用户配置中为一个工作区的真实绝对路径开启出站。条目只匹配该工作区，子工作区需各自配置。
 
@@ -35,6 +35,23 @@ Linux 上经批准的 shell 命令通过 MXC Bubblewrap 执行；各模式的差
 ```
 
 联网执行仍受同一文件边界约束。联网后端需要 TUN、slirp4netns、iproute2、util-linux 和 iptables 等主机依赖。助手或运行条件缺失时，shell 返回启动错误。 [MXC Bubblewrap 要求](https://github.com/microsoft/mxc/blob/v1.1.0/docs/backends/bwrap/bubblewrap-backend.md#prerequisites)
+
+需要让 uv、cargo、npm 等工具复用宿主缓存或配置时，只在用户级 `~/.cooper/config.json` 中显式开放目录；工作区配置不能扩大沙箱：
+
+```json
+{
+  "shellSandbox": {
+    "readOnly": ["/home/alice/.cargo"],
+    "readWrite": ["/home/alice/.cache/uv", "/home/alice/.local/share/uv"],
+    "env": {
+      "UV_CACHE_DIR": "/home/alice/.cache/uv",
+      "UV_PYTHON_INSTALL_DIR": "/home/alice/.local/share/uv/python"
+    }
+  }
+}
+```
+
+路径必须是绝对路径；`readOnly` 目录必须已存在，`readWrite` 目录会在首次执行时创建。`shellSandbox.env` 不能覆盖 `PATH`、`HOME`、`TMPDIR` 或 `XDG_*` 等隔离变量。
 
 ## 命令行参数
 

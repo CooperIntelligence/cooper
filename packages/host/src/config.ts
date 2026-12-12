@@ -58,6 +58,8 @@ export type Config = Required<ConnectionSettings> & {
   /** Model used to answer Auto approvals; falls back to `model`. */
   reviewModel?: string;
   linuxNetworkWorkspaces?: readonly string[];
+  /** Explicit read-only/read-write paths and environment for the Linux sandbox. */
+  shellSandbox?: Settings["shellSandbox"];
   webSearch: WebSearchConfig;
   sources: Partial<Record<ConfigKey, ConfigSource>>;
   settingsWarnings: string[];
@@ -256,6 +258,7 @@ export function resolveConfig(
     permissions: settings?.permissions ?? [],
     reviewModel: settings?.reviewModel,
     linuxNetworkWorkspaces: settings?.linuxNetworkWorkspaces,
+    shellSandbox: settings?.shellSandbox,
     webSearch,
     sources: {
       protocol: "config",

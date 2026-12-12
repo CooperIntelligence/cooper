@@ -88,6 +88,16 @@ describe("loadConfig", () => {
     expect(config.sources.shell).toBe("config");
   });
 
+  it("passes explicit Linux sandbox settings through the config", () => {
+    const shellSandbox = {
+      readOnly: ["/home/dev/.cargo/bin"],
+      readWrite: ["/home/dev/.cache/uv"],
+      env: { CARGO_HOME: "/home/dev/.cargo" },
+    };
+    writeConfig({ ...connection, shellSandbox });
+    expect(loadConfig({ home }).shellSandbox).toEqual(shellSandbox);
+  });
+
   it("ignores ambient overrides and keeps the saved key out of the process environment", () => {
     vi.stubEnv("COOPER_PROTOCOL", "anthropic-messages");
     vi.stubEnv("COOPER_MODEL", "env-model");

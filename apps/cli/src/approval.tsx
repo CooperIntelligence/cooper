@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Box, Text, useWindowSize } from "ink";
 import { editFileTool, writeFileTool, type ApprovalOutcome, type ApprovalRequest } from "@cooper/core";
 import { numericMenuLineCount, useNumericMenu } from "./numeric-menu.js";
@@ -53,16 +53,19 @@ function describePreview(request: ApprovalRequest) {
   };
 }
 
-export function ApprovalPanel({ request, onDecision, onInterrupt }: {
+export function ApprovalPanel({ request, onDecision, onInterrupt, deferUntilReady = true }: {
   request: ApprovalRequest;
   onDecision: (decision: ApprovalOutcome) => void;
   onInterrupt: () => void;
+  /** Render one frame early for renderToString tests, which never run effects. */
+  deferUntilReady?: boolean;
 }) {
   const { columns, rows } = useWindowSize();
   const width = Math.max(2, columns - 4);
   const [page, setPage] = useState(0);
   const [confirming, setConfirming] = useState(false);
   const [confirmPage, setConfirmPage] = useState(0);
+  const [inputReady, setInputReady] = useState(!deferUntilReady);
   const canGrantSession = request.allowSessionGrant === true;
   const preview = useMemo(() => describePreview(request), [request]);
   const fullTarget = useMemo(() => wrapPreviewText(preview.target, width), [preview.target, width]);
@@ -131,6 +134,14 @@ export function ApprovalPanel({ request, onDecision, onInterrupt }: {
       (confirming ? setConfirmPage : setPage)(next);
     },
   });
+
+  // The frame Ink writes during commit can reach the terminal before this
+  // panel's useInput effects attach. Keep the panel invisible for that one
+  // render so a key pressed as soon as it appears cannot be lost.
+  useEffect(() => {
+    if (deferUntilReady) setInputReady(true);
+  }, [deferUntilReady]);
+  if (!inputReady) return null;
 
   return (
     <Box width="100%" flexDirection="column" borderStyle="round" borderColor="yellow" paddingX={1}>

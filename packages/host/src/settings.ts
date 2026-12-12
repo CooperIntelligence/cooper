@@ -26,6 +26,15 @@ const modelTier = z.strictObject({
   maxOutputTokens: z.number().int().positive().optional(),
 });
 
+const shellSandboxSchema = z.object({
+  readOnly: z.array(z.string().startsWith("/")).optional(),
+  readWrite: z.array(z.string().startsWith("/")).optional(),
+  env: z.record(
+    z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
+    z.string(),
+  ).optional(),
+}).strict();
+
 export const providerProtocols = ["openai-chat", "anthropic-messages", "openai-responses"] as const;
 
 const settingsSchema = z.object({
@@ -42,6 +51,7 @@ const settingsSchema = z.object({
   // permission error names the rule path instead of "invalid settings".
   permissions: z.array(z.unknown()).optional(),
   linuxNetworkWorkspaces: z.array(z.string().startsWith("/")).optional(),
+  shellSandbox: shellSandboxSchema.optional(),
   shell: z.object({
     kind: z.enum(commandShellKinds),
     executable: z.string().trim().min(1).optional(),
@@ -70,6 +80,10 @@ const KNOWN_SHAPE: Record<string, string[] | true> = {
   mode: true,
   permissions: true,
   linuxNetworkWorkspaces: true,
+  // The zod schema is strict, so nested keys are rejected directly instead of
+  // being reported as unknown settings; `env` intentionally accepts arbitrary
+  // variable names.
+  shellSandbox: true,
   shell: ["kind", "executable"],
   context: ["window", "reserveOutputTokens", "compact", "summaryModel"],
   webSearch: ["provider", "apiKeyEnv"],
