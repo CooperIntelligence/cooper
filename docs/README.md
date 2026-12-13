@@ -44,7 +44,7 @@ packages/core/            内核：不依赖 Ink/React，不直接读写终端
   src/mcp/                MCP 配置、客户端、工具与资源适配
   src/session.ts          会话持久化与恢复
   src/instructions.ts     COOPER.md / AGENTS.md 加载
-packages/shell-sandbox/   Linux MXC Bubblewrap 执行助手
+packages/shell-sandbox/   Linux bubblewrap 执行助手
 scripts/                  CLI 打包、原生安装（Windows Setup、Linux 安装脚本）与内部安装包构建
 docker/exam/              考试机基线镜像与启动入口
 docs/                     本组文档

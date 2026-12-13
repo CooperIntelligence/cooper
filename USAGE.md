@@ -37,7 +37,7 @@ npm run build              # 打包到 apps/cli/dist/cooper.mjs（bin 名 cooper
 
 ### Linux 沙箱
 
-Linux 上经批准的 shell 命令通过 MXC Bubblewrap 执行；各模式的差别在授权，不在沙箱。沙箱默认只读暴露系统工具、当前 shell/运行时目录，以及 `~/.local/bin`、`~/.cargo/bin`、`~/.rustup`、fnm/nvm/Volta/Bun/Deno/pnpm/Go 等已知用户级工具目录；`HOME`、`XDG_*` 和 `TMPDIR` 仍指向每条命令的私有 scratch 目录。源码构建需要 Rust、OpenSSL 开发库和发行版的 `bubblewrap`。运行 `npm run build:linux-sandbox` 后，CLI 和 Desktop 开发入口会使用构建出的助手。`/status` 会探测 Bubblewrap 与联网依赖是否可用。
+Linux 上经批准的 shell 命令通过 `bubblewrap` 直接执行；各模式的差别在授权，不在沙箱。沙箱默认只读暴露系统工具、当前 shell/运行时目录，以及 `~/.local/bin`、`~/.cargo/bin`、`~/.rustup`、fnm/nvm/Volta/Bun/Deno/pnpm/Go 等已知用户级工具目录；`HOME`、`XDG_*` 和 `TMPDIR` 仍指向每条命令的私有 scratch 目录。工作区里的 `.git` 可读写，但 `.git/hooks` 与 `.git/config` 以只读方式挂载。源码构建只需要 Rust 和发行版的 `bubblewrap`。运行 `npm run build:linux-sandbox` 后，CLI 和 Desktop 开发入口会使用构建出的助手。`/status` 会探测 `bwrap` 是否可用。
 助手必须位于可写的工作区之外。从 Cooper 源码启动时，可选择另一个项目作为工作区，例如 `npm run dev -- --cwd /home/alice/projects/example`；若要以仓库自身作为工作区，请把 `COOPER_LINUX_RUNTIME_DIR` 指向工作区之外的运行时目录。
 
 默认 shell 禁止出站。可以在用户配置中为一个工作区的真实绝对路径开启出站。条目只匹配该工作区，子工作区需各自配置。
@@ -46,7 +46,7 @@ Linux 上经批准的 shell 命令通过 MXC Bubblewrap 执行；各模式的差
 { "linuxNetworkWorkspaces": ["/home/alice/projects/example"] }
 ```
 
-联网执行仍受同一文件边界约束。联网后端需要 TUN、slirp4netns、iproute2、util-linux 和 iptables 等主机依赖。助手或运行条件缺失时，shell 返回启动错误。 [MXC Bubblewrap 要求](https://github.com/microsoft/mxc/blob/v1.1.0/docs/backends/bwrap/bubblewrap-backend.md#prerequisites)
+联网执行仍受同一文件边界约束。直接 `bubblewrap` 后端保留宿主网络命名空间，没有代理或域名过滤：一次命令要么完全联网，要么完全不联网。助手或 `bwrap` 缺失时，shell 返回启动错误。
 
 需要让 uv、cargo、npm 等工具复用宿主缓存或配置时，只在用户级 `~/.cooper/config.json` 中显式开放目录；工作区配置不能扩大沙箱：
 
@@ -64,6 +64,8 @@ Linux 上经批准的 shell 命令通过 MXC Bubblewrap 执行；各模式的差
 ```
 
 路径必须是绝对路径；`readOnly` 目录必须已存在，`readWrite` 目录会在首次执行时创建。`shellSandbox.env` 不能覆盖 `PATH`、`HOME`、`TMPDIR` 或 `XDG_*` 等隔离变量。
+
+需要 GPU 时在同一个对象里设置 `"gpu": true`。助手会把 WSL2 的 `/dev/dxg`（或原生 Linux 的 `/dev/nvidia*`、`/dev/dri/*`）和驱动库传进沙箱。GPU 设备会扩大内核驱动攻击面，只在任务确实需要时开启。
 
 ## 命令行参数
 
@@ -246,11 +248,14 @@ echo "列出行数最多的文件" | npm run dev -- -p
 | `list_dir`、`read`、`grep` | `read` |
 | `load_skill`、`mcp_list_resources`、`mcp_list_resource_templates`、`mcp_read_resource` | `read` |
 | `write`、`edit` | `write` |
+| `git` | `execute`（`git.read` / `git.write` / `git.net` / `git.hooks`） |
 | `shell` | `execute` |
 | MCP 服务器暴露的工具（`mcp__<server>__<tool>`） | `execute` |
 | `web_fetch`、`web_search` | `network` |
 
-`/tools` 可以随时查看当前生效的工具与能力。文件工具校验工作区边界。命令从工作区内启动。Linux 通过 MXC Bubblewrap 限制 shell 的访问范围。受信任的 MCP 服务器使用其自身的进程或远端环境执行。
+`/tools` 可以随时查看当前生效的工具与能力。文件工具校验工作区边界。命令从工作区内启动。Linux 通过 `bubblewrap` 限制 shell 的访问范围。受信任的 MCP 服务器使用其自身的进程或远端环境执行。
+
+`git` 工具使用结构化操作，不经过 shell：`status`、`diff`、`log` 是 `git.read`；`add`、`commit`、`init` 是 `git.write`；`hook_install` 是 `git.hooks`。安装 hook 时把仓库里的 `.githooks/pre-commit` 通过 `core.hooksPath` 注册，不写 `.git/hooks`；这个动作必须人工批准。
 
 `shell` 的每次调用都需要 `description`。模型用一句话说明命令的目的和主要影响，复合命令应概括重要步骤。审批面板同时显示这句说明和实际命令。
 

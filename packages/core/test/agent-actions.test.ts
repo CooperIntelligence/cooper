@@ -450,3 +450,55 @@ describe("standing rules", () => {
     expect(toolEnd(events).denied).toBe(true);
   });
 });
+
+describe("git actions", () => {
+  const gitRead: Tool = {
+    name: "fake_git_read",
+    description: "Reads git status.",
+    inputSchema: emptyInput,
+    capabilities: ["execute"],
+    actionOf: () => ({ kind: "git.read", operation: "status" }),
+    async execute() {
+      return { content: "## main" };
+    },
+  };
+
+  const gitHook: Tool = {
+    name: "fake_git_hook",
+    description: "Installs a git hook.",
+    inputSchema: emptyInput,
+    capabilities: ["execute"],
+    actionOf: () => ({ kind: "git.hooks", operation: "hook_install" }),
+    async execute() {
+      return { content: "installed" };
+    },
+  };
+
+  it("allows git.read in plan without approval", async () => {
+    const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "allow");
+    const events = await run(gitRead, {}, "plan", approve);
+    expect(approve).not.toHaveBeenCalled();
+    expect(toolEnd(events).denied).toBe(false);
+    expect(toolEnd(events).result.content).toBe("## main");
+  });
+
+  it("forces human approval for git.hooks even in auto", async () => {
+    const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "allow");
+    const resolveAsk = vi.fn<AskResolver>(async () => ({
+      decision: "allow",
+      reason: "routine",
+    }));
+    const events = await run(gitHook, {}, "auto", approve, undefined, undefined, resolveAsk);
+    expect(resolveAsk).not.toHaveBeenCalled();
+    expect(approve).toHaveBeenCalledTimes(1);
+    expect(toolEnd(events).denied).toBe(false);
+    expect(toolEnd(events).result.content).toBe("installed");
+  });
+
+  it("denies git.hooks in plan before asking", async () => {
+    const approve = vi.fn((_request: ApprovalRequest): ApprovalOutcome => "allow");
+    const events = await run(gitHook, {}, "plan", approve);
+    expect(approve).not.toHaveBeenCalled();
+    expect(toolEnd(events).denied).toBe(true);
+  });
+});

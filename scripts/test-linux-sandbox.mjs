@@ -4,7 +4,7 @@ import { access, mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
-import { createRunCommandTool, resolveCommandShell } from "../packages/core/src/index.js";
+import { createRunCommandTool, gitTool, resolveCommandShell } from "../packages/core/src/index.js";
 import { linuxWorkspaceNetwork, localShellSandbox } from "../packages/host/src/index.js";
 
 assert.equal(process.platform, "linux", "This check requires the Linux kernel");
@@ -88,6 +88,42 @@ try {
   assert.equal(await readFile(outside, "utf8"), "outside");
   const secret = await execute("cat .env");
   assert.ok(!secret.content.includes("test-marker"), secret.content);
+
+  await unlink(path.join(root, ".env")).catch(() => undefined);
+  await allow("git init -q");
+  await allow("printf 'tracked\\n' > tracked.txt && git add -A && git -c user.name=Cooper -c user.email=cooper@example.com commit -qm init && git status --short");
+  assert.match(await allow("git log --oneline"), /init/);
+  const hookWrite = await execute("printf changed > .git/hooks/evil");
+  assert.equal(hookWrite.isError, true, hookWrite.content);
+  const configWrite = await execute("printf changed >> .git/config");
+  assert.equal(configWrite.isError, true, configWrite.content);
+  console.log("Git checkout works; hooks and config stay read-only.");
+
+  execFileSync("git", ["config", "user.name", "Cooper"], { cwd: root });
+  execFileSync("git", ["config", "user.email", "cooper@example.com"], { cwd: root });
+  const gitContext = { root, requireShellSandbox: true, shellSandbox: sandbox };
+  const gitStatus = await gitTool.execute({ operation: "status" }, gitContext);
+  assert.equal(gitStatus.isError, false, gitStatus.content);
+  await mkdir(path.join(root, ".githooks"), { recursive: true });
+  await writeFile(path.join(root, ".githooks", "pre-commit"),
+    "#!/bin/sh\necho GIT_TOOL_HOOK_RAN\n", { mode: 0o755 });
+  const hooked = await gitTool.execute({ operation: "hook_install" }, gitContext);
+  assert.equal(hooked.isError, undefined, hooked.content);
+  await writeFile(path.join(root, "git-tool.txt"), "tool\n");
+  const staged = await gitTool.execute({ operation: "add", paths: ["git-tool.txt"] }, gitContext);
+  assert.equal(staged.isError, false, staged.content);
+  const committed = await gitTool.execute({ operation: "commit", message: "via git tool" }, gitContext);
+  assert.equal(committed.isError, false, committed.content);
+  assert.match(committed.content, /GIT_TOOL_HOOK_RAN/);
+  console.log("Git tool works through the sandbox; installed hook ran.");
+
+  if (process.argv.includes("--gpu")) {
+    const gpu = await execute("nvidia-smi -L", { settings: { gpu: true } });
+    assert.equal(gpu.isError, false, gpu.content);
+    assert.match(gpu.content, /GPU|NVIDIA/i);
+    console.log("GPU device passthrough verified.");
+  }
+
   const configuredCache = path.join(directory, "sandbox-cache");
   await allow("test -d \"$COOPER_SANDBOX_CACHE\" && touch \"$COOPER_SANDBOX_CACHE/marker\"", {
     settings: { readWrite: [configuredCache], env: { COOPER_SANDBOX_CACHE: configuredCache } },

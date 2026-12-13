@@ -63,9 +63,9 @@ npm run package && npm run package:linux     # SEA + 运行时 tarball
 
 ## Linux 沙箱助手构建
 
-在 Linux 上运行 `npm run build:linux-sandbox`。脚本从锁定的 Rust 依赖构建当前架构的助手，将它放进 CLI 与 Desktop 的输出目录。构建前需要 Rust 和 OpenSSL 开发库。源码调试可通过 `COOPER_LINUX_RUNTIME_DIR` 指定独立运行时目录。 [运行条件与网络配置](../USAGE.md#linux-沙箱)
+在 Linux 上运行 `npm run build:linux-sandbox`。脚本从锁定的 Rust 依赖构建当前架构的助手，将它放进 CLI 与 Desktop 的输出目录。构建前需要 Rust 和发行版的 `bubblewrap`。源码调试可通过 `COOPER_LINUX_RUNTIME_DIR` 指定独立运行时目录。 [运行条件与网络配置](../USAGE.md#linux-沙箱)
 
-真实内核验收可用 `node --import tsx scripts/test-linux-sandbox.mjs apps/cli/dist/sandbox/linux-x64`，ARM64 使用对应目录。添加 `--online` 验证依赖安装，添加 `--next` 验证使用已安装依赖的 Next 构建。容器内需要允许建立嵌套命名空间。Docker 开启联网验收时还要给测试容器提供 TUN。
+真实内核验收可用 `node --import tsx scripts/test-linux-sandbox.mjs apps/cli/dist/sandbox/linux-x64`，ARM64 使用对应目录。添加 `--online` 验证依赖安装，添加 `--gpu` 验证设备透传，添加 `--next` 验证使用已安装依赖的 Next 构建。容器内需要允许建立嵌套命名空间。
 
 ## 无头输出契约
 

@@ -66,7 +66,7 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 
 ## 动作
 
-[`Action`](../packages/core/src/permission/action.ts) 有七种，由工具在解析输入后构造：
+[`Action`](../packages/core/src/permission/action.ts) 有十一种，由工具在解析输入后构造：
 
 | kind | 携带 | 资源字符串（规则匹配用） |
 | --- | --- | --- |
@@ -76,6 +76,10 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 | `mcp` | 服务器与工具名 | `server__tool` |
 | `mcp.read` | 服务器与可选 URI | 服务器名 |
 | `skill.read` | 规范化 ref 与可选文件 | ref（浏览目录时为 `*`） |
+| `git.read` | 只读 git 操作（status/diff/log） | 操作名 |
+| `git.write` | 写 git 操作（init/add/commit） | 操作名 |
+| `git.net` | 联网 git 操作（fetch/pull/push/clone） | 操作名 |
+| `git.hooks` | 安装 `core.hooksPath` | `hook_install` |
 
 - **边界只对文件动作存在**。`contain()` 返回 `inside` / `outside` / `unknown`；`outside` 或 `unknown` 一律拒绝，不猜。
 - `exec`、`net`、`mcp` 没有边界。没有操作系统沙箱时，它们只有“禁止 / 每次问 / 用户担保过的规则”三种状态。
@@ -85,7 +89,7 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 
 `decide()` 严格按下面的顺序求值：
 
-1. **上限**：`plan` 只放行只读动作（`fs.read`、`skill.read`、`mcp.read`）；其余预设的上限是“工作区”。
+1. **上限**：`plan` 只放行只读动作（`fs.read`、`skill.read`、`mcp.read`、`git.read`）；其余预设的上限是“工作区”。
 2. **文件边界**：`fs.*` 的 `containment` 不是 `inside` 时直接拒绝。
 3. **规则**：按顺序遍历，**最后一条匹配的赢**。`exec` 先按段分别求值，取最严的结果；不可分析的命令不允许被任何 allow 规则放行，只有 deny 规则能命中整条命令。
 4. **底线（floor）**：内置四条，只能加严、不能放松。
@@ -101,12 +105,12 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 
 预设是纯数据，没有隐藏分支：
 
-| 预设 | 上限 | fs.read | fs.write | exec | net | mcp | skill.read / mcp.read |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `plan` | 只读 | allow | deny | deny | deny | deny | allow |
-| `manual` | 工作区 | allow | ask | ask | ask | ask | allow |
-| `acceptEdits` | 工作区 | allow | allow | ask | ask | ask | allow |
-| `dontAsk` | 工作区 | allow | deny | deny | deny | deny | allow |
+| 预设 | 上限 | fs.read | fs.write | exec | net | mcp | skill.read / mcp.read | git.read | git.write | git.net | git.hooks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `plan` | 只读 | allow | deny | deny | deny | deny | allow | allow | deny | deny | deny |
+| `manual` | 工作区 | allow | ask | ask | ask | ask | allow | allow | ask | ask | ask |
+| `acceptEdits` | 工作区 | allow | allow | ask | ask | ask | allow | allow | ask | ask | ask |
+| `dontAsk` | 工作区 | allow | deny | deny | deny | deny | allow | allow | deny | deny | deny |
 
 预设只决定“默认值”，不决定“谁来回答”。预设是内部构件；用户看到的是上面那张模式表：Ask = `manual`，Accept edits = `acceptEdits`，Auto = `acceptEdits` + reviewer。
 
@@ -207,8 +211,17 @@ shell 没有“工作区内/外”之分——没有沙箱时，任何命令都�
 - [`analyzeShell()`](../packages/core/src/permission/shell.ts) 把命令切成若干简单命令；它只是**匹配辅助**，不是安全边界。
 - 遇到 `$()`、反引号、`${}`、重定向、子 shell、`eval`、解释器、`cd`/`export` 等状态改变、`find -exec`、PowerShell 的 `@`/反引号/`--%`、cmd 的 `%`/`!`/`^` 等，返回 `analyzable: false`：规则不能放行，但 **Auto 的 reviewer 仍然可以**——这正是 Auto 存在的意义，reviewer 承担了“看不懂也要做决定”的责任。
 - 可分析的命令按段匹配规则，取最严的一段。
-- 沙箱目前只接了 Linux（MXC Bubblewrap）；Windows 与 macOS 暂无。沙箱不改变规则与审批的判断，只决定“批准之后命令在哪里跑”，并在写入前校验沙箱项目根；沙箱不可用或项目根校验失败时在提问/执行之前就拒绝，绝不回退到宿主。reviewer 收到的隔离事实也按此生成，不会在 Windows 上声称有沙箱。
-- Linux 沙箱默认只读暴露系统工具和已知的用户级工具链目录（`~/.local/bin`、`~/.cargo/bin`、`~/.rustup`、fnm/nvm/Volta/Bun/Deno/pnpm/Go 等），但不会挂载整个家目录。`HOME` 与 `XDG_*` 仍指向私有 scratch；需要持久缓存或配置时，由用户级 `config.json` 的 `shellSandbox.readOnly` / `readWrite` / `env` 显式开放，工作区配置不能扩大边界。`/status` 使用 MXC `platform_support()` 探测 Bubblewrap 与联网依赖。
+- 沙箱目前只接了 Linux（直接调用 `bubblewrap`）；Windows 与 macOS 暂无。沙箱不改变规则与审批的判断，只决定“批准之后命令在哪里跑”，并在写入前校验沙箱项目根；沙箱不可用或项目根校验失败时在提问/执行之前就拒绝，绝不回退到宿主。reviewer 收到的隔离事实也按此生成，不会在 Windows 上声称有沙箱。
+- Linux 沙箱默认只读暴露系统工具和已知的用户级工具链目录（`~/.local/bin`、`~/.cargo/bin`、`~/.rustup`、fnm/nvm/Volta/Bun/Deno/pnpm/Go 等），但不会挂载整个家目录。工作区里的 `.git` 可读写，`.git/hooks` 与 `.git/config` 只读。`HOME` 与 `XDG_*` 仍指向私有 scratch；需要持久缓存或配置时，由用户级 `config.json` 的 `shellSandbox.readOnly` / `readWrite` / `env` / `gpu` 显式开放，工作区配置不能扩大边界。`/status` 探测 `bwrap` 是否可用；联网是每命令全有或全无，没有代理或域名过滤。
+
+## git
+
+git 不是普通 shell 命令，而是独立工具（`packages/core/src/tools/git.ts`）。它把仓库分成两个平面：
+
+- **控制面**在宿主进程执行：`init`、`hook_install`。它只接受固定操作，不拼 shell；`hook_install` 把仓库里的 `.githooks/pre-commit` 通过 `core.hooksPath` 注册，而不是写 `.git/hooks`。这个动作是 `git.hooks`，即使 Auto 模式也必须由人批准。
+- **数据面**在 sandbox 里执行：`status`、`diff`、`log`、`add`、`commit`。工作区 `.git` 可写，`.git/config` 与 `.git/hooks` 只读；commit 时 git 从 `.githooks` 读取并执行 hook。`GIT_CONFIG_NOSYSTEM=1`、`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_TERMINAL_PROMPT=0`，不允许模型传 `-c`、`--git-dir`、`--work-tree` 等参数。
+
+`git.read` 在 plan 下允许；`git.write`、`git.net`、`git.hooks` 按预设询问/拒绝。规则按操作名匹配，例如 `{ "action": "git.write", "resource": "commit", "effect": "allow" }`。grant 键是 `git.read:status`、`git.write:commit`、`git.hooks:hook_install`。
 
 ## skill 与 MCP
 
@@ -225,7 +238,7 @@ shell 没有“工作区内/外”之分——没有沙箱时，任何命令都�
 - `permission/{contain,action,rules,floor,preset,decide,shell,config,files,grants,mode,ask}.ts` 与 `reviewer.ts`；
 - 四种模式 Plan / Ask / Accept edits / Auto；模式 = preset + resolver；
 - Auto 的 reviewer 覆盖 shell / 网页 / MCP / 文件动作，拿不准即拒绝；
-- 七类动作全部接入 `actionOf → resolveAction → decide`；
+- 十一类动作全部接入 `actionOf → resolveAction → decide`；git 由独立 `git` 工具执行，控制面（init/hook_install）在宿主、数据面（status/diff/log/add/commit）在沙箱；
 - 三层规则文件、`/reload`、`/status`（模式、审批者、规则数、grant 列表），以及 CLI 和 Desktop 的 session grant；
 - `list_dir` 和 `grep` 遍历时通过 `readDecision` 逐路径检查读取权限；
 - headless 的 `--allow` / `--allow-exec` / 退出码 2 / 启动横幅；
