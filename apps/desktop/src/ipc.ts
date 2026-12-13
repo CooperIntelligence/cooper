@@ -42,7 +42,6 @@ export type DesktopState = {
   model: string;
   expandReasoning: boolean;
   mode: DesktopMode;
-  linuxShellStatus?: "available" | "unavailable";
   sessionId: string | null;
   sessions: { id: string; title: string }[];
   messages: (ChatMessage | ToolDisplay)[];

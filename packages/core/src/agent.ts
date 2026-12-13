@@ -5,7 +5,7 @@ import { inputTokenCount } from "./provider/types.js";
 import type { Continuation } from "./provider/continuation.js";
 import { providerRetryDelay } from "./provider/retry.js";
 import path from "node:path";
-import { resolveInRoot, resolveSandboxProjectRoot } from "./tools/paths.js";
+import { resolveInRoot } from "./tools/paths.js";
 import {
   DEFAULT_CONTEXT_CONFIG,
   estimateContextTokens,
@@ -30,7 +30,6 @@ import {
   type ToolResult,
 } from "./tools/tool.js";
 import type { ApprovalOutcome, AskResolver, AskReview } from "./permission/ask.js";
-import type { ShellSandboxPlatform } from "./tools/shell-sandbox.js";
 import {
   isReadOnlyAction,
   requiresHumanApproval,
@@ -139,7 +138,6 @@ export type RunAgentOptions = {
    * `ask`; the agent takes it as given and never falls back to another mode.
    */
   mode: ModeName;
-  sandboxPlatform?: ShellSandboxPlatform;
   rules?: readonly Rule[];
   /** Memory-only approvals for this conversation; never persisted. */
   grants?: SessionGrants;
@@ -333,7 +331,6 @@ export async function* runAgent(
   const toolContext: ToolContext = {
     ...context,
     ...(options.signal !== undefined ? { signal: options.signal } : {}),
-    requireShellSandbox: Boolean(options.sandboxPlatform),
   };
   const maxTurns = options.maxTurns ?? 25;
   const specs = tools.map(toToolSpec);
@@ -611,12 +608,7 @@ export async function* runAgent(
           }
         }
 
-        if (action && tool.name === "shell" && toolContext.requireShellSandbox && !toolContext.shellSandbox) {
-          // A sandboxed shell that cannot start must not fall back to the host,
-          // and there is no point asking for approval before saying so.
-          denied = true;
-          result = { content: "The shell sandbox is unavailable. No command was started.", isError: true };
-        } else if (action) {
+        if (action) {
           // New engine: tools that describe their action go through decide().
           const verdict = decide(action, actionPreset(options.mode), options.rules ?? []);
           if (options.recoveryReadOnly && !isReadOnlyAction(action.kind)) {
@@ -723,18 +715,6 @@ export async function* runAgent(
           }
         }
 
-        if (result === undefined) {
-          const sandboxWrite = options.sandboxPlatform !== undefined &&
-            action?.kind === "fs.write";
-          if (sandboxWrite) {
-            try {
-              await resolveSandboxProjectRoot(toolContext.root);
-            } catch (error) {
-              denied = true;
-              result = { content: error instanceof Error ? error.message : String(error), isError: true };
-            }
-          }
-        }
         if (result === undefined) {
           yield { type: "tool-start", call, summary, actionKind, mutable };
           toolContext.signal?.throwIfAborted();

@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createRunCommandTool, hasSessionLocks, SessionWriter, resumeSession, runCommandTool, sessionsDir, type AssistantMessage, type ChatRequest, type ProviderEvent, type ShellSandbox, type Tool } from "@cooper/core";
+import { createRunCommandTool, hasSessionLocks, SessionWriter, resumeSession, runCommandTool, sessionsDir, type AssistantMessage, type ChatRequest, type ProviderEvent, type Tool } from "@cooper/core";
 import { parseSettings, readSettingsDocument, resolveConfig } from "@cooper/host";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DraftStore } from "../src/drafts.js";
@@ -289,8 +289,7 @@ it("shows the shell description with the command before approval", async () => {
 it("auto mode reviews a command instead of asking the user", async () => {
   await runtime.dispose();
   testTool = createRunCommandTool({ kind: "powershell", executable: process.execPath });
-  const sandbox = vi.fn<ShellSandbox>().mockResolvedValue({ kind: "exited", code: 0, stdout: "isolated output", stderr: "" });
-  runtime = new DesktopRuntime((event) => events.push(event), new DraftStore(draftDirectory), home, undefined, sandbox);
+  runtime = new DesktopRuntime((event) => events.push(event), new DraftStore(draftDirectory), home);
   await expect(runtime.openWorkspace(root)).resolves.toMatchObject({ mode: "ask" });
   expect(runtime.setMode("auto").mode).toBe("auto");
 
@@ -302,7 +301,6 @@ it("auto mode reviews a command instead of asking the user", async () => {
   ];
   const state = await runtime.send("Print a marker");
   expect(events.some(({ type }) => type === "approval")).toBe(false);
-  expect(sandbox).not.toHaveBeenCalled();
   expect(requests).toHaveLength(3);
   expect(requests[1]?.tools).toEqual([]);
   expect(requests[2]?.messages).toContainEqual(expect.objectContaining({

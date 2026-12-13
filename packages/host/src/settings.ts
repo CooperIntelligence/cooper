@@ -26,16 +26,6 @@ const modelTier = z.strictObject({
   maxOutputTokens: z.number().int().positive().optional(),
 });
 
-const shellSandboxSchema = z.object({
-  readOnly: z.array(z.string().startsWith("/")).optional(),
-  readWrite: z.array(z.string().startsWith("/")).optional(),
-  env: z.record(
-    z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
-    z.string(),
-  ).optional(),
-  gpu: z.boolean().optional(),
-}).strict();
-
 export const providerProtocols = ["openai-chat", "anthropic-messages", "openai-responses"] as const;
 
 const settingsSchema = z.object({
@@ -51,8 +41,6 @@ const settingsSchema = z.object({
   // Validated by @cooper/core when the effective rules are loaded, so the
   // permission error names the rule path instead of "invalid settings".
   permissions: z.array(z.unknown()).optional(),
-  linuxNetworkWorkspaces: z.array(z.string().startsWith("/")).optional(),
-  shellSandbox: shellSandboxSchema.optional(),
   shell: z.object({
     kind: z.enum(commandShellKinds),
     executable: z.string().trim().min(1).optional(),
@@ -80,11 +68,6 @@ const KNOWN_SHAPE: Record<string, string[] | true> = {
   showReasoning: true,
   mode: true,
   permissions: true,
-  linuxNetworkWorkspaces: true,
-  // The zod schema is strict, so nested keys are rejected directly instead of
-  // being reported as unknown settings; `env` intentionally accepts arbitrary
-  // variable names.
-  shellSandbox: true,
   shell: ["kind", "executable"],
   context: ["window", "reserveOutputTokens", "compact", "summaryModel"],
   webSearch: ["provider", "apiKeyEnv"],
@@ -188,6 +171,16 @@ export function parseSettings(values: Record<string, unknown>, file: string): Lo
         "COOPER_API_KEY to the top-level baseURL and apiKey fields.",
     );
     delete raw.env;
+  }
+
+  for (const [key, message] of [
+    ["shellSandbox", "the Linux shell sandbox was removed; commands run as the host user"],
+    ["linuxNetworkWorkspaces", "shell commands now use the host network; use permission rules for web tools"],
+  ] as const) {
+    if (Object.hasOwn(raw, key)) {
+      warnings.push(`${file}: "${key}" is no longer supported (ignored). ${message}.`);
+      delete raw[key];
+    }
   }
 
   if (raw.mode === "auto") {

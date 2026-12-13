@@ -25,8 +25,7 @@
     "cooper": "./dist/cooper.mjs"
   },
   "files": [
-    "dist/cooper.mjs",
-    "dist/sandbox/linux-*/cooper-shell-sandbox"
+    "dist/cooper.mjs"
   ],
   "engines": {
     "node": ">=22.12.0"

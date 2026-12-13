@@ -311,8 +311,7 @@ function displayState(next: DesktopState, resetConversation: boolean): void {
   newWorkspace.setAttribute("aria-label", `Change workspace from ${newWorkspace.textContent}`);
   model.textContent = next.model;
   model.title = next.model;
-  askMode.textContent = next.linuxShellStatus === "available" ? "Ask · Sandboxed shell"
-    : next.linuxShellStatus === "unavailable" ? "Ask · Shell unavailable" : "Ask · Host shell";
+  askMode.textContent = "Ask · Host shell";
   mode.value = next.mode;
   const active = next.sessions.find(({ id }) => id === next.sessionId);
   const title = element("conversation-title");

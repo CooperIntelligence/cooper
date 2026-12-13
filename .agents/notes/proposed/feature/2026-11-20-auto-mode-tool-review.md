@@ -4,11 +4,11 @@ Status: proposed
 
 ## Problem
 
-Cooper 的 `auto` 跳过交互审批，`ask` 则把写文件、命令执行和网络请求交给用户。修复失败测试这样的任务需要反复读代码、改文件、运行命令。用户需要让常规步骤连续运行，同时保留对命令实际副作用和任务授权范围的检查。Linux 的内置 shell 已接入操作系统沙箱。[Linux 沙箱](../../implemented/architecture/2026-11-23-linux-shell-sandbox.md) · [交互式工具审批](../../implemented/feature/2026-11-11-interactive-tool-approvals.md)
+Cooper 的 `auto` 跳过交互审批，`ask` 则把写文件、命令执行和网络请求交给用户。修复失败测试这样的任务需要反复读代码、改文件、运行命令。用户需要让常规步骤连续运行，同时保留对命令实际副作用和任务授权范围的检查。Linux 的内置 shell 以宿主用户执行。[Host Shell Execution](../../implemented/architecture/2026-12-13-host-shell-execution.md) · [交互式工具审批](../../implemented/feature/2026-11-11-interactive-tool-approvals.md)
 
 ## Proposal
 
-Linux 已接入一次独立审核和 Ask/Auto 共享的沙箱策略。脚本证据收集、审核模型单独配置、两阶段筛查和单次权限扩展仍待实现。 [Linux 沙箱](../../implemented/architecture/2026-11-23-linux-shell-sandbox.md)
+Linux 已接入一次独立审核；Ask/Auto 共用同一宿主执行面。脚本证据收集、审核模型单独配置、两阶段筛查和单次权限扩展仍待实现。 [Host Shell Execution](../../implemented/architecture/2026-12-13-host-shell-execution.md)
 
 将 `auto` 改为逐调用审批。权限规则处理可直接判定的动作，独立模型审核需要理解用户意图或命令副作用的动作。借鉴 Claude Code 的实现，审核输入以用户原话和实际工具调用为主，固定审核策略由宿主提供。审核放行的 shell 使用宿主预先选定的执行范围，审核结果没有扩权字段。写工作区外的安装路径或打开网络需要用户明确授权，宿主将授权绑定到具体调用的可写目录与网络范围。[Claude Code Auto 工程说明](https://www.anthropic.com/research/claude-code-auto-mode)
 

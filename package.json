@@ -10,7 +10,6 @@
   "scripts": {
     "dev": "tsx apps/cli/src/index.tsx",
     "build": "node scripts/build.mjs",
-    "build:linux-sandbox": "node scripts/build-linux-sandbox.mjs",
     "package": "node scripts/package.mjs",
     "package:linux": "node scripts/package-linux.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",

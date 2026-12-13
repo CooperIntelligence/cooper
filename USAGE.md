@@ -33,39 +33,15 @@ npm run dev -- <参数>       # 带参数运行
 npm run build              # 打包到 apps/cli/dist/cooper.mjs（bin 名 cooper）
 ```
 
-考试机考生镜像使用预构建的 Linux 运行时 tarball，不在镜像内构建 Cooper；产物布局、镜像安装和 sandbox 权限见 [考生镜像](docs/exam-image.md)。
+考试机考生镜像使用预构建的 Linux 运行时 tarball，不在镜像内构建 Cooper；产物布局和镜像安装见 [考生镜像](docs/exam-image.md)。
 
-### Linux 沙箱
+### Shell 执行
 
-Linux 上经批准的 shell 命令通过 `bubblewrap` 直接执行；各模式的差别在授权，不在沙箱。沙箱默认只读暴露系统工具、当前 shell/运行时目录，以及 `~/.local/bin`、`~/.cargo/bin`、`~/.rustup`、fnm/nvm/Volta/Bun/Deno/pnpm/Go 等已知用户级工具目录；`HOME`、`XDG_*` 和 `TMPDIR` 仍指向每条命令的私有 scratch 目录。工作区里的 `.git` 可读写，但 `.git/hooks` 与 `.git/config` 以只读方式挂载。源码构建只需要 Rust 和发行版的 `bubblewrap`。运行 `npm run build:linux-sandbox` 后，CLI 和 Desktop 开发入口会使用构建出的助手。`/status` 会探测 `bwrap` 是否可用。
-助手必须位于可写的工作区之外。从 Cooper 源码启动时，可选择另一个项目作为工作区，例如 `npm run dev -- --cwd /home/alice/projects/example`；若要以仓库自身作为工作区，请把 `COOPER_LINUX_RUNTIME_DIR` 指向工作区之外的运行时目录。
+Linux 上经批准的 shell 命令以当前宿主用户直接执行，和 Windows、macOS 一致；各模式的差别只在授权。`HOME`、XDG 目录、包管理器缓存和网络都是真机的，安装的软件会留在真机上，命令的实际影响范围就是用户权限范围。审批面板展示完整命令，确认后才会运行。
 
-默认 shell 禁止出站。可以在用户配置中为一个工作区的真实绝对路径开启出站。条目只匹配该工作区，子工作区需各自配置。
+源码构建不再需要 Rust 或 `bubblewrap`，也不再生成或加载 Linux 助手。旧配置里的 `shellSandbox` 和 `linuxNetworkWorkspaces` 会被忽略并给出弃用警告；`/status` 不再探测 `bwrap`。
 
-```json
-{ "linuxNetworkWorkspaces": ["/home/alice/projects/example"] }
-```
-
-联网执行仍受同一文件边界约束。直接 `bubblewrap` 后端保留宿主网络命名空间，没有代理或域名过滤：一次命令要么完全联网，要么完全不联网。助手或 `bwrap` 缺失时，shell 返回启动错误。
-
-需要让 uv、cargo、npm 等工具复用宿主缓存或配置时，只在用户级 `~/.cooper/config.json` 中显式开放目录；工作区配置不能扩大沙箱：
-
-```json
-{
-  "shellSandbox": {
-    "readOnly": ["/home/alice/.cargo"],
-    "readWrite": ["/home/alice/.cache/uv", "/home/alice/.local/share/uv"],
-    "env": {
-      "UV_CACHE_DIR": "/home/alice/.cache/uv",
-      "UV_PYTHON_INSTALL_DIR": "/home/alice/.local/share/uv/python"
-    }
-  }
-}
-```
-
-路径必须是绝对路径；`readOnly` 目录必须已存在，`readWrite` 目录会在首次执行时创建。`shellSandbox.env` 不能覆盖 `PATH`、`HOME`、`TMPDIR` 或 `XDG_*` 等隔离变量。
-
-需要 GPU 时在同一个对象里设置 `"gpu": true`。助手会把 WSL2 的 `/dev/dxg`（或原生 Linux 的 `/dev/nvidia*`、`/dev/dri/*`）和驱动库传进沙箱。GPU 设备会扩大内核驱动攻击面，只在任务确实需要时开启。
+需要限制影响范围时，使用 Plan 模式或缩小工作区；Cooper 不再提供文件系统或出站隔离。网页工具仍按 `net` 规则审批；shell 子进程使用宿主网络和系统 `HTTP(S)_PROXY`。
 
 ## 命令行参数
 
@@ -165,10 +141,10 @@ echo "列出行数最多的文件" | npm run dev -- -p
 
 - 受保护路径由内置 floor 决定：`.git/**` 与 `.cooper/**` 的写入直接拒绝，`AGENTS.md` 的写入与 `.env*` 的读取需要确认。floor 只能加严，任何 allow 规则都不能把它放松。
 - **授权只限本次或本会话**：审批面板的 `1` 只允许这一次；`2` 进入确认页后按 `1`，允许同一个**资源键**直到会话结束。键是 `exec:命令`、`fs.write:路径`、`net:主机`、`mcp:server__tool`、`mcp.read:server`、`skill.read:ref`，不包含 cwd、MCP 参数或 URL 路径，所以同一键的后续调用会复用这次授权。授权只存在内存，`/clear` 与 `/resume` 会清空，进程退出后 `--resume` 不会恢复。没有“总是允许并写规则”的选项。
-- `auto` 的 reviewer 是一次独立模型调用：它只看这次动作、资源、预览、摘要，加上最近几条用户消息、最近工具调用的名称与参数（有长度上限），以及工作区、隔离和网络边界；它不能推翻 `deny`、floor 或上限，拿不准就是拒绝，不会把问题退回给你。审查模型由 `reviewModel` 指定，缺省等于当前对话模型。
+- `auto` 的 reviewer 是一次独立模型调用：它只看这次动作、资源、预览、摘要，加上最近几条用户消息、最近工具调用的名称与参数（有长度上限），以及工作区和宿主边界；它不能推翻 `deny`、floor 或上限，拿不准就是拒绝，不会把问题退回给你。审查模型由 `reviewModel` 指定，缺省等于当前对话模型。
 - 规则分三层：用户 `~/.cooper/config.json` 的 `permissions`（allow/ask/deny）、工作区 `.cooper/permissions.local.json`（只能 ask/deny，allow 会被丢弃并警告）、工作区 `.cooper/permissions.json`（只能 ask/deny，allow 会被丢弃并警告）。合并顺序是用户 → 本地 → 项目，最后匹配赢；放行只能来自用户层。TUI 与 headless 在启动时读取规则，desktop 在每轮开始前读取；规则文件写错会让启动（或 desktop 的该轮运行）失败。本地层放在工作区里，只适合本机手写调整，不要随仓库提交。
 - 模式不作为可恢复状态保存，也不会随 `--resume` 恢复；会话里只有给模型看的 `<cooper-runtime>` 通知文本，启动时不会据此选择模式。启动顺序是 `--mode` > `config.json` 的 `mode` > `ask`；`auto` 只能通过 `--mode auto` 或界面显式选择。配置默认只接受 `plan`、`ask`、`acceptEdits`。
-- Linux 的 shell 沙箱不改变规则与审批的判断，只决定“批准之后命令在哪里跑”。例外是宿主要求沙箱而沙箱不可用：命令会在审批前被直接拒绝，不会退回宿主；Linux 上的文件写入还会在批准后校验沙箱项目根，校验失败同样拒绝。Auto 与沙箱无关，所有平台都可用。
+- shell 不改变规则与审批的判断，只决定“批准之后命令在哪里跑”。Linux、Windows 和 macOS 都以当前宿主用户执行；批准后的命令拥有该用户的文件系统与网络权限。Auto 在所有平台都可用，reviewer 收到的边界是宿主权限（无隔离、网络可用）。
 - `plan` 会直接拒绝仍需审批的读取，例如读取尚未获得会话授权的 `.env`。
 
 ## 配置文件
@@ -253,7 +229,7 @@ echo "列出行数最多的文件" | npm run dev -- -p
 | MCP 服务器暴露的工具（`mcp__<server>__<tool>`） | `execute` |
 | `web_fetch`、`web_search` | `network` |
 
-`/tools` 可以随时查看当前生效的工具与能力。文件工具校验工作区边界。命令从工作区内启动。Linux 通过 `bubblewrap` 限制 shell 的访问范围。受信任的 MCP 服务器使用其自身的进程或远端环境执行。
+`/tools` 可以随时查看当前生效的工具与能力。文件工具校验工作区边界。命令从工作区内启动，以宿主用户身份执行。受信任的 MCP 服务器使用其自身的进程或远端环境执行。
 
 `git` 工具使用结构化操作，不经过 shell：`status`、`diff`、`log` 是 `git.read`；`add`、`commit`、`init` 是 `git.write`；`hook_install` 是 `git.hooks`。安装 hook 时把仓库里的 `.githooks/pre-commit` 通过 `core.hooksPath` 注册，不写 `.git/hooks`；这个动作必须人工批准。
 

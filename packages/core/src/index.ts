@@ -30,7 +30,6 @@ export * from "./tools/paths.js";
 export * from "./tools/fs.js";
 export * from "./tools/git.js";
 export * from "./tools/shell.js";
-export * from "./tools/shell-sandbox.js";
 export * from "./tools/skill.js";
 export * from "./tools/web-fetch.js";
 export * from "./tools/web-search.js";

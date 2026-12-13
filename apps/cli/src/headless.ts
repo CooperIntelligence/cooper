@@ -14,14 +14,12 @@ import {
   type RunMetricsRecord,
   type RunMetricsStatus,
   type SessionWriter,
-  type ShellSandbox,
-  type ShellSandboxPlatform,
   type SkillCatalog,
   type Tool,
 } from "@cooper/core";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { linuxWorkspaceNetwork, describeModel, modelRequestError, modelSelectionChanged, type ApprovalMode, type Config } from "@cooper/host";
+import { describeModel, modelRequestError, modelSelectionChanged, type ApprovalMode, type Config } from "@cooper/host";
 import { modelBudget, needsResumeBudgetCheck, transitionMessage } from "@cooper/host";
 import type { McpReport } from "@cooper/host";
 import { resolveSkillPrompt, skillTools } from "./skills.js";
@@ -39,8 +37,6 @@ export type HeadlessOptions = {
   config: Config;
   root: string;
   mode: ApprovalMode;
-  shellSandbox?: ShellSandbox;
-  sandboxPlatform?: ShellSandboxPlatform;
   prompt: string;
   provider: Provider;
   instructions: LoadedInstructions;
@@ -213,7 +209,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
   // carried by a runtime notice appended after the resumed history so the
   // provider's cached prefix stays intact.
   const userMessages = resolved.activation ? [resolved.activation, resolved.user] : [resolved.user];
-  const modeMessage = permissionModeNotice(mode, options.sandboxPlatform);
+  const modeMessage = permissionModeNotice(mode);
 
   const messages: Message[] = [
     {
@@ -221,7 +217,6 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
       content: buildSystemPrompt({
         root,
         interactive: false,
-        sandboxPlatform: options.sandboxPlatform,
         instructions: instructions.text,
         skills,
       }),
@@ -361,19 +356,14 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
       model: config.model,
       tools,
       messages,
-      context: {
-        root, shellSandbox: options.shellSandbox,
-        shellNetwork: linuxWorkspaceNetwork(root, config.linuxNetworkWorkspaces),
-        ...(config.shellSandbox ? { shellSandboxSettings: config.shellSandbox } : {}),
-      },
+      context: { root },
       mode,
-      sandboxPlatform: options.sandboxPlatform,
       rules,
       resolveAsk: mode === "auto"
         ? createAutoReviewer(provider, config.reviewModel ?? config.model, {
           workspace: root,
-          network: linuxWorkspaceNetwork(root, config.linuxNetworkWorkspaces),
-          isolation: options.shellSandbox ? "the platform shell sandbox" : "none",
+          network: true,
+          isolation: "none",
         })
         : undefined,
       contextBudget: config.context,

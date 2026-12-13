@@ -36,7 +36,7 @@ npm install -g @cooper-intelligence/cooper-code
 cooper
 ```
 
-npm 版需要 Node.js 22.12.0 或更高版本。Windows 上由 Cooper 运行命令时使用系统 PowerShell；随包 PowerShell 7 只包含在原生安装包中。 [权限模式与沙箱](USAGE.md#权限模式)
+npm 版需要 Node.js 22.12.0 或更高版本。Windows 上由 Cooper 运行命令时使用系统 PowerShell；随包 PowerShell 7 只包含在原生安装包中。 [权限模式](USAGE.md#权限模式)
 
 ### 从源码运行
 
@@ -62,7 +62,7 @@ npm run dev -- --resume <id>                        # 继续已有会话
 
 在仓库根目录运行 `npm run dev:desktop`。首次启动会下载 Electron 运行时。Desktop 与 CLI 共用 `~/.cooper/config.json`，缺少模型配置时会在打开工作区前提供引导。之后可从侧栏的 **Model settings** 修改连接。
 
-在窗口中选择工作区即可发送消息，也可从侧栏恢复相同工作区的既有会话。窗口内可在 `plan`、`ask`、`acceptEdits` 和 `auto` 之间切换；`auto` 与沙箱无关，所有平台都可用。审批面板提供本次允许、本会话允许和拒绝。会话授权只保存在内存中，新建会话、执行 `/clear` 或 `/resume`、重启应用时都会清空。恢复会话不会恢复模式。 [权限模式](USAGE.md#权限模式)
+在窗口中选择工作区即可发送消息，也可从侧栏恢复相同工作区的既有会话。窗口内可在 `plan`、`ask`、`acceptEdits` 和 `auto` 之间切换；`auto` 在所有平台都可用。审批面板提供本次允许、本会话允许和拒绝。会话授权只保存在内存中，新建会话、执行 `/clear` 或 `/resume`、重启应用时都会清空。恢复会话不会恢复模式。 [权限模式](USAGE.md#权限模式)
 
 本地 Windows 开发默认可用系统 PowerShell。如需使用安装包同款的 PowerShell 7，可通过 `COOPER_WINDOWS_RUNTIME_DIR` 指定运行时。 [开发运行时布局](docs/cli.md#windows-原生安装包构建)
 

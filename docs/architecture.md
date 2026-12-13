@@ -31,7 +31,7 @@ Cooper 使用 npm workspaces。
 
 [Electron 主进程](../apps/desktop/src/main.ts)打开本地页面和原生目录选择器，会话、Provider、工具权限及审批复查由[主进程运行时](../apps/desktop/src/runtime.ts)管理。`sandbox` 与 `contextIsolation` 都启用，[预加载脚本](../apps/desktop/src/preload.ts)暴露固定的 IPC 操作。发送给渲染器的数据包括可见对话、工具结果、审批内容与状态。Provider 配置、协议续传数据和审批回调保留在主进程中。
 
-选中的目录作为配置装配、工具和会话的工作区根路径。同一安装渠道的 Desktop 与 CLI 读取相同的配置和 JSONL 会话。Desktop 的审批界面提供本次允许、本会话允许和拒绝。会话授权只保存在内存中，新建或恢复对话时清空。Desktop 支持在空闲时切换 `plan`、`ask`、`acceptEdits` 和 `auto`；`auto` 由独立 reviewer 审核，与是否检测到沙箱无关。 [内部安装渠道](cli.md#windows-内部构建)
+选中的目录作为配置装配、工具和会话的工作区根路径。同一安装渠道的 Desktop 与 CLI 读取相同的配置和 JSONL 会话。Desktop 的审批界面提供本次允许、本会话允许和拒绝。会话授权只保存在内存中，新建或恢复对话时清空。Desktop 支持在空闲时切换 `plan`、`ask`、`acceptEdits` 和 `auto`；`auto` 由独立 reviewer 审核，所有平台都可用。 [内部安装渠道](cli.md#windows-内部构建)
 
 ## 事件契约
 
@@ -53,7 +53,7 @@ Cooper 使用 npm workspaces。
 
 ## 系统提示与运行时消息
 
-[系统提示生成器](../packages/host/src/system-prompt.ts)由各宿主共用，只描述进程级事实（是否有审批者、是否有沙箱），不从当前模式取文案。`interactive` 对进程固定，因此这段文字不会随模式变化。
+[系统提示生成器](../packages/host/src/system-prompt.ts)由各宿主共用，只描述进程级事实（是否有审批者），不从当前模式取文案。`interactive` 对进程固定，因此这段文字不会随模式变化。
 
 顺序是：身份与工作区 → 权限语义 → 工作偏好 → Skill 目录（每条含名称与描述，共用 16,000 字符预算）→ 项目指令。权限规则永远在项目指令之前，项目指令可以约定工作方式，但不能覆盖权限。
 
