@@ -73,6 +73,12 @@ export const BUILTIN_COMMANDS = [
     description: "list tools and their capabilities",
   },
   {
+    name: "network",
+    aliases: [],
+    usage: "/network [revoke <host>]",
+    description: "show or revoke this project's approved network hosts",
+  },
+  {
     name: "skill",
     aliases: [],
     usage: "/skill <name> [request]",

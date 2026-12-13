@@ -1,5 +1,7 @@
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -165,4 +167,89 @@ fn capture<R: Read + Send + 'static>(mut stream: R) -> thread::JoinHandle<String
         }
         String::from_utf8_lossy(&output).into_owned()
     })
+}
+
+/// Inner half of the egress bridge. This process runs inside the sandbox's
+/// private network namespace, listens on loopback, and forwards every
+/// connection to the host proxy over the bind-mounted Unix socket. The child
+/// gets proxy environment variables pointing at this listener, so ordinary
+/// package managers work without ever receiving a direct socket.
+pub fn network_bridge_main(args: &[String]) -> ! {
+    let Some((socket_path, command)) = parse_bridge_args(args) else {
+        eprintln!("cooper-shell-sandbox: invalid network bridge invocation");
+        std::process::exit(2);
+    };
+    let listener = match TcpListener::bind(("127.0.0.1", 0)) {
+        Ok(listener) => listener,
+        Err(err) => {
+            eprintln!("cooper-shell-sandbox: could not start the egress bridge: {err}");
+            std::process::exit(1);
+        }
+    };
+    let port = match listener.local_addr() {
+        Ok(address) => address.port(),
+        Err(err) => {
+            eprintln!("cooper-shell-sandbox: could not read the bridge address: {err}");
+            std::process::exit(1);
+        }
+    };
+    let proxy = format!("http://127.0.0.1:{port}");
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { continue };
+            let socket_path = socket_path.clone();
+            thread::spawn(move || bridge_connection(stream, &socket_path));
+        }
+    });
+
+    let status = Command::new(&command[0])
+        .args(&command[1..])
+        .env("HTTP_PROXY", &proxy)
+        .env("HTTPS_PROXY", &proxy)
+        .env("ALL_PROXY", &proxy)
+        .env("http_proxy", &proxy)
+        .env("https_proxy", &proxy)
+        .env("all_proxy", &proxy)
+        .env("NO_PROXY", "localhost,127.0.0.1,::1")
+        .env("no_proxy", "localhost,127.0.0.1,::1")
+        .status();
+    match status {
+        Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+        Err(err) => {
+            eprintln!("cooper-shell-sandbox: could not start the command: {err}");
+            std::process::exit(127);
+        }
+    }
+}
+
+fn parse_bridge_args(args: &[String]) -> Option<(String, Vec<String>)> {
+    let split = args.iter().position(|arg| arg == "--")?;
+    if split != 1 {
+        return None;
+    }
+    let socket = args[0].clone();
+    let command = args[split + 1..].to_vec();
+    if command.is_empty() || !Path::new(&command[0]).is_absolute() {
+        return None;
+    }
+    Some((socket, command))
+}
+
+fn bridge_connection(client: TcpStream, socket_path: &str) {
+    let Ok(upstream) = UnixStream::connect(socket_path) else {
+        return;
+    };
+    let _ = client.set_nodelay(true);
+    let (Ok(mut client_read), Ok(mut upstream_write)) = (client.try_clone(), upstream.try_clone()) else {
+        return;
+    };
+    let upload = thread::spawn(move || {
+        let _ = io::copy(&mut client_read, &mut upstream_write);
+        let _ = upstream_write.shutdown(Shutdown::Write);
+    });
+    let mut upstream_read = upstream;
+    let mut client_write = client;
+    let _ = io::copy(&mut upstream_read, &mut client_write);
+    let _ = client_write.shutdown(Shutdown::Write);
+    let _ = upload.join();
 }

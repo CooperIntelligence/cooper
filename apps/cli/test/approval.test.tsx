@@ -42,6 +42,37 @@ it("renders the approval panel with the repository-root dev JSX transform", () =
   expect(output).toContain("sample.txt · +1");
 }, 20_000);
 
+it("offers a project-scoped grant for network approvals", () => {
+  const tsx = createRequire(import.meta.url).resolve("tsx/cli");
+  const env = { ...process.env };
+  delete env.TSX_TSCONFIG_PATH;
+  const output = execFileSync(process.execPath, [tsx, "--input-type=module", "--eval", `
+    import { createElement } from "react";
+    import { renderToString } from "ink";
+    import { ApprovalPanel } from "./apps/cli/src/approval.js";
+    const request = {
+      call: { id: "net", name: "network", arguments: "{}" },
+      toolName: "network", summary: "Network access to registry.npmjs.org:443",
+      input: { host: "registry.npmjs.org", port: 443 }, capabilities: ["network"],
+      preview: { kind: "text", title: "Network access", text: "The command wants to reach registry.npmjs.org:443.\\n\\n$ npm install" },
+      allowSessionGrant: true,
+    };
+    console.log(renderToString(createElement(ApprovalPanel, {
+      request, onDecision() {}, onInterrupt() {}, deferUntilReady: false,
+    })));
+  `], {
+    cwd: new URL("../../../", import.meta.url),
+    env,
+    encoding: "utf8",
+    timeout: 15_000,
+    windowsHide: true,
+  });
+  expect(output).toContain("Network access");
+  expect(output).toContain("registry.npmjs.org:443");
+  expect(output).toContain("Allow for this project");
+  expect(output).not.toContain("Allow for this session");
+}, 20_000);
+
 it("shows the full web request and offers single approval only", async () => {
   const app = fixture(() => [call("fetch", "web_fetch", { url: "https://example.com/docs?version=22" })]);
   try {

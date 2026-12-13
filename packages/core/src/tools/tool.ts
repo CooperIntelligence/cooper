@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ToolAction } from "../permission/action.js";
 import type { ToolSpec } from "../types.js";
-import type { ShellSandbox, ShellSandboxSettings } from "./shell-sandbox.js";
+import type { NetworkAccessDecision, NetworkAccessRequest, ShellSandbox, ShellSandboxSettings } from "./shell-sandbox.js";
 
 /** What a tool is capable of; a backstop, not the permission decision. */
 export type ToolCapability = "read" | "write" | "execute" | "network";
@@ -23,6 +23,12 @@ export type ToolContext = {
   requireShellSandbox?: boolean;
   shellNetwork?: boolean;
   shellSandboxSettings?: ShellSandboxSettings;
+  /**
+   * Egress approval for commands that need a host the current policy has not
+   * already allowed. Supplied by the agent loop, which applies `decide()` and
+   * the mode's resolver. When absent, sandboxed network access is denied.
+   */
+  networkApprove?: (request: NetworkAccessRequest) => Promise<NetworkAccessDecision>;
 };
 
 export type ToolResult = {

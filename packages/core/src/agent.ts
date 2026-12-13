@@ -30,12 +30,18 @@ import {
   type ToolResult,
 } from "./tools/tool.js";
 import type { ApprovalOutcome, AskResolver, AskReview } from "./permission/ask.js";
-import type { ShellSandboxPlatform } from "./tools/shell-sandbox.js";
+import type {
+  NetworkAccessDecision,
+  NetworkAccessRequest,
+  ShellSandboxPlatform,
+} from "./tools/shell-sandbox.js";
 import {
   isReadOnlyAction,
+  netAction,
   requiresHumanApproval,
   resolveAction,
   type Action,
+  type NetAction,
 } from "./permission/action.js";
 import { makeRoots, type CanonicalRoots } from "./permission/contain.js";
 import { decide, type Decision } from "./permission/decide.js";
@@ -143,6 +149,15 @@ export type RunAgentOptions = {
   rules?: readonly Rule[];
   /** Memory-only approvals for this conversation; never persisted. */
   grants?: SessionGrants;
+  /**
+   * User-level, workspace-scoped network rules. They are checked after
+   * `decide()` and cannot widen a deny. The host owns persistence and lets the
+   * user revoke entries; the agent loop only reads and appends.
+   */
+  networkGrants?: {
+    allows(action: NetAction): boolean;
+    grant(action: NetAction): void;
+  };
   /** Answers `ask` on the user's behalf; installed by the Auto mode. */
   resolveAsk?: AskResolver;
   maxTurns?: number;
@@ -196,6 +211,82 @@ function actionDeniedMessage(verdict: Decision): string {
     return `Permission denied by a protected-path rule. ${NO_RETRY}`;
   }
   return `Permission denied. ${NO_RETRY}`;
+}
+
+/**
+ * Build the per-command egress approver. The host proxy calls this for every
+ * destination the configured rules and grants have not already decided, so it
+ * runs `decide()` and the mode's resolver exactly like an ordinary action.
+ */
+function createNetworkApprover(
+  options: RunAgentOptions,
+  call: ToolCall,
+  command: string,
+  messages: readonly Message[],
+  context: ToolContext,
+): (request: NetworkAccessRequest) => Promise<NetworkAccessDecision> {
+  return async ({ host, port }) => {
+    if (context.signal?.aborted) return "deny";
+    let action: NetAction;
+    try {
+      action = netAction(`http://${host.includes(":") ? `[${host}]` : host}:${port}/`);
+    } catch {
+      return "deny";
+    }
+    const verdict = decide(action, actionPreset(options.mode), options.rules ?? []);
+    if (verdict.effect === "deny") return "deny";
+    if (verdict.effect === "allow") return "allow";
+    if (options.grants?.allows(action) || options.networkGrants?.allows(action)) return "allow";
+
+    const summary = `Network access to ${host}:${port}`;
+    const preview: ToolPreview = {
+      kind: "text",
+      title: "Network access",
+      text: `The command wants to reach ${host}:${port}.\n\n$ ${command}`,
+    };
+    const resolver = MODES[options.mode].resolver;
+    if (resolver === "none") return "deny";
+    if (resolver === "reviewer") {
+      if (!options.resolveAsk) return "deny";
+      try {
+        const review = await options.resolveAsk({
+          callId: `${call.id}:net:${host}:${port}`,
+          toolName: "shell",
+          summary,
+          input: { host, port },
+          action,
+          preview,
+          messages,
+          context,
+        });
+        if (context.signal?.aborted) return "deny";
+        return review.decision === "allow" ? "allow" : "deny";
+      } catch {
+        return "deny";
+      }
+    }
+    if (!options.approve) return "deny";
+    try {
+      const outcome = await options.approve({
+        call: { id: `${call.id}:net:${host}:${port}`, name: "network", arguments: JSON.stringify({ host, port }) },
+        toolName: "network",
+        summary,
+        input: { host, port },
+        capabilities: ["network"],
+        preview,
+        allowSessionGrant: true,
+      });
+      if (context.signal?.aborted) return "deny";
+      if (outcome === "deny") return "deny";
+      if (outcome === "allow-session") {
+        options.grants?.grant(action);
+        options.networkGrants?.grant(action);
+      }
+      return "allow";
+    } catch {
+      return "deny";
+    }
+  };
 }
 
 const CONTEXT_ERROR_PATTERN =
@@ -741,7 +832,13 @@ export async function* runAgent(
           options.beforeTool?.(call, toolHasEffects(tool.capabilities));
           startedAt = Date.now();
           executedWithEffects = toolHasEffects(tool.capabilities);
-          result = await executeTool(tool, input, toolContext, approvedPreview);
+          const networkCommand = typeof (input as { command?: unknown }).command === "string"
+            ? (input as { command: string }).command
+            : call.arguments;
+          const callContext: ToolContext = tool.name === "shell"
+            ? { ...toolContext, networkApprove: createNetworkApprover(options, call, networkCommand, messages, toolContext) }
+            : toolContext;
+          result = await executeTool(tool, input, callContext, approvedPreview);
         }
       }
 

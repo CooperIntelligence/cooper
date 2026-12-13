@@ -2,7 +2,25 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { linuxSandboxUserToolPaths, localShellSandbox } from "@cooper/host";
+import { linuxSandboxHome, linuxSandboxUserToolPaths, localShellSandbox } from "@cooper/host";
+
+describe("linux sandbox home", () => {
+  const state = path.resolve("state");
+  const workspace = path.resolve("work", "app");
+
+  it("is fixed per workspace and lives outside it", () => {
+    const home = linuxSandboxHome(workspace, state);
+
+    expect(linuxSandboxHome(workspace, state)).toBe(home);
+    expect(home.startsWith(path.join(state, "projects") + path.sep)).toBe(true);
+    expect(path.relative(workspace, home).startsWith("..")).toBe(true);
+  });
+
+  it("is not shared between workspaces", () => {
+    expect(linuxSandboxHome(path.resolve("work", "a"), state))
+      .not.toBe(linuxSandboxHome(path.resolve("work", "b"), state));
+  });
+});
 
 describe("linux sandbox user tool paths", () => {
   const home = path.resolve("home", "dev");

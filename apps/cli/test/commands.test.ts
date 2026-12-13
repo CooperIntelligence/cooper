@@ -152,7 +152,7 @@ describe("filterCommands", () => {
     expect(filterCommands("/RESU").map((spec) => spec.name)).toEqual([
       "resume",
     ]);
-    expect(filterCommands("/ne").map((spec) => spec.name)).toEqual(["clear"]);
+    expect(filterCommands("/ne").map((spec) => spec.name)).toEqual(["clear", "network"]);
     expect(filterCommands("/reset").map((spec) => spec.name)).toEqual([
       "clear",
     ]);

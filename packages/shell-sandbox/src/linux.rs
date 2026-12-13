@@ -20,7 +20,16 @@ pub struct Request {
     denied: Vec<String>,
     network: bool,
     #[serde(default)]
+    network_proxy: Option<NetworkProxy>,
+    #[serde(default)]
     devices: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct NetworkProxy {
+    socket_path: String,
+    helper_path: String,
 }
 
 pub fn prepare(request: Request) -> Result<Prepared, String> {
@@ -40,7 +49,13 @@ pub fn prepare(request: Request) -> Result<Prepared, String> {
         "--unshare-all".into(),
     ];
     // `--share-net` is only valid together with `--unshare-all`; it is how a
-    // per-command network grant keeps the host network namespace.
+    // legacy per-command network grant keeps the host network namespace. A
+    // network proxy instead keeps the private namespace and exposes only a
+    // Unix socket, so direct egress stays impossible.
+    let proxied = request.network_proxy.is_some();
+    if request.network && proxied {
+        return Err("A sandbox request cannot combine direct network access with a proxy.".into());
+    }
     if request.network {
         args.push("--share-net".into());
     }
@@ -126,6 +141,26 @@ pub fn prepare(request: Request) -> Result<Prepared, String> {
         }
     }
 
+    let mut argv = request.argv.clone();
+    if let Some(proxy) = &request.network_proxy {
+        if !Path::new(&proxy.helper_path).is_file() {
+            return Err(format!("Sandbox bridge is missing: {}", proxy.helper_path));
+        }
+        if !Path::new(&proxy.socket_path).exists() {
+            return Err(format!("Network proxy socket is missing: {}", proxy.socket_path));
+        }
+        args.extend(["--dir".into(), "/cooper".into()]);
+        push_bind_to(&mut args, "--ro-bind", &proxy.helper_path, "/cooper/sandbox-helper");
+        push_bind_to(&mut args, "--ro-bind", &proxy.socket_path, "/cooper/proxy.sock");
+        argv = vec![
+            "/cooper/sandbox-helper".into(),
+            "--network-bridge".into(),
+            "/cooper/proxy.sock".into(),
+            "--".into(),
+        ];
+        argv.extend(request.argv.iter().cloned());
+    }
+
     args.extend(["--chdir".into(), request.cwd]);
     args.push("--clearenv".into());
     for (key, value) in &request.env {
@@ -135,7 +170,7 @@ pub fn prepare(request: Request) -> Result<Prepared, String> {
         args.extend(["--setenv".into(), key.clone(), value.clone()]);
     }
     args.push("--".into());
-    args.extend(request.argv);
+    args.extend(argv);
 
     Ok(Prepared {
         program: "bwrap".into(),
@@ -153,6 +188,12 @@ fn push_bind(args: &mut Vec<String>, flag: &str, path: &str) {
 
 fn push_ro_bind(args: &mut Vec<String>, flag: &str, path: &str) {
     push_bind(args, flag, path);
+}
+
+fn push_bind_to(args: &mut Vec<String>, flag: &str, source: &str, target: &str) {
+    args.push(flag.into());
+    args.push(source.into());
+    args.push(target.into());
 }
 
 fn mask_root() -> Result<PathBuf, String> {

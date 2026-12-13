@@ -18,9 +18,9 @@ fn probe() -> serde_json::Value {
             "reason": null,
             "availableMethods": ["bubblewrap"],
             "bubblewrapNetwork": {
-                "proxyEnforcement": "unsupported",
+                "proxyEnforcement": "supported",
                 "warnings": [
-                    "Direct bubblewrap backend: network is all-or-nothing per command; there is no proxy or domain filtering."
+                    "Per-command egress proxy: the sandbox has no direct network; the host proxy approves each host and port."
                 ]
             }
         })
@@ -39,6 +39,10 @@ fn main() {
         if std::env::args().nth(1).as_deref() == Some("--probe") {
             println!("{}", probe());
             return;
+        }
+        if std::env::args().nth(1).as_deref() == Some("--network-bridge") {
+            let args: Vec<String> = std::env::args().skip(2).collect();
+            runner::network_bridge_main(&args);
         }
         runner::main(linux::prepare);
     }

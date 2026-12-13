@@ -45,6 +45,11 @@ export class SessionGrants {
     this.#keys.add(grantKey(action));
   }
 
+  /** Forget one approved action, e.g. when the user revokes a project host. */
+  revoke(action: Action): void {
+    this.#keys.delete(grantKey(action));
+  }
+
   /** Sorted keys for `/status`; empty means the next call asks again. */
   list(): readonly string[] {
     return [...this.#keys].sort();

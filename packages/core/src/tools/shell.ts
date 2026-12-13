@@ -375,6 +375,9 @@ export function createRunCommandTool(shell: CommandShell): Tool<typeof runComman
         const result = await ctx.shellSandbox({
           root, cwd, kind: shell.kind, executable: shell.executable, args: shellArgs(shell.kind, input.command, true), timeoutMs,
           ...(ctx.shellNetwork ? { network: true } : {}),
+          ...(ctx.networkApprove
+            ? { networkApprove: ctx.networkApprove, networkCommand: input.command }
+            : {}),
           ...(ctx.shellSandboxSettings ? { settings: ctx.shellSandboxSettings } : {}),
         }, ctx.signal);
         switch (result.kind) {

@@ -41,6 +41,15 @@ describe("SessionGrants", () => {
     expect(grants.allows(read("a.txt"))).toBe(false);
   });
 
+  it("revokes one action without touching the others", () => {
+    const grants = new SessionGrants();
+    grants.grant(netAction("https://registry.npmjs.org/x"));
+    grants.grant(exec("npm install"));
+    grants.revoke(netAction("https://registry.npmjs.org/y"));
+    expect(grants.allows(netAction("https://registry.npmjs.org/z"))).toBe(false);
+    expect(grants.allows(exec("npm install"))).toBe(true);
+  });
+
   it("lists keys in sorted order and clears", () => {
     const grants = new SessionGrants();
     grants.grant(exec("npm test"));

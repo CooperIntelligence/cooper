@@ -14,6 +14,7 @@ import {
   listSessions,
   loadPermissionRules,
   loadSession,
+  netAction,
   permissionModeNotice,
   prepareContext,
   resolveContextConfig,
@@ -60,7 +61,7 @@ import { useNumericMenu } from "./numeric-menu.js";
 import { visiblePreviewText, wrapPreviewText } from "./preview.js";
 import { createMarkdownFormatter, type MarkdownLine } from "./markdown.js";
 import type { ModeResolution } from "./args.js";
-import { linuxWorkspaceNetwork, describeModel, loadConfig, modelRequestError, modelSelectionChanged, resolveConfig, selectModelTier, type ApprovalMode, type Config } from "@cooper/host";
+import { linuxWorkspaceNetwork, describeModel, loadConfig, modelRequestError, modelSelectionChanged, ProjectNetworkGrants, resolveConfig, selectModelTier, type ApprovalMode, type Config } from "@cooper/host";
 import { compactForModel, modelBudget, needsResumeBudgetCheck, transitionMessage } from "@cooper/host";
 import { ConfigEditor, configFieldIndex } from "./config-editor.js";
 import type { McpReport } from "@cooper/host";
@@ -72,7 +73,7 @@ import { parseSettings, readSettingsDocument, writeSettingsDocument, type Settin
 import { splitCompletedLines, splitContent } from "./stream-lines.js";
 import { buildSystemPrompt, describeInstructions } from "@cooper/host";
 import type { UiItem } from "./ui-types.js";
-import { webFetchOutput } from "./web-fetch-view.js";
+import { toolDisplayOutput } from "./tool-output.js";
 
 export const tuiRenderOptions = {
   exitOnCtrlC: false,
@@ -1021,6 +1022,32 @@ export function App({
       case "tools":
         notice(formatTools(active.current.tools));
         return;
+      case "network": {
+        const networkGrants = new ProjectNetworkGrants(root);
+        const argument = command.args.trim();
+        if (argument === "") {
+          const hosts = networkGrants.list();
+          notice(hosts.length === 0
+            ? "No network grants for this workspace."
+            : `Approved network hosts for this workspace:\n${hosts.map((host) => `  ${host}`).join("\n")}\nRevoke with: /network revoke <host>`);
+        } else if (argument.startsWith("revoke ")) {
+          const host = argument.slice("revoke ".length).trim().toLowerCase();
+          if (host === "") {
+            notice("Usage: /network revoke <host>", "error");
+            return;
+          }
+          networkGrants.revoke(host);
+          try {
+            grants.current.revoke(netAction(`https://${host.includes(":") ? `[${host}]` : host}/`));
+          } catch {
+            // An invalid host simply has no session grant to clear.
+          }
+          notice(`Revoked network access to ${host}.`);
+        } else {
+          notice("Usage: /network [revoke <host>]", "error");
+        }
+        return;
+      }
       case "skills":
         notice(formatSkills(skills));
         return;
@@ -1409,6 +1436,7 @@ export function App({
         sandboxPlatform,
         rules: permissionRules.current,
         grants: grants.current,
+        networkGrants: new ProjectNetworkGrants(root),
         resolveAsk: modeRef.current === "auto"
           ? createAutoReviewer(provider, config.reviewModel ?? config.model, {
             workspace: root,
@@ -1425,7 +1453,10 @@ export function App({
         approve: (request) =>
           new Promise<ApprovalOutcome>((resolve) => {
             run?.awaitingApproval();
-            approvalResolver.current = resolve;
+            approvalResolver.current = (decision) => {
+              run?.resumeTool();
+              resolve(decision);
+            };
             setPendingApproval({ id: nextId.current++, request });
           }),
       })) {
@@ -1496,17 +1527,18 @@ export function App({
             setLive(null);
             if (event.denied) toolDenied = true;
             if (event.approval === "user-denied") break;
+            const status = event.denied
+              ? "denied"
+              : event.isError
+                ? "error"
+                : "ok";
             push({
               id: nextId.current++,
               kind: "tool",
               name: event.call.name,
               summary: event.summary,
-              status: event.denied
-                ? "denied"
-                : event.isError
-                  ? "error"
-                  : "ok",
-              output: webFetchOutput(event.call.name, event.result.content),
+              status,
+              output: toolDisplayOutput(event.call.name, event.result.content, status),
               durationMs: event.durationMs,
               processGrant: event.approval === "process-grant",
             });

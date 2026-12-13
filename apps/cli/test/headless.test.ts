@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import {
   SessionWriter,
   createSession,
@@ -17,6 +18,7 @@ import {
   type Provider,
   type ProviderEvent,
   type ShellSandbox,
+  type Tool,
 } from "@cooper/core";
 import type { Config } from "@cooper/host";
 import { runHeadless } from "../src/headless.js";
@@ -860,5 +862,84 @@ describe("runHeadless", () => {
     expect(ledger.at(-1)?.type).toBe("run.finished");
     expect(ledger.some(({ type }) => type === "request.completed")).toBe(true);
     expect(err.text).not.toContain("answer");
+  });
+});
+
+describe("headless network grants", () => {
+  const shellSchema = z.object({ command: z.string() });
+  const shell: Tool<typeof shellSchema> = {
+    name: "shell",
+    description: "test shell",
+    inputSchema: shellSchema,
+    capabilities: ["execute"],
+    actionOf: ({ command }) => ({
+      kind: "exec",
+      command,
+      analysis: { analyzable: true, segments: [command] },
+    }),
+    async execute(_input, ctx) {
+      const registry = await ctx.networkApprove!({
+        host: "registry.npmjs.org",
+        port: 443,
+        command: "npm install",
+      });
+      const other = await ctx.networkApprove!({
+        host: "example.com",
+        port: 443,
+        command: "npm install",
+      });
+      return { content: `${registry}/${other}` };
+    },
+  };
+
+  async function execute(extra: { allowNetwork?: boolean; allowHost?: string[] }): Promise<string> {
+    const root = await mkdtemp(path.join(os.tmpdir(), "cooper-headless-network-"));
+    const results: string[] = [];
+    let turn = 0;
+    const provider: Provider = {
+      async *stream(request) {
+        turn += 1;
+        if (turn === 1) {
+          yield {
+            type: "done",
+            finishReason: "tool_calls",
+            message: {
+              content: "",
+              toolCalls: [{ id: "shell-1", name: "shell", arguments: JSON.stringify({ command: "npm install" }) }],
+            },
+          };
+          return;
+        }
+        const result = request.messages.findLast((message) => message.role === "tool");
+        results.push(result?.content ?? "");
+        yield { type: "done", finishReason: "stop", message: { content: "done", toolCalls: [] } };
+      },
+    };
+    const out = collector();
+    const err = collector();
+    try {
+      const code = await runHeadless({
+        config, root, mode: "ask", prompt: "install the dependencies", provider,
+        tools: [shell], instructions: noInstructions, showReasoning: false, out, err,
+        allowExec: ["npm install"],
+        ...extra,
+      });
+      expect(code).toBe(0);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+    return results[0] ?? "";
+  }
+
+  it("denies every host when no network rule was granted", async () => {
+    expect(await execute({})).toBe("deny/deny");
+  });
+
+  it("passes --allow-host into the sandbox approver", async () => {
+    expect(await execute({ allowHost: ["registry.npmjs.org"] })).toBe("allow/deny");
+  });
+
+  it("passes --allow-network into the sandbox approver", async () => {
+    expect(await execute({ allowNetwork: true })).toBe("allow/allow");
   });
 });

@@ -37,16 +37,14 @@ npm run build              # 打包到 apps/cli/dist/cooper.mjs（bin 名 cooper
 
 ### Linux 沙箱
 
-Linux 上经批准的 shell 命令通过 `bubblewrap` 直接执行；各模式的差别在授权，不在沙箱。沙箱默认只读暴露系统工具、当前 shell/运行时目录，以及 `~/.local/bin`、`~/.cargo/bin`、`~/.rustup`、fnm/nvm/Volta/Bun/Deno/pnpm/Go 等已知用户级工具目录；`HOME`、`XDG_*` 和 `TMPDIR` 仍指向每条命令的私有 scratch 目录。工作区里的 `.git` 可读写，但 `.git/hooks` 与 `.git/config` 以只读方式挂载。源码构建只需要 Rust 和发行版的 `bubblewrap`。运行 `npm run build:linux-sandbox` 后，CLI 和 Desktop 开发入口会使用构建出的助手。`/status` 会探测 `bwrap` 是否可用。
+Linux 上经批准的 shell 命令通过 `bubblewrap` 直接执行；各模式的差别在授权，不在沙箱。沙箱默认只读暴露系统工具、当前 shell/运行时目录，以及 `~/.local/bin`、`~/.cargo/bin`、`~/.rustup`、fnm/nvm/Volta/Bun/Deno/pnpm/Go 等已知用户级工具目录；`HOME` 与 `XDG_*` 指向按工作区固定、跨命令持久的沙箱主目录 `~/.cooper/projects/<workspace-key>/sandbox/home`，缓存、下载和配置不会随命令结束丢失，也不会被逼着写进项目；这是唯一进入沙箱的 Cooper 状态子目录，只 bind `sandbox/home` 叶子，配置与会话不可达；`TMPDIR` 仍是每条命令的私有临时目录。HOME 里的包管理器配置会影响后续命令，与工作区可写同类，不产生额外授权。工作区里的 `.git` 可读写，但 `.git/hooks` 与 `.git/config` 以只读方式挂载。源码构建只需要 Rust 和发行版的 `bubblewrap`。运行 `npm run build:linux-sandbox` 后，CLI 和 Desktop 开发入口会使用构建出的助手。`/status` 会探测 `bwrap` 是否可用。
 助手必须位于可写的工作区之外。从 Cooper 源码启动时，可选择另一个项目作为工作区，例如 `npm run dev -- --cwd /home/alice/projects/example`；若要以仓库自身作为工作区，请把 `COOPER_LINUX_RUNTIME_DIR` 指向工作区之外的运行时目录。
 
-默认 shell 禁止出站。可以在用户配置中为一个工作区的真实绝对路径开启出站。条目只匹配该工作区，子工作区需各自配置。
+默认 shell 禁止出站。需要联网的命令在运行时经过宿主机代理，代理看到真实目标后按 `net` 规则和当前模式处理：Ask / Accept edits 弹一张网络卡，可只允许本次或允许此项目；Auto 交给 reviewer；Plan 拒绝；无头默认拒绝。允许过的 host 按工作区真实路径记在用户级 `~/.cooper/network-grants.json`；在 TUI 里用 `/network` 查看，`/network revoke <host>` 撤销。不需要预先编辑配置。
 
-```json
-{ "linuxNetworkWorkspaces": ["/home/alice/projects/example"] }
-```
+沙箱本身没有直接网络：命令在私有 network namespace 中运行，只通过 bind mount 的 Unix socket 连到宿主机代理；代理复用宿主 `HTTP(S)_PROXY`，代理凭据不进入沙箱。HTTP CONNECT 覆盖 npm、pip、uv、git、cargo 等常见包管理器；不认代理变量的非 HTTP 协议（例如部分数据库驱动）暂不支持，后续再补 SOCKS5。
 
-联网执行仍受同一文件边界约束。直接 `bubblewrap` 后端保留宿主网络命名空间，没有代理或域名过滤：一次命令要么完全联网，要么完全不联网。助手或 `bwrap` 缺失时，shell 返回启动错误。
+旧的 `linuxNetworkWorkspaces` 仍会读取，等价于该工作区完全放行，不再需要新配置使用它。助手或 `bwrap` 缺失时，shell 返回启动错误。
 
 需要让 uv、cargo、npm 等工具复用宿主缓存或配置时，只在用户级 `~/.cooper/config.json` 中显式开放目录；工作区配置不能扩大沙箱：
 
@@ -85,6 +83,10 @@ Linux 上经批准的 shell 命令通过 `bubblewrap` 直接执行；各模式�
 | `--tier <档位>` | 选择 `sera`、`cher`、`thr`（覆盖会话保存的档位） |
 | `--mcp-project` | 允许加载 `<工作区>/.cooper/mcp.json` |
 | `--mcp-config <文件>` | 追加一份 MCP 配置，可重复传入 |
+| `--allow <glob>` | 本次运行允许匹配的工作区文件写入，可重复 |
+| `--allow-exec <模式>` | 本次运行允许匹配的命令段，可重复 |
+| `--allow-network` | 本次无头运行允许公开网络 |
+| `--allow-host <host>` | 本次运行允许一个网络 host，可重复 |
 | `--show-reasoning` | 显示端点支持的推理文本或摘要 |
 | `--version` | 显示实际启动的 CLI 版本并退出 |
 | `-h` / `--help` | 查看帮助 |
@@ -109,7 +111,7 @@ echo "列出行数最多的文件" | npm run dev -- -p
 - stdout 只写模型的回答，可直接重定向；工具进度、会话状态、模式提示、MCP 状态、诊断和推理输出走 stderr。
 - 需要给考试机或评测脚本读取时，用 `--output-format json` 输出一条最终 `run.finished`，或用 `--output-format stream-json` 逐行输出账本；`--metrics-out <文件>` 同时落 JSONL。字段定义见 [运行指标](docs/run-metrics.md)。
 - 退出码：成功 `0`；错误或达到轮次上限 `1`；运行正常结束且期间有工具被拒绝时 `2`；被中断 `130`。
-- 无头模式没有审批者：读取默认允许；`plan` 在规则之前就拒绝写、命令、网络与 MCP（`--allow` 也不能放宽它）；`ask` 对需要审批的动作一律拒绝，除非规则或 `--allow` / `--allow-exec` 放行；`acceptEdits` 自动接受工作区文件写入，命令、网络与 MCP 仍需规则；`--mode auto` 让 reviewer 审核 `ask`，拿不准同样拒绝。所有平台行为一致。
+- 无头模式没有审批者：读取默认允许；`plan` 在规则之前就拒绝写、命令、网络与 MCP（`--allow` 也不能放宽它）；`ask` 对需要审批的动作一律拒绝，除非规则或 `--allow` / `--allow-exec` / `--allow-host` / `--allow-network` 放行；`acceptEdits` 自动接受工作区文件写入，命令、网络与 MCP 仍需规则；`--mode auto` 让 reviewer 审核 `ask`，拿不准同样拒绝。所有平台行为一致。
 - 配置缺少必填字段时无头启动直接报错，不进入首次引导。
 - 提示里写 `/skill <name> [请求]` 可以在本次请求中启用一个 Skill。
 

@@ -89,7 +89,7 @@ describe("buildResumeView", () => {
       {
         role: "assistant",
         content: "",
-        toolCalls: [{ id: "c1", name: "read_file", arguments: "{}" }],
+        toolCalls: [{ id: "c1", name: "grep", arguments: "{}" }],
       },
       { role: "tool", toolCallId: "c1", content: "contents" },
     ];
@@ -97,8 +97,8 @@ describe("buildResumeView", () => {
       [
         1,
         {
-          toolName: "read_file",
-          summary: "read a.ts",
+          toolName: "grep",
+          summary: "grep a.ts",
           isError: false,
           denied: false,
           durationMs: 3,
@@ -111,8 +111,8 @@ describe("buildResumeView", () => {
       {
         id: 1,
         kind: "tool",
-        name: "read_file",
-        summary: "read a.ts",
+        name: "grep",
+        summary: "grep a.ts",
         status: "ok",
         output: "contents",
         durationMs: 3,
@@ -140,6 +140,32 @@ describe("buildResumeView", () => {
       summary: `grep {"pattern":"x"}`,
       status: "ok",
     });
+  });
+
+  it("omits successful read content but keeps read failures visible", () => {
+    const messages: Message[] = [
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [
+          { id: "read-ok", name: "read", arguments: "{}" },
+          { id: "read-failed", name: "read", arguments: "{}" },
+        ],
+      },
+      { role: "tool", toolCallId: "read-ok", content: "1 | secret" },
+      {
+        role: "tool",
+        toolCallId: "read-failed",
+        content: "Not a file: missing.txt",
+        isError: true,
+      },
+    ];
+
+    const items = buildResumeView(session(messages), 1).items;
+    expect(items).toMatchObject([
+      { name: "read", status: "ok", output: undefined },
+      { name: "read", status: "error", output: "Not a file: missing.txt" },
+    ]);
   });
 
   it("shows an HTML response without static text distinctly from a failed fetch", () => {

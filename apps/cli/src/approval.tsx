@@ -36,7 +36,11 @@ function describePreview(request: ApprovalRequest) {
     };
   }
   if (preview?.kind === "text") {
-    return { title: preview.title, target: toolName, rows: [{ text: preview.text, tone: "context" }] satisfies PreviewRow[] };
+    return {
+      title: preview.title,
+      target: toolName === "network" ? request.summary : toolName,
+      rows: [{ text: preview.text, tone: "context" }] satisfies PreviewRow[],
+    };
   }
   const reason = preview?.kind === "unavailable" ? ` ${preview.reason}` : "";
   const title = toolName === writeFileTool.name ? "Write file"
@@ -67,20 +71,23 @@ export function ApprovalPanel({ request, onDecision, onInterrupt, deferUntilRead
   const [confirmPage, setConfirmPage] = useState(0);
   const [inputReady, setInputReady] = useState(!deferUntilReady);
   const canGrantSession = request.allowSessionGrant === true;
+  const isNetwork = request.toolName === "network";
+  const sessionLabel = isNetwork ? "Allow for this project…" : "Allow for this session…";
+  const scopeNote = isNetwork
+    ? "Allow this project to reach this host in future commands. Saved to Cooper's user-level grants."
+    : "Allow this call and identical calls for the rest of this session. Nothing is saved to disk.";
   const preview = useMemo(() => describePreview(request), [request]);
   const fullTarget = useMemo(() => wrapPreviewText(preview.target, width), [preview.target, width]);
 
   const wrappedRows = useMemo(() => {
     const source: PreviewRow[] = confirming
-      ? [
-          { text: "Allow this call and identical calls for the rest of this session. Nothing is saved to disk.", tone: "context" },
-        ]
+      ? [{ text: scopeNote, tone: "context" }]
       : preview.rows;
     const body = source.flatMap((row) => wrapPreviewText(row.text, width).map((text) => ({ ...row, text })));
     return fullTarget.length > 1 && !confirming
       ? [...fullTarget.map((text) => ({ text, tone: "context" as const })), ...body]
       : body;
-  }, [confirming, fullTarget, preview.rows, request.toolName, width]);
+  }, [confirming, fullTarget, preview.rows, request.toolName, scopeNote, width]);
   const options: ApprovalOption[] = confirming
     ? [
         { number: "1", label: "Confirm", outcome: "allow-session" as const },
@@ -89,7 +96,7 @@ export function ApprovalPanel({ request, onDecision, onInterrupt, deferUntilRead
     : canGrantSession
       ? [
           { number: "1", label: "Allow once", outcome: "allow" as const },
-          { number: "2", label: "Allow for this session…", confirm: true },
+          { number: "2", label: sessionLabel, confirm: true },
           { number: "3", label: "Deny", outcome: "deny" as const },
         ]
       : [

@@ -4,8 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { cooperHome, resolveSandboxProjectRoot } from "@cooper/core";
+import { cooperHome, resolveSandboxProjectRoot, workspaceKey } from "@cooper/core";
 import type { CommandShell, ShellSandbox, ShellSandboxPlatform, ShellSandboxRequest, ShellSandboxResult, ShellSandboxSettings, ShellSandboxSupport } from "@cooper/core";
+import { startNetworkProxy, type NetworkProxy } from "./network-proxy.js";
 
 const maxReplyBytes = 512 * 1024;
 const shutdownGraceMs = 5_000;
@@ -136,6 +137,25 @@ export function linuxSandboxUserToolPaths(
   return { roots, binRoots, pathEntries };
 }
 
+/**
+ * Persistent home for sandboxed commands, scoped to one workspace.
+ *
+ * A per-command scratch home loses every cache and download when the command
+ * exits, leaving the workspace as the only writable place that survives. That
+ * pushes agents to litter the project with caches. This directory lives under
+ * Cooper's own state instead: it persists across commands and sessions, stays
+ * out of the project, and is kept separate for each workspace.
+ *
+ * It is the only Cooper state subtree that may enter the sandbox. The bind is
+ * this exact directory, never `projects/<key>` or `cooperHome()`: config,
+ * sessions, MCP config, and network grants stay outside the mount namespace.
+ * User-supplied `readOnly` / `readWrite` paths still cannot touch the state
+ * directory; this carve-out is host-constructed.
+ */
+export function linuxSandboxHome(root: string, home: string = cooperHome()): string {
+  return path.join(home, "projects", workspaceKey(path.resolve(root)), "sandbox", "home");
+}
+
 type HostGpu = { devices: string[]; libraryPaths: string[] };
 
 async function existingPath(file: string): Promise<boolean> {
@@ -205,11 +225,21 @@ async function runLinuxShell(
   if (inside(workspace, temp)) {
     throw new Error("Choose a project directory separate from the system temp directory.");
   }
+  const sandboxHome = linuxSandboxHome(workspace);
+  if (inside(workspace, sandboxHome)) {
+    throw new Error("The sandbox home must stay outside the workspace.");
+  }
   const scratch = await fs.mkdtemp(path.join(temp, "cooper-shell-"));
+  let proxy: NetworkProxy | undefined;
+  let proxyDir: string | undefined;
   try {
+    await fs.mkdir(sandboxHome, { recursive: true, mode: 0o700 });
     const toolPaths = new Set(["/usr/local/bin", "/usr/bin", "/bin"]);
     const readOnly = new Set<string>();
-    const readWrite = new Set<string>([workspace, scratch]);
+    // Exactly three writable mounts: the workspace, the per-command temp, and
+    // the dedicated sandbox home. `sandboxHome` is the sole Cooper state
+    // carve-out; bind only that leaf so sibling sessions/config never appear.
+    const readWrite = new Set<string>([workspace, scratch, sandboxHome]);
     const userToolPaths = linuxSandboxUserToolPaths(home);
     const allowed = (resolved: string): boolean => {
       if (inside(workspace, resolved) || inside(resolved, workspace) || inside(configHome, resolved)) return false;
@@ -241,6 +271,9 @@ async function runLinuxShell(
     for (const entry of userToolPaths.pathEntries) await addPath(entry);
 
     const settings: ShellSandboxSettings | undefined = request.settings;
+    // User-supplied mounts may never overlap Cooper's state. The internal
+    // `sandboxHome` carve-out is added above and deliberately bypasses this
+    // check; it is constructed by the host, not accepted from configuration.
     const forbiddenPath = (candidate: string): boolean =>
       inside(workspace, candidate) || inside(candidate, workspace)
       || inside(configHome, candidate) || inside(candidate, configHome)
@@ -310,11 +343,13 @@ async function runLinuxShell(
       .catch(() => false);
     const baseEnv: Record<string, string> = {
       PATH: [...toolPaths].join(path.delimiter),
-      HOME: scratch,
+      HOME: sandboxHome,
+      // Temp files stay per-command: they are scratch, not cache, and should
+      // not accumulate in the persistent home.
       TMPDIR: scratch,
-      XDG_CACHE_HOME: path.join(scratch, "cache"),
-      XDG_CONFIG_HOME: path.join(scratch, "config"),
-      XDG_DATA_HOME: path.join(scratch, "data"),
+      XDG_CACHE_HOME: path.join(sandboxHome, ".cache"),
+      XDG_CONFIG_HOME: path.join(sandboxHome, ".config"),
+      XDG_DATA_HOME: path.join(sandboxHome, ".local", "share"),
       LANG: "C.UTF-8",
       ...(gpuLibraries.length > 0 ? { LD_LIBRARY_PATH: gpuLibraries.join(path.delimiter) } : {}),
       // rustup's shim reads the real toolchain directory even when HOME is
@@ -323,6 +358,18 @@ async function runLinuxShell(
       ...(hasRustup ? { RUSTUP_HOME: rustupHome } : {}),
     };
     const env = Object.entries({ ...baseEnv, ...(settings?.env ?? {}) });
+    if (request.networkApprove) {
+      proxyDir = await fs.mkdtemp(path.join(temp, "cooper-net-"));
+      const approve = request.networkApprove;
+      proxy = await startNetworkProxy({
+        socketPath: path.join(proxyDir, "proxy.sock"),
+        allowAll: request.network === true,
+        ask: async (host, port) =>
+          (await approve({ host, port, command: request.networkCommand ?? request.args.join(" ") })) !== "deny",
+        parentProxy: process.env.HTTPS_PROXY ?? process.env.https_proxy
+          ?? process.env.HTTP_PROXY ?? process.env.http_proxy,
+      });
+    }
     const payload = JSON.stringify({
       protocol: 1,
       argv: [shell, ...request.args],
@@ -332,11 +379,25 @@ async function runLinuxShell(
       readOnly: [...readOnly],
       readWrite: [...readWrite],
       denied: [".cooper", ".env"].map((name) => path.join(workspace, name)),
-      network: request.network === true,
+      network: proxy === undefined && request.network === true,
+      ...(proxy === undefined ? {} : {
+        networkProxy: { socketPath: proxy.socketPath, helperPath: helper },
+      }),
       devices,
     });
-    return await runHelper(helper, payload, request.timeoutMs, signal, { PATH: "/usr/sbin:/usr/bin:/sbin:/bin" });
+    const result = await runHelper(helper, payload, request.timeoutMs, signal, { PATH: "/usr/sbin:/usr/bin:/sbin:/bin" });
+    const blocked = proxy?.denied ?? [];
+    if (blocked.length === 0 || result.kind === "cancelled") return result;
+    const prefix = result.stderr.length > 0 && !result.stderr.endsWith("\n") ? "\n" : "";
+    return {
+      ...result,
+      stderr: `${result.stderr}${prefix}Cooper blocked network access to: ${blocked.join(", ")}\n`,
+    };
   } finally {
+    await proxy?.close().catch(() => undefined);
+    if (proxyDir !== undefined) {
+      await fs.rm(proxyDir, { recursive: true, force: true }).catch(() => undefined);
+    }
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => undefined);
   }
 }

@@ -212,7 +212,8 @@ shell 没有“工作区内/外”之分——没有沙箱时，任何命令都�
 - 遇到 `$()`、反引号、`${}`、重定向、子 shell、`eval`、解释器、`cd`/`export` 等状态改变、`find -exec`、PowerShell 的 `@`/反引号/`--%`、cmd 的 `%`/`!`/`^` 等，返回 `analyzable: false`：规则不能放行，但 **Auto 的 reviewer 仍然可以**——这正是 Auto 存在的意义，reviewer 承担了“看不懂也要做决定”的责任。
 - 可分析的命令按段匹配规则，取最严的一段。
 - 沙箱目前只接了 Linux（直接调用 `bubblewrap`）；Windows 与 macOS 暂无。沙箱不改变规则与审批的判断，只决定“批准之后命令在哪里跑”，并在写入前校验沙箱项目根；沙箱不可用或项目根校验失败时在提问/执行之前就拒绝，绝不回退到宿主。reviewer 收到的隔离事实也按此生成，不会在 Windows 上声称有沙箱。
-- Linux 沙箱默认只读暴露系统工具和已知的用户级工具链目录（`~/.local/bin`、`~/.cargo/bin`、`~/.rustup`、fnm/nvm/Volta/Bun/Deno/pnpm/Go 等），但不会挂载整个家目录。工作区里的 `.git` 可读写，`.git/hooks` 与 `.git/config` 只读。`HOME` 与 `XDG_*` 仍指向私有 scratch；需要持久缓存或配置时，由用户级 `config.json` 的 `shellSandbox.readOnly` / `readWrite` / `env` / `gpu` 显式开放，工作区配置不能扩大边界。`/status` 探测 `bwrap` 是否可用；联网是每命令全有或全无，没有代理或域名过滤。
+- Linux 沙箱默认只读暴露系统工具和已知的用户级工具链目录（`~/.local/bin`、`~/.cargo/bin`、`~/.rustup`、fnm/nvm/Volta/Bun/Deno/pnpm/Go 等），但不会挂载整个家目录。工作区里的 `.git` 可读写，`.git/hooks` 与 `.git/config` 只读。`HOME` 与 `XDG_*` 指向按工作区固定、跨命令持久的 `~/.cooper/projects/<workspace-key>/sandbox/home`，缓存、下载和配置会保留；这是唯一进入沙箱的 Cooper 状态子目录（只 bind `sandbox/home` 叶子，配置、会话和 MCP 配置不可达），用户配置的 `readOnly` / `readWrite` 仍不能指向状态目录。`TMPDIR` 仍是每条命令的私有临时目录。持久 HOME 中的包管理器配置会影响后续命令，与工作区可写同类，不产生额外授权。需要更多持久目录时，由用户级 `config.json` 的 `shellSandbox.readOnly` / `readWrite` / `env` / `gpu` 显式开放，工作区配置不能扩大边界。`/status` 探测 `bwrap` 是否可用。
+- 联网不再直连：命令在私有 network namespace 中运行，所有出站经 bind mount 的 Unix socket 到宿主机代理。代理看到真实 host/port 后生成 `net` action，走 `decide()` 和当前 resolver：Ask / Accept edits 弹网络卡（本次 / 本项目 / 拒绝），Auto 交给 reviewer，Plan 拒绝，无头默认拒绝。允许过的 host 按工作区真实路径保存在用户级 `~/.cooper/network-grants.json`，TUI 用 `/network` 查看、`/network revoke <host>` 撤销；工作区配置不能扩大边界。代理复用宿主 `HTTP(S)_PROXY`，凭据留在宿主；HTTP CONNECT 覆盖 npm、pip、uv、git、cargo 等常见包管理器，非 HTTP 协议暂不支持。
 
 ## git
 

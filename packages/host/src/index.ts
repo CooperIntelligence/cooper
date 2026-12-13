@@ -6,3 +6,5 @@ export * from "./mcp.js";
 export * from "./system-prompt.js";
 export * from "./model-transition.js";
 export * from "./shell-sandbox.js";
+export * from "./network-proxy.js";
+export * from "./network-grants.js";

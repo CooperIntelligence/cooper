@@ -74,6 +74,9 @@ Options:
       --allow <glob>  allow fs writes matching the workspace glob (repeatable)
       --allow-exec <pattern>
                       allow commands whose analyzed segment matches (repeatable)
+      --allow-network allow public network access for this headless run
+      --allow-host <host>
+                      allow one network host for this run (repeatable)
       --show-reasoning
                       stream the model's reasoning summary (dim, display-only)
   -h, --help          show this help
@@ -86,8 +89,9 @@ Modes:
 
   With -p nobody can answer an approval prompt, so ask denies anything a
   standing rule does not allow. auto adds a reviewer for every ask; anything
-  the reviewer cannot decide is denied. --allow and --allow-exec add rules for
-  this run. A denied tool exits with code 2 (1 means the run failed).
+  the reviewer cannot decide is denied. --allow, --allow-exec, --allow-host
+  and --allow-network add rules for this run. A denied tool exits with code 2
+  (1 means the run failed).
   Startup precedence: --mode > config.json mode > ask. A session never
   restores its mode.
   Config defaults accept plan, ask, and acceptEdits. In the TUI, /plan, /ask,
@@ -296,6 +300,12 @@ async function main(): Promise<void> {
     ...args.allowExec.map((resource) => ({
       action: "exec" as const, resource, effect: "allow" as const, source: "prompt" as const,
     })),
+    ...(args.allowNetwork
+      ? [{ action: "net" as const, resource: "*", effect: "allow" as const, source: "prompt" as const }]
+      : []),
+    ...args.allowHost.map((resource) => ({
+      action: "net" as const, resource, effect: "allow" as const, source: "prompt" as const,
+    })),
   ];
 
   if (args.prompt !== null) {
@@ -330,6 +340,8 @@ async function main(): Promise<void> {
         resumed,
         allow: args.allow,
         allowExec: args.allowExec,
+        allowNetwork: args.allowNetwork,
+        allowHost: args.allowHost,
         outputFormat: args.outputFormat,
         metricsOut: args.metricsOut,
         cooperVersion: cliVersion,

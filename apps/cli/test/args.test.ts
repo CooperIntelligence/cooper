@@ -20,6 +20,8 @@ describe("parseArgs", () => {
       mcpProject: false,
       allow: [],
       allowExec: [],
+      allowNetwork: false,
+      allowHost: [],
       help: false,
     });
   });
@@ -33,6 +35,19 @@ describe("parseArgs", () => {
   it("rejects an invalid or missing mode", () => {
     expect(() => parseArgs(["--mode", "yolo"])).toThrow(/Invalid --mode/);
     expect(() => parseArgs(["--mode"])).toThrow(/requires a value/);
+  });
+
+  it("reads headless network grants", () => {
+    const parsed = parseArgs([
+      "-p", "install",
+      "--allow-network",
+      "--allow-host", "registry.npmjs.org",
+      "--allow-host=files.pythonhosted.org",
+    ]);
+    expect(parsed.allowNetwork).toBe(true);
+    expect(parsed.allowHost).toEqual(["registry.npmjs.org", "files.pythonhosted.org"]);
+    expect(() => parseArgs(["--allow-network=yes"])).toThrow(/does not take a value/);
+    expect(() => parseArgs(["--allow-host", ""])).toThrow(/non-empty host/);
   });
 
   it("reads repeatable --allow and --allow-exec rules", () => {

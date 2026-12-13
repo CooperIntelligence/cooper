@@ -440,6 +440,7 @@ function receive(event: DesktopEvent): void {
       pendingApproval = event.id;
       element("approval-title").textContent = event.title;
       element("approval-preview").textContent = event.preview;
+      allowSessionButton.textContent = event.title === "Network access" ? "Allow for project" : "Allow for session";
       approval.hidden = false;
       allowButton.disabled = false;
       allowSessionButton.disabled = false;

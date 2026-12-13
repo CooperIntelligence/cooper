@@ -33,6 +33,10 @@ export type ParsedArgs = {
   allow: string[];
   /** Extra exec allow rules from the command line (command patterns). */
   allowExec: string[];
+  /** Allow public network access for this headless run. */
+  allowNetwork: boolean;
+  /** Extra net allow rules from the command line (host names). */
+  allowHost: string[];
   help: boolean;
   version?: true;
 };
@@ -77,6 +81,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
     mcpProject: false,
     allow: [],
     allowExec: [],
+    allowNetwork: false,
+    allowHost: [],
     help: false,
   };
 
@@ -155,6 +161,20 @@ export function parseArgs(argv: string[]): ParsedArgs {
         if (inline === undefined) index += 1;
         if (value.trim() === "") throw new Error("--allow-exec requires a non-empty pattern.");
         parsed.allowExec.push(value);
+        break;
+      }
+
+      case "--allow-network": {
+        if (inline !== undefined) throw new Error("--allow-network does not take a value.");
+        parsed.allowNetwork = true;
+        break;
+      }
+
+      case "--allow-host": {
+        const value = inline ?? takeValue(index, name);
+        if (inline === undefined) index += 1;
+        if (value.trim() === "") throw new Error("--allow-host requires a non-empty host.");
+        parsed.allowHost.push(value.trim());
         break;
       }
 

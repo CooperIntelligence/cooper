@@ -58,6 +58,10 @@ export type HeadlessOptions = {
   allow?: readonly string[];
   /** Extra exec allow rules from the command line, source "prompt". */
   allowExec?: readonly string[];
+  /** Allow public network access for this run, source "prompt". */
+  allowNetwork?: boolean;
+  /** Extra net allow rules from the command line (host names), source "prompt". */
+  allowHost?: readonly string[];
   /** Conversation to continue, when `--resume` was used. */
   resumed?: LoadedSession | null;
   /** Built-in plus MCP tools; defaults to the built-ins for tests. */
@@ -169,6 +173,12 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
       })),
       ...(options.allowExec ?? []).map((resource) => ({
         action: "exec" as const, resource, effect: "allow" as const, source: "prompt" as const,
+      })),
+      ...(options.allowNetwork === true
+        ? [{ action: "net" as const, resource: "*", effect: "allow" as const, source: "prompt" as const }]
+        : []),
+      ...(options.allowHost ?? []).map((resource) => ({
+        action: "net" as const, resource, effect: "allow" as const, source: "prompt" as const,
       })),
     ];
     rules = [...loaded.rules, ...flagRules];

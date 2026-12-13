@@ -11,7 +11,7 @@ import {
 } from "@cooper/core";
 import {
   buildSystemPrompt, configureWebSearchTool, createProvider, linuxWorkspaceNetwork, loadConfig, modelBudget, needsResumeBudgetCheck,
-  prepareTools, selectModelTier, transitionMessage, type Config, type PreparedTools,
+  prepareTools, ProjectNetworkGrants, selectModelTier, transitionMessage, type Config, type PreparedTools,
   writeSettingsDocument, type SettingsDocument,
 } from "@cooper/host";
 import { parseCommand } from "@cooper/host/commands";
@@ -502,6 +502,7 @@ export class DesktopRuntime {
         }, mode: chat.mode, sandboxPlatform: this.sandboxPlatform,
         rules: permissionRules.rules,
         grants: chat.grants,
+        networkGrants: new ProjectNetworkGrants(workspace.root, this.home),
         resolveAsk: chat.mode === "auto"
           ? createAutoReviewer(chat.provider, chat.config.reviewModel ?? chat.config.model, {
             workspace: workspace.root,
@@ -602,6 +603,7 @@ export class DesktopRuntime {
     if (outcome !== "allow" && outcome !== "allow-session" && outcome !== "deny") throw new Error("Invalid approval.");
     this.approval = undefined;
     this.preparingTool = outcome !== "deny";
+    if (this.preparingTool && this.active?.phase === "approval") this.active.phase = "tool";
     this.emit({ type: "approval-closed", id, ...(this.preparingTool ? { preparing: true } : {}) });
     pending.resolve(outcome);
   }
