@@ -246,3 +246,33 @@ describe("net and mcp", () => {
     expect(decide(mcp("github", "delete_repo"), PRESETS.manual, [allow]).effect).toBe("ask");
   });
 });
+
+describe("git", () => {
+  const gitRead = (operation: string): Action => ({ kind: "git.read", operation });
+  const gitWrite = (operation: string): Action => ({ kind: "git.write", operation });
+  const gitHooks = (): Action => ({ kind: "git.hooks", operation: "hook_install" });
+
+  it("allows git reads in plan but denies writes and hook installs", () => {
+    expect(decide(gitRead("status"), PRESETS.plan, []).effect).toBe("allow");
+    expect(decide(gitWrite("commit"), PRESETS.plan, []).effect).toBe("deny");
+    expect(decide(gitHooks(), PRESETS.plan, []).effect).toBe("deny");
+  });
+
+  it("asks for commits in manual and acceptEdits, and denies them in dontAsk", () => {
+    expect(decide(gitWrite("commit"), PRESETS.manual, []).effect).toBe("ask");
+    expect(decide(gitWrite("commit"), PRESETS.acceptEdits, []).effect).toBe("ask");
+    expect(decide(gitWrite("commit"), PRESETS.dontAsk, []).effect).toBe("deny");
+  });
+
+  it("matches a rule on the git operation", () => {
+    const allow = rule("git.write", "commit", "allow");
+    expect(decide(gitWrite("commit"), PRESETS.manual, [allow]).effect).toBe("allow");
+    expect(decide(gitWrite("add"), PRESETS.manual, [allow]).effect).toBe("ask");
+  });
+
+  it("asks for hook installs and lets a rule tighten them", () => {
+    expect(decide(gitHooks(), PRESETS.manual, []).effect).toBe("ask");
+    const deny = rule("git.hooks", "hook_install", "deny");
+    expect(decide(gitHooks(), PRESETS.manual, [deny]).effect).toBe("deny");
+  });
+});

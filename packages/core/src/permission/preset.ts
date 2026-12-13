@@ -21,6 +21,10 @@ export const PRESETS: Record<PresetName, Preset> = {
       mcp: "deny",
       "skill.read": "allow",
       "mcp.read": "allow",
+      "git.read": "allow",
+      "git.write": "deny",
+      "git.net": "deny",
+      "git.hooks": "deny",
     },
   },
   manual: {
@@ -34,6 +38,10 @@ export const PRESETS: Record<PresetName, Preset> = {
       mcp: "ask",
       "skill.read": "allow",
       "mcp.read": "allow",
+      "git.read": "allow",
+      "git.write": "ask",
+      "git.net": "ask",
+      "git.hooks": "ask",
     },
   },
   acceptEdits: {
@@ -47,6 +55,10 @@ export const PRESETS: Record<PresetName, Preset> = {
       mcp: "ask",
       "skill.read": "allow",
       "mcp.read": "allow",
+      "git.read": "allow",
+      "git.write": "ask",
+      "git.net": "ask",
+      "git.hooks": "ask",
     },
   },
   dontAsk: {
@@ -60,6 +72,10 @@ export const PRESETS: Record<PresetName, Preset> = {
       mcp: "deny",
       "skill.read": "allow",
       "mcp.read": "allow",
+      "git.read": "allow",
+      "git.write": "deny",
+      "git.net": "deny",
+      "git.hooks": "deny",
     },
   },
 };

@@ -71,6 +71,11 @@ function describeAction(input: AskResolverInput): Record<string, unknown> {
     case "fs.read":
     case "fs.write":
       return { kind: action.kind, path: action.path };
+    case "git.read":
+    case "git.write":
+    case "git.net":
+    case "git.hooks":
+      return { kind: action.kind, operation: action.operation, cwd: action.cwd };
   }
 }
 

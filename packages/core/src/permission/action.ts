@@ -2,7 +2,18 @@ import path from "node:path";
 import { contain, type CanonicalRoots, type Containment } from "./contain.js";
 import type { ShellAnalysis } from "./shell.js";
 
-export type ActionKind = "fs.read" | "fs.write" | "exec" | "net" | "mcp" | "skill.read" | "mcp.read";
+export type ActionKind =
+  | "fs.read"
+  | "fs.write"
+  | "exec"
+  | "net"
+  | "mcp"
+  | "skill.read"
+  | "mcp.read"
+  | "git.read"
+  | "git.write"
+  | "git.net"
+  | "git.hooks";
 
 export type FileAction = {
   kind: "fs.read" | "fs.write";
@@ -23,8 +34,21 @@ export type NetAction = { kind: "net"; url: string; host: string };
 export type McpAction = { kind: "mcp"; server: string; tool: string };
 export type SkillAction = { kind: "skill.read"; ref?: string; file?: string };
 export type McpReadAction = { kind: "mcp.read"; server: string; uri?: string };
+export type GitAction = {
+  kind: "git.read" | "git.write" | "git.net" | "git.hooks";
+  /** Stable operation name used by rules and grants (status, diff, commit, ...). */
+  operation: string;
+  cwd?: string;
+};
 
-export type Action = FileAction | ExecAction | NetAction | McpAction | SkillAction | McpReadAction;
+export type Action =
+  | FileAction
+  | ExecAction
+  | NetAction
+  | McpAction
+  | SkillAction
+  | McpReadAction
+  | GitAction;
 
 export type ToolAction =
   | { kind: "fs.read" | "fs.write"; path: string }
@@ -32,10 +56,17 @@ export type ToolAction =
   | { kind: "net"; url: string }
   | { kind: "mcp"; server: string; tool: string }
   | SkillAction
-  | McpReadAction;
+  | McpReadAction
+  | GitAction;
 
 export function isReadOnlyAction(kind: ActionKind): boolean {
-  return kind === "fs.read" || kind === "skill.read" || kind === "mcp.read";
+  return kind === "fs.read" || kind === "skill.read" || kind === "mcp.read" ||
+    kind === "git.read";
+}
+
+/** Actions that must be answered by a human, never the Auto reviewer. */
+export function requiresHumanApproval(action: Action): boolean {
+  return action.kind === "git.hooks";
 }
 
 export function fileAction(
@@ -84,6 +115,10 @@ export async function resolveAction(input: ToolAction, roots: CanonicalRoots): P
       return mcpAction(input.server, input.tool);
     case "skill.read":
     case "mcp.read":
+    case "git.read":
+    case "git.write":
+    case "git.net":
+    case "git.hooks":
       return input;
   }
 }

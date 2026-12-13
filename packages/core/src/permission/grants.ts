@@ -19,6 +19,11 @@ export function grantKey(action: Action): string {
       return `mcp.read:${action.server}`;
     case "skill.read":
       return `skill.read:${action.ref ?? "*"}`;
+    case "git.read":
+    case "git.write":
+    case "git.net":
+    case "git.hooks":
+      return `${action.kind}:${action.operation}`;
   }
 }
 

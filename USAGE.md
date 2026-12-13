@@ -248,11 +248,14 @@ echo "列出行数最多的文件" | npm run dev -- -p
 | `list_dir`、`read`、`grep` | `read` |
 | `load_skill`、`mcp_list_resources`、`mcp_list_resource_templates`、`mcp_read_resource` | `read` |
 | `write`、`edit` | `write` |
+| `git` | `execute`（`git.read` / `git.write` / `git.net` / `git.hooks`） |
 | `shell` | `execute` |
 | MCP 服务器暴露的工具（`mcp__<server>__<tool>`） | `execute` |
 | `web_fetch`、`web_search` | `network` |
 
 `/tools` 可以随时查看当前生效的工具与能力。文件工具校验工作区边界。命令从工作区内启动。Linux 通过 `bubblewrap` 限制 shell 的访问范围。受信任的 MCP 服务器使用其自身的进程或远端环境执行。
+
+`git` 工具使用结构化操作，不经过 shell：`status`、`diff`、`log` 是 `git.read`；`add`、`commit`、`init` 是 `git.write`；`hook_install` 是 `git.hooks`。安装 hook 时把仓库里的 `.githooks/pre-commit` 通过 `core.hooksPath` 注册，不写 `.git/hooks`；这个动作必须人工批准。
 
 `shell` 的每次调用都需要 `description`。模型用一句话说明命令的目的和主要影响，复合命令应概括重要步骤。审批面板同时显示这句说明和实际命令。
 
