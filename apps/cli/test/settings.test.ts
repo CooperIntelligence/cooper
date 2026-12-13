@@ -88,6 +88,7 @@ describe("loadSettings", () => {
         readOnly: ["/home/dev/.cargo/bin"],
         readWrite: ["/home/dev/.cache/uv"],
         env: { UV_CACHE_DIR: "/home/dev/.cache/uv" },
+        gpu: true,
       },
     }));
 
@@ -95,6 +96,7 @@ describe("loadSettings", () => {
       readOnly: ["/home/dev/.cargo/bin"],
       readWrite: ["/home/dev/.cache/uv"],
       env: { UV_CACHE_DIR: "/home/dev/.cache/uv" },
+      gpu: true,
     });
     expect(load().warnings).toEqual([]);
   });

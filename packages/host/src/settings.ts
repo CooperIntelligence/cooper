@@ -33,6 +33,7 @@ const shellSandboxSchema = z.object({
     z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
     z.string(),
   ).optional(),
+  gpu: z.boolean().optional(),
 }).strict();
 
 export const providerProtocols = ["openai-chat", "anthropic-messages", "openai-responses"] as const;

@@ -6,6 +6,8 @@ export type ShellSandboxSettings = {
   readOnly?: readonly string[];
   readWrite?: readonly string[];
   env?: Readonly<Record<string, string>>;
+  /** Pass host GPU device nodes (and driver libraries) into the sandbox. */
+  gpu?: boolean;
 };
 
 export type ShellSandboxRequest = {
@@ -16,6 +18,8 @@ export type ShellSandboxRequest = {
   args: readonly string[];
   timeoutMs: number;
   network?: boolean;
+  /** Device nodes to bind into the sandbox, for GPU tasks. */
+  devices?: readonly string[];
   settings?: ShellSandboxSettings;
 };
 

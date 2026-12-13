@@ -88,6 +88,24 @@ try {
   assert.equal(await readFile(outside, "utf8"), "outside");
   const secret = await execute("cat .env");
   assert.ok(!secret.content.includes("test-marker"), secret.content);
+
+  await unlink(path.join(root, ".env")).catch(() => undefined);
+  await allow("git init -q");
+  await allow("printf 'tracked\\n' > tracked.txt && git add -A && git -c user.name=Cooper -c user.email=cooper@example.com commit -qm init && git status --short");
+  assert.match(await allow("git log --oneline"), /init/);
+  const hookWrite = await execute("printf changed > .git/hooks/evil");
+  assert.equal(hookWrite.isError, true, hookWrite.content);
+  const configWrite = await execute("printf changed >> .git/config");
+  assert.equal(configWrite.isError, true, configWrite.content);
+  console.log("Git checkout works; hooks and config stay read-only.");
+
+  if (process.argv.includes("--gpu")) {
+    const gpu = await execute("nvidia-smi -L", { settings: { gpu: true } });
+    assert.equal(gpu.isError, false, gpu.content);
+    assert.match(gpu.content, /GPU|NVIDIA/i);
+    console.log("GPU device passthrough verified.");
+  }
+
   const configuredCache = path.join(directory, "sandbox-cache");
   await allow("test -d \"$COOPER_SANDBOX_CACHE\" && touch \"$COOPER_SANDBOX_CACHE/marker\"", {
     settings: { readWrite: [configuredCache], env: { COOPER_SANDBOX_CACHE: configuredCache } },

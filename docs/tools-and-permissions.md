@@ -207,8 +207,8 @@ shell 没有“工作区内/外”之分——没有沙箱时，任何命令都�
 - [`analyzeShell()`](../packages/core/src/permission/shell.ts) 把命令切成若干简单命令；它只是**匹配辅助**，不是安全边界。
 - 遇到 `$()`、反引号、`${}`、重定向、子 shell、`eval`、解释器、`cd`/`export` 等状态改变、`find -exec`、PowerShell 的 `@`/反引号/`--%`、cmd 的 `%`/`!`/`^` 等，返回 `analyzable: false`：规则不能放行，但 **Auto 的 reviewer 仍然可以**——这正是 Auto 存在的意义，reviewer 承担了“看不懂也要做决定”的责任。
 - 可分析的命令按段匹配规则，取最严的一段。
-- 沙箱目前只接了 Linux（MXC Bubblewrap）；Windows 与 macOS 暂无。沙箱不改变规则与审批的判断，只决定“批准之后命令在哪里跑”，并在写入前校验沙箱项目根；沙箱不可用或项目根校验失败时在提问/执行之前就拒绝，绝不回退到宿主。reviewer 收到的隔离事实也按此生成，不会在 Windows 上声称有沙箱。
-- Linux 沙箱默认只读暴露系统工具和已知的用户级工具链目录（`~/.local/bin`、`~/.cargo/bin`、`~/.rustup`、fnm/nvm/Volta/Bun/Deno/pnpm/Go 等），但不会挂载整个家目录。`HOME` 与 `XDG_*` 仍指向私有 scratch；需要持久缓存或配置时，由用户级 `config.json` 的 `shellSandbox.readOnly` / `readWrite` / `env` 显式开放，工作区配置不能扩大边界。`/status` 使用 MXC `platform_support()` 探测 Bubblewrap 与联网依赖。
+- 沙箱目前只接了 Linux（直接调用 `bubblewrap`）；Windows 与 macOS 暂无。沙箱不改变规则与审批的判断，只决定“批准之后命令在哪里跑”，并在写入前校验沙箱项目根；沙箱不可用或项目根校验失败时在提问/执行之前就拒绝，绝不回退到宿主。reviewer 收到的隔离事实也按此生成，不会在 Windows 上声称有沙箱。
+- Linux 沙箱默认只读暴露系统工具和已知的用户级工具链目录（`~/.local/bin`、`~/.cargo/bin`、`~/.rustup`、fnm/nvm/Volta/Bun/Deno/pnpm/Go 等），但不会挂载整个家目录。工作区里的 `.git` 可读写，`.git/hooks` 与 `.git/config` 只读。`HOME` 与 `XDG_*` 仍指向私有 scratch；需要持久缓存或配置时，由用户级 `config.json` 的 `shellSandbox.readOnly` / `readWrite` / `env` / `gpu` 显式开放，工作区配置不能扩大边界。`/status` 探测 `bwrap` 是否可用；联网是每命令全有或全无，没有代理或域名过滤。
 
 ## skill 与 MCP
 

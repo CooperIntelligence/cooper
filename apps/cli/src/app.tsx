@@ -1039,7 +1039,7 @@ export function App({
               ? "Shell network: not probed"
               : support.bubblewrapNetwork.proxyEnforcement === "supported"
                 ? "Shell network: available"
-                : `Shell network: unavailable · ${support.bubblewrapNetwork.warnings.join("; ") || "missing host dependencies"}`;
+                : `Shell network: direct (no proxy) · ${support.bubblewrapNetwork.warnings.join("; ") || "all-or-nothing per command"}`;
             return [
               support.isSupported
                 ? `Shell sandbox: available (${support.availableMethods.join(", ")})`

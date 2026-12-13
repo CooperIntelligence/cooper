@@ -136,6 +136,52 @@ export function linuxSandboxUserToolPaths(
   return { roots, binRoots, pathEntries };
 }
 
+type HostGpu = { devices: string[]; libraryPaths: string[] };
+
+async function existingPath(file: string): Promise<boolean> {
+  try {
+    await fs.lstat(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Device nodes and driver directories a GPU command needs. WSL2 exposes the
+ * host GPU as `/dev/dxg`; native Linux exposes `/dev/nvidia*` or `/dev/dri/*`.
+ * The paths are only used when the user explicitly enables GPU access.
+ */
+async function hostGpuPaths(): Promise<HostGpu> {
+  const devices: string[] = [];
+  const libraryPaths: string[] = [];
+  if (await existingPath("/dev/dxg")) devices.push("/dev/dxg");
+  if (await existingPath("/usr/lib/wsl/lib")) libraryPaths.push("/usr/lib/wsl/lib");
+  if (devices.length === 0) {
+    try {
+      for (const name of await fs.readdir("/dev")) {
+        if (/^nvidia\d+$/.test(name) ||
+          ["nvidiactl", "nvidia-uvm", "nvidia-uvm-tools", "nvidia-modeset"].includes(name)) {
+          devices.push(path.join("/dev", name));
+        }
+      }
+    } catch {
+      // No /dev listing: fall through to /dev/dri.
+    }
+    try {
+      for (const name of await fs.readdir("/dev/dri")) {
+        devices.push(path.join("/dev/dri", name));
+      }
+    } catch {
+      // No DRI devices.
+    }
+  }
+  for (const candidate of ["/usr/lib/x86_64-linux-gnu", "/usr/lib64", "/usr/local/cuda/lib64"]) {
+    if (await existingPath(candidate)) libraryPaths.push(candidate);
+  }
+  return { devices, libraryPaths };
+}
+
 async function runLinuxShell(
   executable: string,
   request: ShellSandboxRequest,
@@ -234,6 +280,30 @@ async function runLinuxShell(
       readWrite.add(resolved);
     }
 
+    const gpu = settings?.gpu ? await hostGpuPaths() : { devices: [], libraryPaths: [] };
+    const devices = [...new Set([...(request.devices ?? []), ...gpu.devices])];
+    const gpuLibraries: string[] = [];
+    for (const library of gpu.libraryPaths) {
+      const resolved = await addReadOnly(library);
+      if (resolved) {
+        gpuLibraries.push(resolved);
+        if (resolved === "/usr/lib/wsl/lib") toolPaths.add(resolved);
+      }
+    }
+
+    // Git needs to read and write .git/index, objects and refs, but hooks and
+    // config are code/config surfaces. The workspace bind makes .git writable;
+    // these two read-only binds override it without blocking normal git use.
+    for (const relative of [".git/hooks", ".git/config"]) {
+      const candidate = path.join(workspace, relative);
+      if (!await existingPath(candidate)) continue;
+      try {
+        readOnly.add(await fs.realpath(candidate));
+      } catch {
+        // A dangling or unreadable git path is not a reason to fail the run.
+      }
+    }
+
     const rustupHome = path.join(home, ".rustup");
     const hasRustup = await fs.stat(rustupHome)
       .then((stat) => stat.isDirectory())
@@ -246,6 +316,7 @@ async function runLinuxShell(
       XDG_CONFIG_HOME: path.join(scratch, "config"),
       XDG_DATA_HOME: path.join(scratch, "data"),
       LANG: "C.UTF-8",
+      ...(gpuLibraries.length > 0 ? { LD_LIBRARY_PATH: gpuLibraries.join(path.delimiter) } : {}),
       // rustup's shim reads the real toolchain directory even when HOME is
       // redirected to the per-command scratch directory. The directory stays
       // read-only; persistent overrides still require explicit configuration.
@@ -260,8 +331,9 @@ async function runLinuxShell(
       timeoutMs: request.timeoutMs,
       readOnly: [...readOnly],
       readWrite: [...readWrite],
-      denied: [".git", ".cooper", ".env"].map((name) => path.join(workspace, name)),
+      denied: [".cooper", ".env"].map((name) => path.join(workspace, name)),
       network: request.network === true,
+      devices,
     });
     return await runHelper(helper, payload, request.timeoutMs, signal, { PATH: "/usr/sbin:/usr/bin:/sbin:/bin" });
   } finally {
