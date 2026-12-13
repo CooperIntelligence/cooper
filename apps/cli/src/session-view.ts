@@ -5,8 +5,8 @@ import {
 } from "@cooper/core";
 import { createMarkdownFormatter } from "./markdown.js";
 import { splitContent } from "./stream-lines.js";
+import { toolDisplayOutput } from "./tool-output.js";
 import type { ToolStatus, UiItem } from "./ui-types.js";
-import { webFetchOutput } from "./web-fetch-view.js";
 
 /** Context-compaction replacements are context, not something the user typed. */
 const SUMMARY_STUB = /^\[Earlier conversation summary/;
@@ -98,7 +98,7 @@ export function buildResumeView(
       name,
       summary,
       status,
-      output: webFetchOutput(name, message.content),
+      output: toolDisplayOutput(name, message.content, status),
       durationMs: ui?.durationMs,
     });
   }

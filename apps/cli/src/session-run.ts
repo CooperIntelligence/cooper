@@ -38,6 +38,11 @@ export class CliSessionRun {
     this.phase = "approval";
   }
 
+  /** The prompt was answered; the tool is executing again. */
+  resumeTool(): void {
+    if (this.phase === "approval") this.phase = "tool";
+  }
+
   failureReason(): "storage-error" | "tool-error" | "provider-error" {
     return this.phase === "storage" ? "storage-error" : this.phase === "tool" ? "tool-error" : "provider-error";
   }
