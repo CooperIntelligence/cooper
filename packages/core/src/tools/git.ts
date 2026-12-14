@@ -12,7 +12,7 @@ const MAX_LOG_LIMIT = 100;
 
 let cachedGit: string | undefined;
 
-/** Resolve git once so the sandbox request can carry an absolute executable. */
+/** Resolve git once so every invocation uses the same absolute executable. */
 function gitExecutable(): string {
   if (cachedGit !== undefined) return cachedGit;
   const candidates = process.platform === "win32" ? ["git.exe", "git.cmd"] : ["git"];
@@ -76,33 +76,6 @@ function runHostGit(
 }
 
 async function runGit(args: string[], cwd: string, ctx: ToolContext): Promise<GitRun> {
-  if (ctx.requireShellSandbox) {
-    if (!ctx.shellSandbox) {
-      throw new Error("The shell sandbox is unavailable. No git command was started.");
-    }
-    const result = await ctx.shellSandbox({
-      root: ctx.root,
-      cwd,
-      kind: "bash",
-      executable: gitExecutable(),
-      args,
-      timeoutMs: DEFAULT_TIMEOUT_MS,
-      ...(ctx.shellNetwork ? { network: true } : {}),
-      ...(ctx.shellSandboxSettings ? { settings: ctx.shellSandboxSettings } : {}),
-    }, ctx.signal);
-    switch (result.kind) {
-      case "exited":
-        return { code: result.code, stdout: result.stdout, stderr: result.stderr };
-      case "timed-out":
-        return {
-          code: 1,
-          stdout: result.stdout,
-          stderr: `${result.stderr}\nGit command timed out.`,
-        };
-      case "cancelled":
-        return { code: 1, stdout: "", stderr: "Git command cancelled." };
-    }
-  }
   return runHostGit(args, cwd, ctx.signal);
 }
 

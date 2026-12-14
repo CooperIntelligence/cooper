@@ -120,10 +120,10 @@ export type LoadedSession = {
 export type CreateSessionOptions = {
   cwd: string;
   model: string;
-  /** Overrides the `cooperHome()` anchor; used by tests. */
+  /** Overrides the `cooperHome()` anchor for an isolated state root. */
   home?: string;
   now?: Date;
-  /** Explicit id (tests or import). Generated from the timestamp otherwise. */
+  /** Explicit id for imports; generated from the timestamp otherwise. */
   id?: string;
   version?: 1 | 2;
 };

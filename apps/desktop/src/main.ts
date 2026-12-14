@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type IpcMainInvokeEvent } from "electron";
 import { cooperBuildChannel } from "@cooper/core";
-import { probeEndpoint, userConfigFile, windowsAgentShell, localShellSandbox, shellSandboxPlatform } from "@cooper/host";
+import { probeEndpoint, userConfigFile, windowsAgentShell } from "@cooper/host";
 import { DesktopConnection } from "./connection.js";
 import { DraftStore } from "./drafts.js";
 import type { DesktopEvent } from "./ipc.js";
@@ -58,10 +58,9 @@ function openWindow(): void {
   const drafts = new DraftStore(path.join(app.getPath("userData"), "drafts"), (key, error) => {
     emit({ type: "draft-error", key, message: `Could not save draft: ${String(error)}` });
   });
-  const runtimeDirectory = app.isPackaged ? process.resourcesPath : (windows ? process.env.COOPER_WINDOWS_RUNTIME_DIR : process.env.COOPER_LINUX_RUNTIME_DIR) ?? __dirname;
+  const runtimeDirectory = app.isPackaged ? process.resourcesPath : windows ? process.env.COOPER_WINDOWS_RUNTIME_DIR ?? __dirname : __dirname;
   const windowsShell = windowsAgentShell(runtimeDirectory);
-  const shellSandbox = localShellSandbox(runtimeDirectory);
-  const runtime = new DesktopRuntime(emit, drafts, undefined, undefined, shellSandbox, windowsShell, shellSandboxPlatform);
+  const runtime = new DesktopRuntime(emit, drafts, undefined, undefined, windowsShell);
   const connection = new DesktopConnection(undefined, windowsShell);
 
   function handle(channel: string, handler: (...args: unknown[]) => unknown): void {

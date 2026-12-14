@@ -5,7 +5,7 @@
 这一页描述当前权限模型的完整设计：一个动作是什么、谁来决定、规则存在哪里、审批如何发生，以及哪些部分还在迁移中。工具清单与按键的用户视角说明见 [使用参考](../USAGE.md)。
 
 > 状态：单引擎已上线（文件、shell、网络、MCP、skill 五类动作都走 `decide()`）。
-> 旧模式枚举与 `PermissionPolicy` 已删除；agent 接收 `mode` 与 `sandboxPlatform`。
+> 旧模式枚举与 `PermissionPolicy` 已删除；agent 接收 `mode`。
 
 ## 工具契约
 
@@ -82,8 +82,8 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 | `git.hooks` | 安装 `core.hooksPath` | `hook_install` |
 
 - **边界只对文件动作存在**。`contain()` 返回 `inside` / `outside` / `unknown`；`outside` 或 `unknown` 一律拒绝，不猜。
-- `exec`、`net`、`mcp` 没有边界。没有操作系统沙箱时，它们只有“禁止 / 每次问 / 用户担保过的规则”三种状态。
-- 沙箱只能让系统**多问**，不能让它少问。
+- `exec`、`net`、`mcp` 没有文件路径边界。`exec` 以宿主用户身份运行，能改变该用户有权限改变的一切；它们只有“禁止 / 每次问 / 用户担保过的规则”三种状态。
+- 审批只能让系统**多问**，不能让它少问；执行位置不再提供额外的隔离边界。
 
 ## 决策顺序
 
@@ -189,7 +189,7 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 
 reviewer 的约束：
 
-- **独立调用**：单独的提示词与消息列表，只看这次动作、资源、预览、摘要，加上最近几条用户消息、最近工具调用的名称与参数（有长度上限），以及工作区、隔离和网络边界；看不到完整的对话与推理历史。提案的模型不能给自己批假条。
+- **独立调用**：单独的提示词与消息列表，只看这次动作、资源、预览、摘要，加上最近几条用户消息、最近工具调用的名称与参数（有长度上限），以及工作区和宿主边界；看不到完整的对话与推理历史。提案的模型不能给自己批假条。
 - **它是 Auto 里唯一的决策者**：拿不准就是拒绝。reviewer 可以返回 `ask`，但 Auto 把它当作 `deny`，绝不把问题退回给用户——否则 Auto 就没有解决“别一条条点”的问题。
 - **只能回答 ask**：deny、floor、上限都在它之前，它不能复活一个被拒绝的动作。
 - **只随 Auto 出现**：用户选 Auto 就是在启动它；默认模式不是 Auto，`--resume` 也不恢复 Auto。
@@ -206,20 +206,21 @@ reviewer 已接入（T5c）：[`reviewer.ts`](../packages/core/src/reviewer.ts) 
 
 ## shell 的特殊性
 
-shell 没有“工作区内/外”之分——没有沙箱时，任何命令都以宿主用户身份运行。所以：
+shell 没有“工作区内/外”之分——所有平台都以宿主用户身份运行。所以：
 
 - [`analyzeShell()`](../packages/core/src/permission/shell.ts) 把命令切成若干简单命令；它只是**匹配辅助**，不是安全边界。
 - 遇到 `$()`、反引号、`${}`、重定向、子 shell、`eval`、解释器、`cd`/`export` 等状态改变、`find -exec`、PowerShell 的 `@`/反引号/`--%`、cmd 的 `%`/`!`/`^` 等，返回 `analyzable: false`：规则不能放行，但 **Auto 的 reviewer 仍然可以**——这正是 Auto 存在的意义，reviewer 承担了“看不懂也要做决定”的责任。
 - 可分析的命令按段匹配规则，取最严的一段。
-- 沙箱目前只接了 Linux（直接调用 `bubblewrap`）；Windows 与 macOS 暂无。沙箱不改变规则与审批的判断，只决定“批准之后命令在哪里跑”，并在写入前校验沙箱项目根；沙箱不可用或项目根校验失败时在提问/执行之前就拒绝，绝不回退到宿主。reviewer 收到的隔离事实也按此生成，不会在 Windows 上声称有沙箱。
-- Linux 沙箱默认只读暴露系统工具和已知的用户级工具链目录（`~/.local/bin`、`~/.cargo/bin`、`~/.rustup`、fnm/nvm/Volta/Bun/Deno/pnpm/Go 等），但不会挂载整个家目录。工作区里的 `.git` 可读写，`.git/hooks` 与 `.git/config` 只读。`HOME` 与 `XDG_*` 仍指向私有 scratch；需要持久缓存或配置时，由用户级 `config.json` 的 `shellSandbox.readOnly` / `readWrite` / `env` / `gpu` 显式开放，工作区配置不能扩大边界。`/status` 探测 `bwrap` 是否可用；联网是每命令全有或全无，没有代理或域名过滤。
+- 所有平台的 `shell` 都以宿主用户执行；没有文件系统、HOME 或出站隔离。`$HOME`、包管理器缓存和网络都是真机的，安装会留在真机上。`plan` 直接拒绝命令；Ask / Accept edits 由用户审批；Auto 由 reviewer 审批，reviewer 收到 `isolation: none` 和网络可用的事实。
+- PowerShell 的 `$HOME` 引用与重绑定是确定性硬拒绝，不交给 reviewer：PowerShell 变量名大小写不敏感，`$home = ".tmp/"` 会覆盖自动变量 `$HOME`，再执行 `Remove-Item -Path $home -Recurse -Force` 会删掉真实家目录。拦截覆盖 `$home`、`${HOME}`、`$global:HOME` 以及 `Set-Variable` / `New-Variable` / `Remove-Variable` 操作 `HOME` 的写法；POSIX shell 不限制 `$HOME`。
+- 旧的 `shellSandbox` 与 `linuxNetworkWorkspaces` 配置会被忽略并产生弃用警告；`/status` 不再探测 `bwrap`。网页工具的 `net` 动作和规则仍然有效；shell 子进程直接使用宿主网络和系统代理。
 
 ## git
 
 git 不是普通 shell 命令，而是独立工具（`packages/core/src/tools/git.ts`）。它把仓库分成两个平面：
 
 - **控制面**在宿主进程执行：`init`、`hook_install`。它只接受固定操作，不拼 shell；`hook_install` 把仓库里的 `.githooks/pre-commit` 通过 `core.hooksPath` 注册，而不是写 `.git/hooks`。这个动作是 `git.hooks`，即使 Auto 模式也必须由人批准。
-- **数据面**在 sandbox 里执行：`status`、`diff`、`log`、`add`、`commit`。工作区 `.git` 可写，`.git/config` 与 `.git/hooks` 只读；commit 时 git 从 `.githooks` 读取并执行 hook。`GIT_CONFIG_NOSYSTEM=1`、`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_TERMINAL_PROMPT=0`，不允许模型传 `-c`、`--git-dir`、`--work-tree` 等参数。
+- **数据面**在宿主进程执行：`status`、`diff`、`log`、`add`、`commit`。工具本身不写 `.git/config` 或 `.git/hooks`；commit 时 git 从 `.githooks` 读取并执行 hook。`GIT_CONFIG_NOSYSTEM=1`、`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_TERMINAL_PROMPT=0`，不允许模型传 `-c`、`--git-dir`、`--work-tree` 等参数。宿主上的 shell 仍可以直接写 `.git/hooks`。
 
 `git.read` 在 plan 下允许；`git.write`、`git.net`、`git.hooks` 按预设询问/拒绝。规则按操作名匹配，例如 `{ "action": "git.write", "resource": "commit", "effect": "allow" }`。grant 键是 `git.read:status`、`git.write:commit`、`git.hooks:hook_install`。
 
@@ -238,7 +239,7 @@ git 不是普通 shell 命令，而是独立工具（`packages/core/src/tools/gi
 - `permission/{contain,action,rules,floor,preset,decide,shell,config,files,grants,mode,ask}.ts` 与 `reviewer.ts`；
 - 四种模式 Plan / Ask / Accept edits / Auto；模式 = preset + resolver；
 - Auto 的 reviewer 覆盖 shell / 网页 / MCP / 文件动作，拿不准即拒绝；
-- 十一类动作全部接入 `actionOf → resolveAction → decide`；git 由独立 `git` 工具执行，控制面（init/hook_install）在宿主、数据面（status/diff/log/add/commit）在沙箱；
+- 十一类动作全部接入 `actionOf → resolveAction → decide`；git 由独立 `git` 工具执行，控制面（init/hook_install）与数据面（status/diff/log/add/commit）都在宿主进程；
 - 三层规则文件、`/reload`、`/status`（模式、审批者、规则数、grant 列表），以及 CLI 和 Desktop 的 session grant；
 - `list_dir` 和 `grep` 遍历时通过 `readDecision` 逐路径检查读取权限；
 - headless 的 `--allow` / `--allow-exec` / 退出码 2 / 启动横幅；

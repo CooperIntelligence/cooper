@@ -8,13 +8,13 @@ Cooper 能检查工作区，但依赖升级、外部 API 参数或已知报错�
 
 ## Decision
 
-Cooper 内置 `web_fetch` 和 `web_search`，搜索默认使用 Tavily 的免费免 Key 接口。抓取读取已知公开 URL，搜索从索引发现候选来源。客户端工具与模型供应商解耦，沿用 CLI 和桌面端共用的 `Tool`、`PermissionPolicy`、上下文和会话路径。
+Cooper 内置 `web_fetch` 和 `web_search`，搜索默认使用 Tavily 的免费免 Key 接口。抓取读取已知公开 URL，搜索从索引发现候选来源。客户端工具与模型供应商解耦，沿用 CLI 和桌面端共用的 `Tool`、权限引擎（`decide()`）、上下文和会话路径。
 
 ### 逐次审批外发参数
 
-两种工具都声明 `network`。TUI `ask` 展示完整规范化 URL 或后端和查询词，每次可以单独批准。URL 的路径和查询参数能携带本地数据，搜索词也可能包含内部包名、仓库路径或报错。按工具名的进程授权会覆盖未来不同的目标和参数，因此 UI 与 core 都只接受单次批准。预览阶段只格式化参数，批准后才解析域名和请求。
+两种工具都声明 `net` 动作。TUI `ask` 展示完整规范化 URL 或后端和查询词。URL 的路径和查询参数能携带本地数据，搜索词也可能包含内部包名、仓库路径或报错；因此授权以主机为资源键（`net:主机`），不会按工具名放行未来所有目标，不同主机仍需重新批准。预览阶段只格式化参数，批准后才解析域名和请求。
 
-`plan` 和 headless `ask` 拒绝网页工具。显式 `auto` 自动审批，工具仍执行各自的网络校验。模式通知沿用 `<cooper-runtime>` 追加机制。网页内容和摘要属于工具数据，无法改变宿主的执行权限。 [运行时权限模式](../../implemented/feature/2026-11-09-runtime-permission-modes.md) · [交互式工具审批](../../implemented/feature/2026-11-11-interactive-tool-approvals.md) · [进程级自动授权](../../implemented/feature/2026-11-11-per-process-auto-authorization.md)
+`plan` 和 headless `ask` 拒绝网页工具。显式 `auto` 交给独立 reviewer 审查，工具仍执行各自的网络校验。模式通知沿用 `<cooper-runtime>` 追加机制。网页内容和摘要属于工具数据，无法改变宿主的执行权限。 [运行时权限模式](2026-11-09-runtime-permission-modes.md) · [交互式工具审批](2026-11-11-interactive-tool-approvals.md) · [Permission Action Model](../architecture/2026-11-26-permission-action-model.md)
 
 ### 限制抓取目标和响应
 
@@ -32,7 +32,7 @@ Cooper 内置 `web_fetch` 和 `web_search`，搜索默认使用 Tavily 的免费
 
 **通过 `shell` 联网。** 现成的 shell 命令可以发请求。Cooper 只能按通用命令审批，难以统一限制目标、重定向、凭证和响应。
 
-**使用模型供应商托管的网页工具。** 供应商可提供内置索引或引用，但请求在供应商的模型调用期间执行，本地 `PermissionPolicy` 无法逐次核对出站参数，工具可用性也取决于模型和协议。 [OpenAI Web Search](https://developers.openai.com/api/docs/guides/tools-web-search) · [Anthropic Web Fetch](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-fetch-tool)
+**使用模型供应商托管的网页工具。** 供应商可提供内置索引或引用，但请求在供应商的模型调用期间执行，本地权限引擎无法逐次核对出站参数，工具可用性也取决于模型和协议。 [OpenAI Web Search](https://developers.openai.com/api/docs/guides/tools-web-search) · [Anthropic Web Fetch](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-fetch-tool)
 
 **要求用户先注册搜索账号。** Tavily 免 Key 接口可以处理初次查询，密钥额度留给需要更多用量的用户。
 
@@ -46,4 +46,4 @@ Cooper 内置 `web_fetch` 和 `web_search`，搜索默认使用 Tavily 的免费
 
 ## Verification
 
-回归测试覆盖模式矩阵、拒绝进程授权、TUI 预览、默认搜索、配置关闭与重载、DNS 固定、内网地址和重定向拦截、取消和解压上限。Tavily 的免 Key、密钥请求和限流处理使用模拟响应验证。真实 HTTPS 抓取验证了 Example Domain 和 RFC 9110。
+回归测试覆盖模式矩阵、按主机的会话授权、TUI 预览、默认搜索、配置关闭与重载、DNS 固定、内网地址和重定向拦截、取消和解压上限。Tavily 的免 Key、密钥请求和限流处理使用模拟响应验证。真实 HTTPS 抓取验证了 Example Domain 和 RFC 9110。

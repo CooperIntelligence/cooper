@@ -24,8 +24,6 @@ local path remains in a shipped artifact.
 - After the launcher and SEA builds, the script scans both binaries for the
   user profile and repository paths. A match aborts the build before Inno Setup
   runs. The error message does not echo the path.
-- `scripts/build-linux-sandbox.mjs` applies the same remapping for the shipped
-  Linux helper, using `$HOME` and the checkout path.
 - `scripts/windows/cooper-setup.iss` logs only the PATH action, not the
   expanded install location. The PATH helper receives
   `%LOCALAPPDATA%\...` instead of an expanded `{app}` path when the install is

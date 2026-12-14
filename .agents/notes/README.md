@@ -180,7 +180,7 @@ A repository adopting this contract should enforce these rules mechanically; sem
 - **Pairs** — a translated counterpart mirrors the source's heading structure, carries the same status (and, when archived, the same archive date), and its pairing record matches both sides.
 - **Archive** — every artifact is sealed with a matching hash; no seal changed or disappeared; metadata is correct; the set is complete.
 
-Run the checks in the same change that edits the notes. A violation is fixed, not described.
+Run the checks in the same change that edits the notes (`npm run check:notes`, which runs `scripts/check-notes.mjs`). A violation is fixed, not described.
 
 ## Deliberate non-goals
 

@@ -82,28 +82,18 @@ describe("loadSettings", () => {
     expect(() => load()).toThrow(/protocol/);
   });
 
-  it("loads explicit Linux sandbox paths and environment", () => {
+  it("ignores and warns about removed sandbox settings", () => {
     write(JSON.stringify({
-      shellSandbox: {
-        readOnly: ["/home/dev/.cargo/bin"],
-        readWrite: ["/home/dev/.cache/uv"],
-        env: { UV_CACHE_DIR: "/home/dev/.cache/uv" },
-        gpu: true,
-      },
+      shellSandbox: { readOnly: ["/home/dev/.cargo/bin"] },
+      linuxNetworkWorkspaces: ["/home/dev/project"],
     }));
 
-    expect(load().settings?.shellSandbox).toEqual({
-      readOnly: ["/home/dev/.cargo/bin"],
-      readWrite: ["/home/dev/.cache/uv"],
-      env: { UV_CACHE_DIR: "/home/dev/.cache/uv" },
-      gpu: true,
-    });
-    expect(load().warnings).toEqual([]);
-  });
-
-  it("rejects relative Linux sandbox paths", () => {
-    write(JSON.stringify({ shellSandbox: { readOnly: [".local/bin"] } }));
-    expect(() => load()).toThrow(/shellSandbox\.readOnly/);
+    const loaded = load();
+    expect(loaded.settings).not.toBeNull();
+    expect(loaded.warnings).toEqual(expect.arrayContaining([
+      expect.stringMatching(/"shellSandbox" is no longer supported/),
+      expect.stringMatching(/"linuxNetworkWorkspaces" is no longer supported/),
+    ]));
   });
 
   it("rejects malformed JSON with the file path", () => {

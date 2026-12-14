@@ -10,7 +10,16 @@ const MAX_STREAM_CHARS = 60_000;
 const MAX_OUTPUT_CHARS = 30_000;
 // Match the variable in raw command text, including braced and PowerShell-scoped forms.
 const HOME_VARIABLE = /\$(?:\{[#!]?)?(?:(?:env|global|local|private|script|using|variable):)?home(?![\p{L}\p{N}_])/iu;
-const HOME_VARIABLE_BLOCKED = "Shell commands containing the $HOME variable are blocked outside the platform sandbox. No command was started.";
+// PowerShell also lets scripts rebind the automatic variable by name.
+const HOME_VARIABLE_REBIND = /\b(?:Set|New|Remove)-Variable\b(?:\s+['"]?home['"]?(?![\p{L}\p{N}_])|\s+-Name\s+['"]?home['"]?(?![\p{L}\p{N}_]))/iu;
+const HOME_VARIABLE_BLOCKED =
+  "PowerShell commands that reference or rebind $HOME are blocked in the host shell: " +
+  "PowerShell variable names are case-insensitive, so `$home = ...` would overwrite the automatic `$HOME` variable. " +
+  "Use a different variable name such as `$workDir`. No command was started.";
+
+function blocksPowerShellHome(command: string): boolean {
+  return HOME_VARIABLE.test(command) || HOME_VARIABLE_REBIND.test(command);
+}
 
 export const commandShellKinds = [
   "powershell", "pwsh", "cmd", "sh", "bash", "zsh", "git-bash",
@@ -310,7 +319,8 @@ const runCommandSchema = z.object({
 export function createRunCommandTool(shell: CommandShell): Tool<typeof runCommandSchema> {
   const shellName = shell.kind === "powershell" ? "Windows PowerShell 5.1"
     : shell.kind === "pwsh" ? "PowerShell (pwsh)" : shell.kind;
-  const flavor = shell.kind === "powershell" || shell.kind === "pwsh" ? "powershell"
+  const powerShell = shell.kind === "powershell" || shell.kind === "pwsh";
+  const flavor = powerShell ? "powershell"
     : shell.kind === "cmd" ? "cmd" : "posix";
   async function resolveCwd(root: string, relative: string): Promise<string> {
     const cwd = await resolveInRoot(root, relative);
@@ -338,7 +348,7 @@ export function createRunCommandTool(shell: CommandShell): Tool<typeof runComman
       return `${input.description} · [${shellName} · cwd: ${input.cwd ?? "."}]\n$ ${input.command}`;
     },
     async preview(input, ctx) {
-      if (!ctx.requireShellSandbox && HOME_VARIABLE.test(input.command)) {
+      if (powerShell && blocksPowerShellHome(input.command)) {
         return { kind: "invalid", reason: HOME_VARIABLE_BLOCKED };
       }
       try {
@@ -347,7 +357,6 @@ export function createRunCommandTool(shell: CommandShell): Tool<typeof runComman
         return {
           kind: "command", shell: shellName, executable: shell.executable,
           cwd, command: input.command, description: input.description,
-          ...(ctx.shellNetwork ? { outbound: true } : {}),
           async revalidate() {
             const current = await resolveCwd(ctx.root, relativeCwd).catch(() => null);
             return current === cwd;
@@ -358,7 +367,7 @@ export function createRunCommandTool(shell: CommandShell): Tool<typeof runComman
       }
     },
     async execute(input, ctx, approvedPreview) {
-      if (!ctx.requireShellSandbox && HOME_VARIABLE.test(input.command)) {
+      if (powerShell && blocksPowerShellHome(input.command)) {
         return { content: HOME_VARIABLE_BLOCKED, isError: true };
       }
       const cwd = await resolveCwd(ctx.root, input.cwd ?? ".");
@@ -367,23 +376,6 @@ export function createRunCommandTool(shell: CommandShell): Tool<typeof runComman
       }
       ctx.signal?.throwIfAborted();
       const timeoutMs = input.timeout_ms ?? 120_000;
-      if (ctx.requireShellSandbox) {
-        if (!ctx.shellSandbox) {
-          return { content: "The shell sandbox is unavailable. No command was started.", isError: true };
-        }
-        const root = await fs.realpath(ctx.root);
-        const result = await ctx.shellSandbox({
-          root, cwd, kind: shell.kind, executable: shell.executable, args: shellArgs(shell.kind, input.command, true), timeoutMs,
-          ...(ctx.shellNetwork ? { network: true } : {}),
-          ...(ctx.shellSandboxSettings ? { settings: ctx.shellSandboxSettings } : {}),
-        }, ctx.signal);
-        switch (result.kind) {
-          case "exited": return commandResult(result.code, result.stdout, result.stderr);
-          case "timed-out": return commandResult(null, result.stdout, result.stderr,
-            `Command timed out after ${timeoutMs}ms and was killed.`);
-          case "cancelled": return commandResult(null, "", "", "Command cancelled.");
-        }
-      }
       return runProcess(shell, input.command, cwd, timeoutMs, ctx.signal);
     },
   };

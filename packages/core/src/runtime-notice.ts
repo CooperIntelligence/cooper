@@ -1,5 +1,4 @@
 import type { ModeName } from "./permission/mode.js";
-import type { ShellSandboxPlatform } from "./tools/shell-sandbox.js";
 import type { Message, RuntimeNoticeKind } from "./types.js";
 
 /** Marker for the permission-mode runtime notice. */
@@ -31,16 +30,8 @@ const MODE_TEXT: Record<ModeName, string> = {
  * marker keeps hosts from rendering it as user input. The text is fixed so
  * appending it does not perturb the cached prefix.
  */
-export function permissionModeNotice(preset: ModeName, platform?: ShellSandboxPlatform): Message {
-  const content = platform && preset !== "plan"
-    ? `Permission mode is now ${preset}. This supersedes earlier runtime notices.\n` +
-      (preset === "ask" ? "Gated calls require user approval. " :
-        preset === "auto" ? "File edits can proceed; commands, web requests, and MCP calls are reviewed by an independent model. " :
-          "Workspace file edits can proceed; commands, web requests, and MCP calls still require approval. ") +
-      "Shell commands run inside the platform sandbox. Outbound access requires a workspace grant from the user's configuration. " +
-      "The project and a private per-call temp are writable. Check computed paths before deletes. " +
-      "Do not retry a denied action through another tool."
-    : MODE_TEXT[preset];
+export function permissionModeNotice(preset: ModeName): Message {
+  const content = MODE_TEXT[preset];
   return {
     role: "user",
     content:

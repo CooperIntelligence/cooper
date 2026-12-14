@@ -45,7 +45,7 @@ export async function prepareTools(options: {
   loadProject: boolean;
   shell?: CommandShell;
   webSearch?: WebSearchConfig;
-  /** Overrides the `cooperHome()` anchor; tests only. */
+  /** Overrides the `cooperHome()` anchor for callers with an isolated state root. */
   home?: string;
 }): Promise<PreparedTools> {
   const config = loadMcpConfig(options);

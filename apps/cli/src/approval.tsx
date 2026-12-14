@@ -53,19 +53,17 @@ function describePreview(request: ApprovalRequest) {
   };
 }
 
-export function ApprovalPanel({ request, onDecision, onInterrupt, deferUntilReady = true }: {
+export function ApprovalPanel({ request, onDecision, onInterrupt }: {
   request: ApprovalRequest;
   onDecision: (decision: ApprovalOutcome) => void;
   onInterrupt: () => void;
-  /** Render one frame early for renderToString tests, which never run effects. */
-  deferUntilReady?: boolean;
 }) {
   const { columns, rows } = useWindowSize();
   const width = Math.max(2, columns - 4);
   const [page, setPage] = useState(0);
   const [confirming, setConfirming] = useState(false);
   const [confirmPage, setConfirmPage] = useState(0);
-  const [inputReady, setInputReady] = useState(!deferUntilReady);
+  const [inputReady, setInputReady] = useState(false);
   const canGrantSession = request.allowSessionGrant === true;
   const preview = useMemo(() => describePreview(request), [request]);
   const fullTarget = useMemo(() => wrapPreviewText(preview.target, width), [preview.target, width]);
@@ -139,8 +137,8 @@ export function ApprovalPanel({ request, onDecision, onInterrupt, deferUntilRead
   // panel's useInput effects attach. Keep the panel invisible for that one
   // render so a key pressed as soon as it appears cannot be lost.
   useEffect(() => {
-    if (deferUntilReady) setInputReady(true);
-  }, [deferUntilReady]);
+    setInputReady(true);
+  }, []);
   if (!inputReady) return null;
 
   return (

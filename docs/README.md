@@ -11,7 +11,7 @@
 | [架构总览](architecture.md) | 包边界、启动流程、Agent 循环与事件契约、系统提示与项目指令 |
 | [CLI、配置与打包](cli.md) | 参数解析、无头输出、Windows/Linux 原生安装包、流式渲染与配置加载 |
 | [运行指标与考试接入](run-metrics.md) | run/session 边界、JSONL 账本、token/缓存/延迟/工具/审批字段、失败与隐私 |
-| [考生镜像](exam-image.md) | Linux 运行时 tarball、考试机 Docker 安装、配置注入、sandbox 权限与验收 |
+| [考生镜像](exam-image.md) | Linux 运行时 tarball、考试机 Docker 安装、配置注入与验收 |
 | [模型协议与档位](providers.md) | Provider 接口、三个协议适配器、协议续传的身份与前缀校验、档位切换 |
 | [工具与权限](tools-and-permissions.md) | 工具契约、权限决策、审批与预览、文件与命令的工作区边界 |
 | [上下文与会话](context-and-sessions.md) | token 估算、预算数学、压缩分组、JSONL 持久化与恢复修复 |
@@ -44,7 +44,6 @@ packages/core/            内核：不依赖 Ink/React，不直接读写终端
   src/mcp/                MCP 配置、客户端、工具与资源适配
   src/session.ts          会话持久化与恢复
   src/instructions.ts     COOPER.md / AGENTS.md 加载
-packages/shell-sandbox/   Linux bubblewrap 执行助手
 scripts/                  CLI 打包、原生安装（Windows Setup、Linux 安装脚本）与内部安装包构建
 docker/exam/              考试机基线镜像与启动入口
 docs/                     本组文档

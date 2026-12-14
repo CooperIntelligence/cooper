@@ -11,14 +11,14 @@ Status: implemented
 ## Decision
 
 自动执行授权属于当前进程。启动时由 `--mode auto` 授权，空闲的 TUI 也可通过
-`/auto` 授权。会话可以记录该模式，但新进程恢复时跳过它。配置文件仍可
-保存 `plan` 或 `ask` 作为默认偏好。启动顺序为 `--mode`、保存的
-`plan` / `ask`、配置默认值、`ask`。
+`/auto` 授权。模式不写入会话文件，新进程恢复会话时不会恢复任何模式（包括
+`auto`）。配置文件只接受 `plan`、`ask`、`acceptEdits` 作为默认偏好，`auto`
+会被忽略并警告。启动顺序为 `--mode`、配置默认值、`ask`。
 
 本决定接续 [Runtime-Switchable Permission Modes](2026-11-09-runtime-permission-modes.md)
-的恢复约定，收紧新进程可采用的授权来源。
-
-文件工具已不再使用进程级授权，改由规则文件承担；`auto` 预设本身在 [Permission Action Model](../../proposed/architecture/2026-11-26-permission-action-model.md) 中退役。
+的恢复约定，收紧新进程可采用的授权来源。文件与会话授权改由 [Permission Action Model](../architecture/2026-11-26-permission-action-model.md)
+的 `decide()`、规则与内存 grant 承担；`auto` 是模式名，由 `acceptEdits` preset
+加独立 reviewer resolver 组成。
 
 ## Alternatives considered
 
@@ -31,4 +31,5 @@ Status: implemented
 ## Consequences
 
 依赖 `COOPER_MODE` 的脚本需要改用 `--mode`。旧配置中的 `mode: "auto"`
-在加载时提示迁移并跳过，用户可以继续以保守模式启动和恢复会话。
+在加载时提示并跳过，用户可以继续以保守模式启动和恢复会话；会话历史中的
+模式提示不构成新进程的授权。

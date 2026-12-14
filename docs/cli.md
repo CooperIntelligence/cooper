@@ -61,11 +61,9 @@ npm run package && npm run package:linux     # SEA + 运行时 tarball
 (cd dist && sha256sum cooper-*-linux-*.tar.gz cooper-launcher-* > SHA256SUMS)
 ```
 
-## Linux 沙箱助手构建
+## Linux shell
 
-在 Linux 上运行 `npm run build:linux-sandbox`。脚本从锁定的 Rust 依赖构建当前架构的助手，将它放进 CLI 与 Desktop 的输出目录。构建前需要 Rust 和发行版的 `bubblewrap`。源码调试可通过 `COOPER_LINUX_RUNTIME_DIR` 指定独立运行时目录。 [运行条件与网络配置](../USAGE.md#linux-沙箱)
-
-真实内核验收可用 `node --import tsx scripts/test-linux-sandbox.mjs apps/cli/dist/sandbox/linux-x64`，ARM64 使用对应目录。添加 `--online` 验证依赖安装，添加 `--gpu` 验证设备透传，添加 `--next` 验证使用已安装依赖的 Next 构建。容器内需要允许建立嵌套命名空间。
+Linux 的 shell 与 Windows、macOS 一样以当前用户直接在宿主执行，不需要单独构建助手或安装 `bubblewrap`。源码运行只需要 Node.js，发布产物只包含 SEA 入口。命令的影响范围就是用户权限范围，见[运行条件](../USAGE.md#shell-执行)。
 
 ## 无头输出契约
 

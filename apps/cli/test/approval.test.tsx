@@ -21,16 +21,30 @@ it("renders the approval panel with the repository-root dev JSX transform", () =
   delete env.TSX_TSCONFIG_PATH;
   const output = execFileSync(process.execPath, [tsx, "--input-type=module", "--eval", `
     import { createElement } from "react";
-    import { renderToString } from "ink";
+    import { PassThrough } from "node:stream";
+    import { render } from "ink";
     import { ApprovalPanel } from "./apps/cli/src/approval.js";
     const request = {
       call: { id: "test", name: "write", arguments: "{}" },
       toolName: "write", summary: "Write sample.txt", input: {}, capabilities: ["write"],
       preview: { kind: "diff", path: "sample.txt", before: "", after: "1\\n", createsFile: true },
     };
-    console.log(renderToString(createElement(ApprovalPanel, {
-      request, onDecision() {}, onInterrupt() {}, deferUntilReady: false,
-    })));
+    const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {} });
+    const stdout = Object.assign(new PassThrough(), { isTTY: true, columns: 80, rows: 24 });
+    let output = "";
+    stdout.on("data", (chunk) => { output += String(chunk); });
+    const app = render(createElement(ApprovalPanel, {
+      request, onDecision() {}, onInterrupt() {},
+    }), { stdin, stdout, debug: true, patchConsole: false, exitOnCtrlC: false });
+    const deadline = Date.now() + 5000;
+    while (!output.includes("Waiting for approval") && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    const ready = output.includes("Waiting for approval");
+    app.unmount();
+    await app.waitUntilExit();
+    console.log(output);
+    if (!ready) process.exitCode = 1;
   `], {
     cwd: new URL("../../../", import.meta.url),
     env,

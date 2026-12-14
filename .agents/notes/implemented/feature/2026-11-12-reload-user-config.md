@@ -22,4 +22,4 @@ Anthropic tags signed continuation data with the originating endpoint and model.
 
 The user can save and apply settings directly in Cooper or use `/reload` after editing the file elsewhere. The next turn can send the existing conversation history to a different endpoint. `/status` reports the applied configuration.
 
-The [single configuration source](../architecture/2026-11-11-single-provider-configuration-source.md) and [process-scoped permissions](2026-11-11-per-process-auto-authorization.md) still apply.
+The [single configuration source](../architecture/2026-11-11-single-provider-configuration-source.md) and [process-scoped mode/authorization rules](2026-11-11-per-process-auto-authorization.md) still apply.

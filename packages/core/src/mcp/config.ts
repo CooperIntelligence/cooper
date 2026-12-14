@@ -25,7 +25,7 @@ export type McpServerConfig =
 export type LoadMcpConfigOptions = {
   /** Workspace root, used for the project config and relative explicit paths. */
   root: string;
-  /** Overrides the `cooperHome()` anchor; tests only. */
+  /** Overrides the `cooperHome()` anchor for callers with an isolated state root. */
   home?: string;
   /** Explicit config files (repeatable CLI flag). Missing files are errors. */
   explicit?: string[];

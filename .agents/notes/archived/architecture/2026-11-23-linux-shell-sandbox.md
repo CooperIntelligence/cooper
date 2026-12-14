@@ -1,6 +1,7 @@
 # Agent Note: Linux Shell Sandbox
 
 Status: implemented
+Archived: 2026-12-13
 
 ## Problem
 

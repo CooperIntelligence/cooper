@@ -25,7 +25,7 @@ Status: implemented
 - anchor 与技能目录都按 realpath 去重：工作区等于家目录只扫一次，junction 指向同一目录只保留一条；
 - 激活消息记录解析后的 `ref` / `scope` / `source`，会话恢复不重新解析名字。
 
-`/skill`、`load_skill`、系统提示里的技能目录共用同一套解析与显示规则。`skill.read` 作为只读动作的接线在 [Permission Action Model](../../proposed/architecture/2026-11-26-permission-action-model.md) 中继续。
+`/skill`、`load_skill`、系统提示里的技能目录共用同一套解析与显示规则。`skill.read` 作为只读动作的接线在 [Permission Action Model](2026-11-26-permission-action-model.md) 中继续。
 
 ## Alternatives considered
 

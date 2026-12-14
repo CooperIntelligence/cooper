@@ -1,7 +1,8 @@
 {
   "version": 1,
   "files": {
-    "architecture/2026-11-21-auto-shell-sandbox.md": "sha256:f6c86044eb5680cec12421d3df223cb73743619dfd750cd4af37f6f3eacf1fff",
-    "architecture/2026-11-22-windows-agent-execution-policy.md": "sha256:b91da21fd9ac783675efa5bd61a1d2ac058ee26f38d3856e29ca03deb7487703"
+    "architecture/2026-11-21-auto-shell-sandbox.md": "sha256:291e31600c0b27a40fed6bddf7883713014255ef80498f6596b4a91330405051",
+    "architecture/2026-11-22-windows-agent-execution-policy.md": "sha256:7e3164e6ad258c66de28b3457306e83cd492f1cc6ea26b43ad2cf80a13869936",
+    "architecture/2026-11-23-linux-shell-sandbox.md": "sha256:e676d3c22b6e5996e852d53e8d68e06a520b3503fc689dfbe3bdc76a4c8c9c8a"
   }
 }
