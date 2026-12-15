@@ -12,6 +12,7 @@ import {
   newSessionId,
   resumeSession,
   sameWorkspace,
+  sessionMetricsFile,
   sessionsDir,
   workspaceKey,
 } from "../src/session.js";
@@ -72,6 +73,23 @@ describe("session ids and paths", () => {
         : left;
     expect(sameWorkspace(left, same)).toBe(true);
     expect(sameWorkspace(left, path.resolve("other"))).toBe(false);
+  });
+
+  it("derives the run ledger beside sessions/, never inside it", () => {
+    const { home, cwd } = makeWorkspace();
+    const session = createSession({ cwd, model: "m", home, id: "sess-1" });
+    const ledger = sessionMetricsFile(session.file);
+    expect(ledger).toBe(
+      path.join(home, "projects", workspaceKey(cwd), "metrics", "sess-1.jsonl"),
+    );
+    expect(ledger).not.toContain(`${path.sep}sessions${path.sep}`);
+    session.close();
+  });
+
+  it("rejects a session file whose stem is not a session id", () => {
+    expect(() => sessionMetricsFile(path.join("some", "bad id.jsonl"))).toThrow(
+      "Invalid session id.",
+    );
   });
 });
 
@@ -497,6 +515,18 @@ describe("listSessions", () => {
     fs.writeFileSync(path.join(dir, "junk.jsonl"), "not json\n");
 
     expect(listSessions(dir)).toEqual([]);
+  });
+
+  it("does not treat a per-session metrics ledger as a conversation", () => {
+    const { home, cwd } = makeWorkspace();
+    const session = createSession({ cwd, model: "m", home, id: "keep" });
+    session.appendMessage({ role: "user", content: "hello" });
+    const ledger = sessionMetricsFile(session.file);
+    fs.mkdirSync(path.dirname(ledger), { recursive: true });
+    fs.writeFileSync(ledger, '{"type":"run.started"}\n');
+
+    expect(listSessions(sessionsDir(cwd, home)).map(({ id }) => id)).toEqual(["keep"]);
+    session.close();
   });
 });
 

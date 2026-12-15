@@ -21,6 +21,7 @@ import {
   runAgent,
   RunMetricsCollector,
   runCommandTool,
+  sessionMetricsFile,
   sessionsDir,
   toToolSpec,
   type ApprovalOutcome,
@@ -68,6 +69,7 @@ import { CliSessionRun, reloadReadySession, requireReadySession } from "./sessio
 import { formatSkills, resolveSkillPrompt, skillTools } from "./skills.js";
 import { parseSettings, readSettingsDocument, writeSettingsDocument, type SettingsDocument } from "@cooper/host";
 import { splitCompletedLines, splitContent } from "./stream-lines.js";
+import { MetricsLedger, readLastRunSummary } from "./metrics-ledger.js";
 import { buildSystemPrompt, describeInstructions } from "@cooper/host";
 import type { UiItem } from "./ui-types.js";
 import { toolDisplayOutput } from "./tool-output.js";
@@ -1042,9 +1044,26 @@ export function App({
         ].join("\n"));
         return;
       }
-      case "metrics":
-        notice(formatRunMetrics(lastMetrics.current));
+      case "metrics": {
+        const inMemory = lastMetrics.current;
+        if (inMemory !== null) {
+          notice(formatRunMetrics(inMemory));
+          return;
+        }
+        // No run in this process yet: fall back to the session's on-disk
+        // ledger so a resumed session can still show its last run.
+        const ledgerFile =
+          sessionWriter !== null && sessionWriter.header.version === 2
+            ? sessionMetricsFile(sessionWriter.file)
+            : null;
+        const fromDisk = ledgerFile !== null ? readLastRunSummary(ledgerFile) : null;
+        notice(
+          fromDisk !== null
+            ? `${formatRunMetrics(fromDisk)}\nFrom disk: last run of this session`
+            : formatRunMetrics(null),
+        );
         return;
+      }
       case "reload":
         await reloadConfig();
         return;
@@ -1349,6 +1368,33 @@ export function App({
       contextWindow: config.context.window,
       resumed: resumed !== null && resumed !== undefined,
     });
+    // Durable (v2) sessions keep an append-only run ledger beside the
+    // session file. A broken default sink reports once, disables itself,
+    // and never fails the run.
+    const reportMetricsError = (error: unknown): void => {
+      push({
+        id: nextId.current++,
+        kind: "notice",
+        tone: "error",
+        text: `session metrics not saved: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    };
+    let sessionLedger: MetricsLedger | null = null;
+    const dropSessionLedger = (error: unknown): void => {
+      if (sessionLedger === null) return;
+      try { sessionLedger.close(); } catch { /* The ledger is already unusable. */ }
+      sessionLedger = null;
+      reportMetricsError(error);
+    };
+    if (durable && sessionWriter !== null) {
+      try {
+        sessionLedger = new MetricsLedger(sessionMetricsFile(sessionWriter.file), { append: true });
+        sessionLedger.write(metrics.started);
+      } catch (error) {
+        if (sessionLedger !== null) dropSessionLedger(error);
+        else reportMetricsError(error);
+      }
+    }
     let outcome: RunMetricsStatus = "completed";
     let outcomeReason: string | null = null;
     let exitCode = 0;
@@ -1398,7 +1444,14 @@ export function App({
             setPendingApproval({ id: nextId.current++, request });
           }),
       })) {
-        metrics.record(event);
+        const metric = metrics.record(event);
+        if (metric !== null && sessionLedger !== null) {
+          try {
+            sessionLedger.write(metric);
+          } catch (error) {
+            dropSessionLedger(error);
+          }
+        }
         if (run) run.record(event, history.current);
         switch (event.type) {
           case "turn-start":
@@ -1548,6 +1601,17 @@ export function App({
     } finally {
       if (outcome === "completed") exitCode = toolDenied ? 2 : 0;
       lastMetrics.current = metrics.finish(outcome, outcomeReason, exitCode);
+      if (sessionLedger !== null) {
+        try {
+          sessionLedger.write(lastMetrics.current);
+        } catch (error) {
+          dropSessionLedger(error);
+        }
+        if (sessionLedger !== null) {
+          try { sessionLedger.close(); } catch { /* Best effort after a failed write. */ }
+          sessionLedger = null;
+        }
+      }
       controller.signal.removeEventListener("abort", onStop);
       if (durable) {
         try {

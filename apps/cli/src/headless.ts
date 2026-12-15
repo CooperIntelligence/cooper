@@ -6,6 +6,7 @@ import {
   permissionModeNotice,
   runAgent,
   RunMetricsCollector,
+  sessionMetricsFile,
   type LoadedInstructions,
   type LoadedSession,
   type Message,
@@ -258,16 +259,53 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
     contextWindow: config.context.window,
     resumed: resumed !== null && resumed !== undefined,
   });
+  const explicitPath =
+    options.metricsOut !== null && options.metricsOut !== undefined
+      ? path.resolve(root, options.metricsOut)
+      : null;
+  // The per-session ledger joins only durable (v2) sessions; --no-session
+  // and legacy sessions have nowhere to attach one.
+  const defaultPath =
+    durable && session !== null && session !== undefined
+      ? sessionMetricsFile(session.file)
+      : null;
   let ledger: MetricsLedger | null = null;
-  if (options.metricsOut !== null && options.metricsOut !== undefined) {
+  if (explicitPath !== null) {
     try {
-      ledger = new MetricsLedger(path.resolve(root, options.metricsOut));
+      ledger = new MetricsLedger(explicitPath);
     } catch (error) {
       err.write(`metrics not saved: ${error instanceof Error ? error.message : String(error)}\n`);
       return 1;
     }
   }
+  let sessionLedger: MetricsLedger | null = null;
+  // Pointing --metrics-out at the default sink must not open the same file
+  // twice (the explicit truncate would eat the append handle); one sink,
+  // explicit semantics win.
+  if (defaultPath !== null && defaultPath !== explicitPath) {
+    try {
+      sessionLedger = new MetricsLedger(defaultPath, { append: true });
+    } catch (error) {
+      err.write(`session metrics not saved: ${error instanceof Error ? error.message : String(error)}\n`);
+      sessionLedger = null;
+    }
+  }
+  // A broken default sink reports once, then disables itself: it must never
+  // change the run's outcome. --metrics-out keeps its own contract.
+  const dropSessionLedger = (error: unknown): void => {
+    if (sessionLedger === null) return;
+    err.write(`session metrics not saved: ${error instanceof Error ? error.message : String(error)}\n`);
+    try { sessionLedger.close(); } catch { /* The ledger is already unusable. */ }
+    sessionLedger = null;
+  };
   const emit = (record: RunMetricsRecord): void => {
+    if (sessionLedger !== null) {
+      try {
+        sessionLedger.write(record);
+      } catch (error) {
+        dropSessionLedger(error);
+      }
+    }
     if (ledger !== null) {
       try {
         ledger.write(record);
@@ -490,6 +528,13 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 
   const summary = metrics.finish(outcome, outcomeReason, exitCode);
   const answer = lastAnswer.length > 0 ? lastAnswer : answerParts.join("");
+  if (sessionLedger !== null) {
+    try {
+      sessionLedger.write(summary);
+    } catch (error) {
+      dropSessionLedger(error);
+    }
+  }
   if (ledger !== null) {
     try {
       ledger.write(summary);
@@ -503,6 +548,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
     }
   } finally {
     try { ledger?.close(); } catch { /* Best effort after a failed write. */ }
+    try { sessionLedger?.close(); } catch { /* Best effort after a failed write. */ }
   }
   return exitCode;
 }
