@@ -253,4 +253,57 @@ describe("RunMetricsCollector", () => {
     expect(summary.timing.modelMs).toBe(400);
     expect(summary.timing.approvalWaitMs).toBe(400);
   });
+
+  it("records provider-reported cost as an observation without summing it", () => {
+    const collector = new RunMetricsCollector({
+      runId: "run-cost",
+      model: "test-model",
+      mode: "ask",
+      startedAt: new Date(0),
+      now: () => 1_000,
+    });
+    const cost = { amount: 0.42, unit: "credits", source: "usage.cost" };
+    collector.record({ type: "turn-start", turn: 1 });
+
+    const request = collector.record({
+      type: "assistant-done",
+      content: "ok",
+      toolCalls: [],
+      finishReason: "stop",
+      durationMs: 100,
+      attempt: 1,
+      usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+      cost,
+    });
+    expect(request).toMatchObject({ type: "request.completed", cost });
+
+    const review = collector.record({
+      type: "review-completed",
+      call: { id: "call-1", name: "shell", arguments: "{}" },
+      toolName: "shell",
+      review: {
+        decision: "allow",
+        reason: "routine",
+        call: { model: "review-model", durationMs: 5, cost },
+      },
+    });
+    expect(review).toMatchObject({ type: "reviewer.completed", cost });
+
+    const compaction = collector.record({
+      type: "context-compacted",
+      action: "summarize",
+      before: 100,
+      after: 40,
+      cost,
+    });
+    expect(compaction).toMatchObject({ type: "context.compacted", cost });
+
+    const summary = collector.finish("completed", null, 0, 1_000);
+    expect(summary.requestDetails[0]?.cost).toEqual(cost);
+    expect(summary.reviewDetails[0]?.cost).toEqual(cost);
+    expect(summary.compactionDetails[0]?.cost).toEqual(cost);
+    // The run summary never gains a money total of its own.
+    expect(summary).not.toHaveProperty("cost");
+    expect(summary).not.toHaveProperty("totalCost");
+  });
 });

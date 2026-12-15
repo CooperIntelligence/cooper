@@ -1,4 +1,4 @@
-import { modelTierNames, type ModelTier, type RunMetricsSummary, type SessionSummary } from "@cooper/core";
+import { modelTierNames, type ModelTier, type ProviderCost, type RunMetricsSummary, type SessionSummary } from "@cooper/core";
 import type { ModeResolution } from "./args.js";
 import type { ApprovalMode, Config, ConfigSource } from "@cooper/host";
 import { describeModel } from "@cooper/host";
@@ -243,6 +243,26 @@ export function formatRunMetrics(metrics: RunMetricsSummary | null): string {
     `Tools ${metrics.toolCalls} calls · ${metrics.toolErrors} errors · ${metrics.toolDenied} denied · ` +
       `${metrics.approvals} approvals · ${metrics.compactions} compactions`,
   ];
+  // A total is only honest when every model call reported a cost in one
+  // unique, declared unit; otherwise show coverage, never a fake sum.
+  const summarizerCalls = metrics.compactionDetails.filter((c) => c.action === "summarize").length;
+  const modelCalls = metrics.requestDetails.length + metrics.reviewDetails.length + summarizerCalls;
+  const reported: ProviderCost[] = [
+    ...metrics.requestDetails.map((r) => r.cost),
+    ...metrics.reviewDetails.map((r) => r.cost),
+    ...metrics.compactionDetails.map((c) => c.cost),
+  ].filter((cost): cost is ProviderCost => cost !== undefined);
+  if (reported.length > 0) {
+    const units = new Set(reported.map((cost) => cost.unit));
+    const unit = units.size === 1 ? [...units][0] : undefined;
+    if (reported.length === modelCalls && unit !== null && unit !== undefined) {
+      const total = reported.reduce((sum, cost) => sum + cost.amount, 0);
+      lines.push(`Cost: ${total} ${unit} (provider-reported)`);
+    } else {
+      const label = unit === undefined ? "mixed" : unit ?? "undeclared";
+      lines.push(`Cost: provider reported on ${reported.length}/${modelCalls} calls (unit: ${label})`);
+    }
+  }
   if (metrics.reviewer.calls > 0) {
     lines.push(
       `Reviewer: ${metrics.reviewer.calls} calls · ${metrics.reviewer.allow} allow · ` +

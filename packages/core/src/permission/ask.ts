@@ -1,4 +1,4 @@
-import type { TokenUsage } from "../provider/types.js";
+import type { ProviderCost, TokenUsage } from "../provider/types.js";
 import type { ToolPreview, ToolContext } from "../tools/tool.js";
 import type { Message } from "../types.js";
 import type { Action } from "./action.js";
@@ -16,6 +16,8 @@ export type ReviewCall = {
   model: string;
   durationMs: number;
   usage?: TokenUsage;
+  /** Cost exactly as the provider reported it, when the body carried one. */
+  cost?: ProviderCost;
 };
 
 export type AskReview = {

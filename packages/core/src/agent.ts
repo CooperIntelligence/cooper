@@ -1,6 +1,6 @@
 import { setTimeout as wait } from "node:timers/promises";
 import type { Message, ProviderData, ToolCall } from "./types.js";
-import type { Provider, TokenUsage } from "./provider/types.js";
+import type { Provider, ProviderCost, TokenUsage } from "./provider/types.js";
 import { inputTokenCount } from "./provider/types.js";
 import type { Continuation } from "./provider/continuation.js";
 import { providerRetryDelay } from "./provider/retry.js";
@@ -76,6 +76,8 @@ export type AgentEvent =
       content: string;
       toolCalls: ToolCall[];
       usage?: TokenUsage;
+      /** Cost exactly as the provider reported it, when the body carried one. */
+      cost?: ProviderCost;
       /** Provider finish reason, when the adapter reported one. */
       finishReason?: string | null;
       /** Wall time from request start to the completed response. */
@@ -118,6 +120,8 @@ export type AgentEvent =
       after: number;
       /** Provider usage for a summarizer request, when one ran. */
       usage?: TokenUsage;
+      /** Summarizer cost, only when a single call reported one. */
+      cost?: ProviderCost;
     }
   | { type: "max-turns"; turns: number };
 
@@ -398,6 +402,7 @@ export async function* runAgent(
     let content = "";
     let toolCalls: ToolCall[] = [];
     let usage: TokenUsage | undefined;
+    let cost: ProviderCost | undefined;
     let continuation: Continuation | undefined;
     let providerData: ProviderData | undefined;
     let emittedText = false;
@@ -414,6 +419,7 @@ export async function* runAgent(
       content = "";
       toolCalls = [];
       usage = undefined;
+      cost = undefined;
       continuation = undefined;
       providerData = undefined;
       emittedText = false;
@@ -460,6 +466,7 @@ export async function* runAgent(
             content = event.message.content;
             toolCalls = event.message.toolCalls;
             usage = event.usage;
+            cost = event.cost;
             finishReason = event.finishReason;
             continuation = event.message.continuation;
             providerData = event.message.providerData;
@@ -542,6 +549,7 @@ export async function* runAgent(
       content,
       toolCalls,
       usage,
+      ...(cost === undefined ? {} : { cost }),
       finishReason,
       durationMs,
       ...(ttftMs === undefined ? {} : { ttftMs }),

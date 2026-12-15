@@ -1,6 +1,6 @@
 import type { Message, ToolSpec } from "../types.js";
 import { invalidatePrefixContinuations } from "../provider/continuation.js";
-import type { Provider, TokenUsage } from "../provider/types.js";
+import type { Provider, ProviderCost, TokenUsage } from "../provider/types.js";
 import { latestRuntimeNotice } from "../runtime-notice.js";
 import {
   INITIAL_CALIBRATION,
@@ -87,6 +87,8 @@ export type ContextAction = {
   after: number;
   /** Provider usage for the summarizer request, when one ran. */
   usage?: TokenUsage;
+  /** Summarizer cost, only when a single call reported one (never summed). */
+  cost?: ProviderCost;
 };
 
 const USAGE_FIELDS = [
@@ -241,6 +243,7 @@ export async function prepareContext(
     // at least a few hundred tokens), so don't even make the call.
     if (cut > systemEnd && prefixTokens > SUMMARY_BUDGET_TOKENS * 2) {
       let summaryUsage: TokenUsage | undefined;
+      const summaryCosts: ProviderCost[] = [];
       try {
         const summary = await summarizeMessages({
           provider: options.provider,
@@ -253,8 +256,9 @@ export async function prepareContext(
             Math.max(8_000, Math.floor(usable * 0.5)),
           ),
           signal: options.signal,
-          onUsage: (usage) => {
+          onUsage: (usage, cost) => {
             summaryUsage = addUsage(summaryUsage, usage);
+            if (cost !== undefined) summaryCosts.push(cost);
           },
         });
 
@@ -276,6 +280,8 @@ export async function prepareContext(
             before,
             after,
             ...(summaryUsage === undefined ? {} : { usage: summaryUsage }),
+            // Multi-chunk summarizes report per call; never sum costs.
+            ...(summaryCosts.length === 1 ? { cost: summaryCosts[0] } : {}),
           });
         } else {
           // The summary did not pay for itself; restore and let truncation

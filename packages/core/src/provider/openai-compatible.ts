@@ -11,6 +11,7 @@ import type {
   ChatRequest,
   ModelRequestOptions,
   Provider,
+  ProviderCost,
   ProviderEvent,
   TokenUsage,
 } from "./types.js";
@@ -216,6 +217,7 @@ export class OpenAICompatibleProvider implements Provider {
     let reasoningField: "reasoning_content" | "reasoning" | undefined;
     let finishReason: string | null = null;
     let usage: TokenUsage | undefined;
+    let cost: ProviderCost | undefined;
 
     for await (const chunk of stream) {
       if (chunk.usage) {
@@ -232,6 +234,12 @@ export class OpenAICompatibleProvider implements Provider {
             : { reasoningTokens: chunk.usage.completion_tokens_details.reasoning_tokens }),
           totalTokens: chunk.usage.total_tokens,
         };
+        // Gateways such as OpenRouter extend `usage` with a cost. Record only
+        // what the body carries: no unit guessing, no request changes.
+        const reported = (chunk.usage as { cost?: unknown }).cost;
+        if (typeof reported === "number" && Number.isFinite(reported)) {
+          cost = { amount: reported, unit: null, source: "usage.cost" };
+        }
       }
 
       const choice = chunk.choices[0];
@@ -329,6 +337,7 @@ export class OpenAICompatibleProvider implements Provider {
       },
       finishReason,
       usage,
+      ...(cost === undefined ? {} : { cost }),
     };
   }
 }

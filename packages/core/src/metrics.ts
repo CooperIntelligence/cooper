@@ -4,6 +4,7 @@ import type { ActionKind } from "./permission/action.js";
 import {
   inputTokenCount,
   totalTokenCount,
+  type ProviderCost,
   type TokenUsage,
 } from "./provider/types.js";
 /** Version of the machine-readable run ledger and summary. */
@@ -41,6 +42,8 @@ export type RunMetricsRequest = {
   ttftMs: number | null;
   usage: TokenUsage;
   tokens: RunMetricsTokens;
+  /** Provider-reported cost, absent when the body did not carry one. */
+  cost?: ProviderCost;
 };
 
 export type RunMetricsTool = {
@@ -65,6 +68,8 @@ export type RunMetricsCompaction = {
   /** Summarizer usage, when the compaction ran one. */
   usage?: TokenUsage;
   tokens?: RunMetricsTokens;
+  /** Summarizer cost, only when a single call reported one. */
+  cost?: ProviderCost;
 };
 
 /** One Auto-mode reviewer call. `decision` is the raw verdict, before `ask`→deny. */
@@ -77,6 +82,8 @@ export type RunMetricsReview = {
   durationMs: number;
   usage?: TokenUsage;
   tokens?: RunMetricsTokens;
+  /** Provider-reported cost, absent when the body did not carry one. */
+  cost?: ProviderCost;
 };
 
 export type RunMetricsReviewer = {
@@ -200,6 +207,7 @@ export type RequestCompletedRecord = RunMetricsBase & {
   ttftMs: number | null;
   usage: TokenUsage;
   tokens: RunMetricsTokens;
+  cost?: ProviderCost;
 };
 
 export type ToolStartedRecord = RunMetricsBase & {
@@ -227,6 +235,7 @@ export type ReviewerCompletedRecord = RunMetricsBase & {
   durationMs: number;
   usage?: TokenUsage;
   tokens?: RunMetricsTokens;
+  cost?: ProviderCost;
 };
 
 export type ToolCompletedRecord = RunMetricsBase & {
@@ -250,6 +259,7 @@ export type ContextCompactedRecord = RunMetricsBase & {
   saved: number;
   usage?: TokenUsage;
   tokens?: RunMetricsTokens;
+  cost?: ProviderCost;
 };
 
 export type RunMetricsRecord =
@@ -469,6 +479,7 @@ export class RunMetricsCollector {
             ...(event.usage?.totalTokens === undefined ? {} : { totalTokens: event.usage.totalTokens }),
           },
           tokens,
+          ...(event.cost === undefined ? {} : { cost: event.cost }),
         };
         this.requests.push(request);
         return {
@@ -481,6 +492,7 @@ export class RunMetricsCollector {
           ttftMs: request.ttftMs,
           usage: request.usage,
           tokens: request.tokens,
+          ...(event.cost === undefined ? {} : { cost: event.cost }),
         };
       }
 
@@ -533,6 +545,7 @@ export class RunMetricsCollector {
           durationMs,
           ...(call.usage === undefined ? {} : { usage: call.usage }),
           ...(tokens === undefined ? {} : { tokens }),
+          ...(call.cost === undefined ? {} : { cost: call.cost }),
         };
         this.reviews.push(review);
         return { ...this.base(), type: "reviewer.completed", ...review };
@@ -608,6 +621,7 @@ export class RunMetricsCollector {
           saved: Math.max(0, before - after),
           ...(event.usage === undefined ? {} : { usage: event.usage }),
           ...(summaryTokens === undefined ? {} : { tokens: summaryTokens }),
+          ...(event.cost === undefined ? {} : { cost: event.cost }),
         };
         this.compactions.push(compacted);
         return { ...this.base(), type: "context.compacted", ...compacted };
