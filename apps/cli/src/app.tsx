@@ -34,8 +34,6 @@ import {
   type Rule,
   type RunMetricsStatus,
   type RunMetricsSummary,
-  type ShellSandbox,
-  type ShellSandboxPlatform,
   type SkillCatalog,
   type Tool,
 } from "@cooper/core";
@@ -60,7 +58,7 @@ import { useNumericMenu } from "./numeric-menu.js";
 import { visiblePreviewText, wrapPreviewText } from "./preview.js";
 import { createMarkdownFormatter, type MarkdownLine } from "./markdown.js";
 import type { ModeResolution } from "./args.js";
-import { linuxWorkspaceNetwork, describeModel, loadConfig, modelRequestError, modelSelectionChanged, resolveConfig, selectModelTier, type ApprovalMode, type Config } from "@cooper/host";
+import { describeModel, loadConfig, modelRequestError, modelSelectionChanged, resolveConfig, selectModelTier, type ApprovalMode, type Config } from "@cooper/host";
 import { compactForModel, modelBudget, needsResumeBudgetCheck, transitionMessage } from "@cooper/host";
 import { ConfigEditor, configFieldIndex } from "./config-editor.js";
 import type { McpReport } from "@cooper/host";
@@ -72,7 +70,7 @@ import { parseSettings, readSettingsDocument, writeSettingsDocument, type Settin
 import { splitCompletedLines, splitContent } from "./stream-lines.js";
 import { buildSystemPrompt, describeInstructions } from "@cooper/host";
 import type { UiItem } from "./ui-types.js";
-import { webFetchOutput } from "./web-fetch-view.js";
+import { toolDisplayOutput } from "./tool-output.js";
 
 export const tuiRenderOptions = {
   exitOnCtrlC: false,
@@ -343,8 +341,6 @@ export function App({
   config: initialConfig,
   root,
   mode,
-  shellSandbox,
-  sandboxPlatform,
   windowsShell,
   modeSource,
   instructions,
@@ -361,8 +357,6 @@ export function App({
   config: Config;
   root: string;
   mode: ApprovalMode;
-  shellSandbox?: ShellSandbox;
-  sandboxPlatform?: ShellSandboxPlatform;
   windowsShell?: CommandShell;
   /** Where the startup mode came from (flag/env/session/config/default). */
   modeSource: ModeResolution["source"];
@@ -413,13 +407,12 @@ export function App({
       content: buildSystemPrompt({
         root,
         interactive: true,
-        sandboxPlatform,
         instructions: instructions.text,
         skills,
       }),
     },
     ...(resumed?.messages ?? []),
-    permissionModeNotice(mode, sandboxPlatform),
+    permissionModeNotice(mode),
   ]);
   const abortRef = useRef<AbortController | null>(null);
   const busyRef = useRef(false);
@@ -559,7 +552,7 @@ export function App({
     modeRef.current = next;
     setModeState(next);
     setModeSourceState("command");
-    const notice = permissionModeNotice(next, sandboxPlatform);
+    const notice = permissionModeNotice(next);
     history.current.push(notice);
     warnSession(sessionWriter?.appendMessage(notice) ?? null);
     pushCommitted({
@@ -777,7 +770,7 @@ export function App({
         );
         return;
       }
-      warnSession(writer.appendMessage(permissionModeNotice(modeState, sandboxPlatform)));
+      warnSession(writer.appendMessage(permissionModeNotice(modeState)));
     }
     // A fresh chat has its own startup model choice and no inherited grants.
     grants.current.clear();
@@ -791,12 +784,11 @@ export function App({
         content: buildSystemPrompt({
           root,
           interactive: true,
-          sandboxPlatform,
           instructions: instructions.text,
           skills,
         }),
       },
-      permissionModeNotice(modeState, sandboxPlatform),
+      permissionModeNotice(modeState),
     ];
 
     // Ink cannot erase rows that already scrolled into history; wipe the
@@ -853,7 +845,7 @@ export function App({
     let next: ReturnType<typeof prepareConfig>;
     let changed: boolean;
     let compacted: boolean;
-    const modeMessage = permissionModeNotice(modeState, sandboxPlatform);
+    const modeMessage = permissionModeNotice(modeState);
     try {
       if (loaded.header.version === 2) {
         writer = SessionWriter.from(loaded, { writeV2: true });
@@ -1029,34 +1021,13 @@ export function App({
         const sessionInfo = sessionWriter !== null
           ? `Session ${sessionWriter.id} · resume with: cooper --resume ${sessionWriter.id}`
           : "Session: not saved (--no-session)";
-        const sandboxLines = await (async (): Promise<string[]> => {
-          if (sandboxPlatform !== "linux") return [];
-          if (!shellSandbox) return ["Shell sandbox: unavailable (helper not found)"];
-          if (!shellSandbox.probe) return ["Shell sandbox: available"];
-          try {
-            const support = await shellSandbox.probe();
-            const network = support.bubblewrapNetwork === undefined
-              ? "Shell network: not probed"
-              : support.bubblewrapNetwork.proxyEnforcement === "supported"
-                ? "Shell network: available"
-                : `Shell network: direct (no proxy) · ${support.bubblewrapNetwork.warnings.join("; ") || "all-or-nothing per command"}`;
-            return [
-              support.isSupported
-                ? `Shell sandbox: available (${support.availableMethods.join(", ")})`
-                : `Shell sandbox: unavailable${support.reason ? ` · ${support.reason}` : ""}`,
-              network,
-            ];
-          } catch (error) {
-            return [`Shell sandbox: probe failed · ${error instanceof Error ? error.message : String(error)}`];
-          }
-        })();
         notice([
           `Workspace: ${root}`,
           `Instructions: ${describeInstructions(instructions.sources, root)}`,
           sessionInfo,
           `Standing rules: ${permissionRules.current.length}`,
           `Approver: ${describeApprover(modeState)}`,
-          ...sandboxLines,
+          "Shell: host",
           ...(grants.current.list().length === 0
             ? []
             : [`Session grants: ${grants.current.list().join(", ")}`]),
@@ -1110,7 +1081,7 @@ export function App({
         history.current = effective;
         if (resumed) preserveFittingHistory.current = needsResumeBudgetCheck(config, resumed.modelSelection);
         if (sessionWriter) {
-          if (effective === original) warnSession(sessionWriter.appendMessage(permissionModeNotice(mode, sandboxPlatform)));
+          if (effective === original) warnSession(sessionWriter.appendMessage(permissionModeNotice(mode)));
         }
         if (resumed && effective !== original) {
           if (process.stdout.isTTY) process.stdout.write("\u001B[2J\u001B[H\u001B[3J");
@@ -1400,20 +1371,15 @@ export function App({
         model: config.model,
         tools,
         messages: history.current,
-        context: {
-          root, shellSandbox,
-          shellNetwork: linuxWorkspaceNetwork(root, config.linuxNetworkWorkspaces),
-          ...(config.shellSandbox ? { shellSandboxSettings: config.shellSandbox } : {}),
-        },
+        context: { root },
         mode: modeRef.current,
-        sandboxPlatform,
         rules: permissionRules.current,
         grants: grants.current,
         resolveAsk: modeRef.current === "auto"
           ? createAutoReviewer(provider, config.reviewModel ?? config.model, {
             workspace: root,
-            network: linuxWorkspaceNetwork(root, config.linuxNetworkWorkspaces),
-            isolation: shellSandbox ? "the platform shell sandbox" : "none",
+            network: true,
+            isolation: "none",
           })
           : undefined,
         contextBudget: config.context,
@@ -1425,7 +1391,10 @@ export function App({
         approve: (request) =>
           new Promise<ApprovalOutcome>((resolve) => {
             run?.awaitingApproval();
-            approvalResolver.current = resolve;
+            approvalResolver.current = (decision) => {
+              run?.resumeTool();
+              resolve(decision);
+            };
             setPendingApproval({ id: nextId.current++, request });
           }),
       })) {
@@ -1496,17 +1465,18 @@ export function App({
             setLive(null);
             if (event.denied) toolDenied = true;
             if (event.approval === "user-denied") break;
+            const status = event.denied
+              ? "denied"
+              : event.isError
+                ? "error"
+                : "ok";
             push({
               id: nextId.current++,
               kind: "tool",
               name: event.call.name,
               summary: event.summary,
-              status: event.denied
-                ? "denied"
-                : event.isError
-                  ? "error"
-                  : "ok",
-              output: webFetchOutput(event.call.name, event.result.content),
+              status,
+              output: toolDisplayOutput(event.call.name, event.result.content, status),
               durationMs: event.durationMs,
               processGrant: event.approval === "process-grant",
             });

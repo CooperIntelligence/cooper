@@ -1,4 +1,4 @@
-# Agent Note: Interactive Tool Approvals for 0.1.0-rc.1
+# Agent Note: Interactive Tool Approvals
 
 Status: implemented
 
@@ -20,11 +20,9 @@ Status: implemented
 
 ### 明确授权范围和生效时机
 
-单次批准只需按 `y`。按 `a` 会打开二次确认页，说明授权覆盖当前调用和同一工具在本进程中的后续调用，后续参数可以不同。确认页按 `Esc` 返回预览。两页均用 `n` 拒绝，`Enter` 无审批动作。
+审批面板使用数字菜单与上下选择：单次允许、本会话允许（需要二次确认）、拒绝；`Enter` 确认当前选择，`Esc` 返回上一级或拒绝。选项以数字键选择，避免单键快捷键在输入法和终端下的冲突。
 
-工具授权随进程结束而失效，在同一进程切换对话或重载相同 shell 时继续有效。成功应用配置后，如果实际 shell 类型或可执行文件路径发生变化，只撤销 `shell` 的授权，因为相同命令在不同 shell 中可能有不同效果。`PermissionPolicy` 执行权限规则，`plan` 和无交互的 `ask` 拒绝受管控工具。[运行时权限模式](2026-11-09-runtime-permission-modes.md) · [进程级自动授权](2026-11-11-per-process-auto-authorization.md) · [命令 shell](2026-11-11-configurable-command-shell.md) · [配置重载](2026-11-12-reload-user-config.md)
-
-文件工具已不再提供进程级授权（请求携带 `allowProcessGrant: false`），常驻授权改由规则文件承担；shell 等仍走旧路径的工具在迁移完成前按本节执行。见 [Permission Action Model](../../proposed/architecture/2026-11-26-permission-action-model.md)。
+“本会话允许”只授权同一个精确动作资源键（`exec:命令`、`fs.write:路径`、`net:主机`、`mcp:server__tool`、`mcp.read:server`、`skill.read:ref`），不包含 cwd、MCP 参数或 URL 路径；键不同仍需重新批准。授权只存在进程内存中，在同一进程切换模式时保留，`/clear`、`/resume` 或进程退出后清空。`decide()` 执行权限规则，`plan` 和无交互的 `ask` 拒绝受管控工具。见 [Permission Action Model](../architecture/2026-11-26-permission-action-model.md) · [运行时权限模式](2026-11-09-runtime-permission-modes.md) · [配置重载](2026-11-12-reload-user-config.md)。
 
 ### 让终端历史还原用户决定
 
@@ -36,7 +34,7 @@ Status: implemented
 
 **目标变化后沿用旧批准。** 省去重新预览和确认的代价是，写入可能覆盖不同内容，命令可能在另一个目录执行。
 
-**一次按 `a` 就放行，并按工具名保留到退出。** 这是旧面板的行为。它省一次按键，也把当前调用和参数不同的后续调用合在同一个动作里。二次确认把这个范围说清楚。单次批准仍只需一次按键，换 shell 时只重新询问受影响的命令工具。
+**一次按键就放行，并按工具名保留到退出。** 这是旧面板的行为。它省一次按键，也把当前调用和参数不同的后续调用合在同一个动作里。数字菜单的二次确认把授权范围说清楚，且只绑定精确的动作资源。
 
 **无法生成预览时直接拒绝。** 会阻断大文件和许多本来就没有效果预览的 MCP 工具。明确显示预览缺失和操作摘要，让用户可以在 `ask` 模式下自行决定。
 
@@ -44,7 +42,7 @@ Status: implemented
 
 复核需要再次读取文件或解析目录。等待期间反复修改目标可能触发多次确认。最后一次核对与实际写入或启动进程之间仍有文件系统竞态。
 
-进程内工具授权以工具名为粒度，覆盖同一工具的其他参数。按路径或命令授权需要独立决策。
+本会话授权以精确动作资源为键，覆盖同一资源键的后续调用；不同参数、路径或主机仍需单独批准。
 
 ## Verification
 

@@ -5,9 +5,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
- * Packages an already-built Linux SEA and its sandbox helper. This script does
- * not run npm, cargo, or esbuild: the release pipeline builds those artifacts
- * first and the candidate image only installs this tarball.
+ * Packages an already-built Linux SEA. This script does not run npm, cargo, or
+ * esbuild: the release pipeline builds the SEA first and the candidate image
+ * only installs this tarball.
  */
 
 if (process.platform !== "linux") {
@@ -24,10 +24,9 @@ const name = `cooper-${version}-linux-${arch}`;
 const stage = path.join(root, "dist", "linux-runtime", name);
 const tarball = path.join(root, "dist", `${name}.tar.gz`);
 const sea = path.join(root, "dist", "cooper");
-const helper = path.join(root, "apps", "cli", "dist", "sandbox", `linux-${arch}`, "cooper-shell-sandbox");
 const license = path.join(root, "LICENSE");
 
-for (const required of [sea, helper, license]) {
+for (const required of [sea, license]) {
   if (!existsSync(required)) {
     throw new Error(`Missing build artifact: ${path.relative(root, required)}`);
   }
@@ -35,13 +34,11 @@ for (const required of [sea, helper, license]) {
 
 await rm(stage, { recursive: true, force: true });
 await rm(tarball, { force: true });
-await mkdir(path.join(stage, "bin", "sandbox", `linux-${arch}`), { recursive: true });
+await mkdir(path.join(stage, "bin"), { recursive: true });
 await mkdir(path.join(stage, "share", "doc"), { recursive: true });
 
 await copyFile(sea, path.join(stage, "bin", "cooper"));
 await chmod(path.join(stage, "bin", "cooper"), 0o755);
-await copyFile(helper, path.join(stage, "bin", "sandbox", `linux-${arch}`, "cooper-shell-sandbox"));
-await chmod(path.join(stage, "bin", "sandbox", `linux-${arch}`, "cooper-shell-sandbox"), 0o755);
 await copyFile(license, path.join(stage, "share", "doc", "LICENSE"));
 await writeFile(
   path.join(stage, "manifest.json"),

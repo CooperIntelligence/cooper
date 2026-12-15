@@ -1,3 +1,6 @@
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
@@ -12,7 +15,6 @@ import type {
 } from "../src/provider/types.js";
 import { editFileTool, readFileTool, writeFileTool } from "../src/tools/fs.js";
 import { createRunCommandTool, runCommandTool } from "../src/tools/shell.js";
-import type { ShellSandbox } from "../src/tools/shell-sandbox.js";
 import type { Tool } from "../src/tools/tool.js";
 import type { Message } from "../src/types.js";
 
@@ -57,28 +59,57 @@ class ScriptedProvider implements Provider {
 }
 
 describe("runAgent", () => {
-  it.each([true, false])("keeps Linux Ask shell commands sandboxed after approval (sandbox available: %s)", async (available) => {
-    const command = createRunCommandTool({ kind: "bash", executable: process.execPath });
-    const provider: Provider = {
-      async *stream(request) {
-        const finished = request.messages.some(({ role }) => role === "tool");
-        yield { type: "done", finishReason: "stop", message: { content: "", toolCalls: finished ? [] : [{
-          id: "shell-test", name: "shell", arguments: JSON.stringify({ command: "echo fixture", description: "Print a fixture" }),
-        }] } };
-      },
-    };
-    const sandbox = vi.fn<ShellSandbox>().mockResolvedValue({ kind: "exited", code: 0, stdout: "sandbox", stderr: "" });
-    const approve = vi.fn(() => "allow" as const);
-    const messages: Message[] = [{ role: "user", content: "Print a fixture" }];
-    for await (const _event of runAgent({
-      provider, model: "test-model", tools: [command], messages, approve,
-      context: { root: process.cwd(), shellSandbox: available ? sandbox : undefined },
-      mode: "ask", sandboxPlatform: "linux",
-    })) { /* Drain the tool request. */ }
-    expect(sandbox).toHaveBeenCalledTimes(available ? 1 : 0);
-    expect(approve).toHaveBeenCalledTimes(available ? 1 : 0);
-    expect(messages.find(({ role }) => role === "tool")?.content).toContain(available ? "sandbox" : "No command was started");
-  });
+  it.skipIf(process.platform !== "linux")(
+    "runs Linux Ask shell commands on the host only after approval", async () => {
+      const command = createRunCommandTool({ kind: "bash", executable: "/bin/bash" });
+      const provider: Provider = {
+        async *stream(request) {
+          const finished = request.messages.some(({ role }) => role === "tool");
+          yield { type: "done", finishReason: "stop", message: { content: "", toolCalls: finished ? [] : [{
+            id: "shell-test", name: "shell", arguments: JSON.stringify({ command: "echo cooper-host-shell", description: "Print a fixture" }),
+          }] } };
+        },
+      };
+      const approve = vi.fn(() => "allow" as const);
+      const messages: Message[] = [{ role: "user", content: "Print a fixture" }];
+      for await (const _event of runAgent({
+        provider, model: "test-model", tools: [command], messages, approve,
+        context: { root: process.cwd() },
+        mode: "ask",
+      })) { /* Drain the tool request. */ }
+      expect(approve).toHaveBeenCalledTimes(1);
+      expect(messages.find(({ role }) => role === "tool")?.content).toContain("cooper-host-shell");
+    },
+  );
+  it.skipIf(process.platform === "win32")(
+    "does not start a POSIX shell command when the approver denies", async () => {
+      const root = await fs.mkdtemp(path.join(os.tmpdir(), "cooper-agent-shell-"));
+      try {
+        const command = createRunCommandTool({ kind: "sh", executable: "/bin/sh" });
+        const provider: Provider = {
+          async *stream(request) {
+            const finished = request.messages.some(({ role }) => role === "tool");
+            yield { type: "done", finishReason: "stop", message: { content: "", toolCalls: finished ? [] : [{
+              id: "denied-shell", name: "shell",
+              arguments: JSON.stringify({ command: "printf denied > denied.txt", description: "Write a marker." }),
+            }] } };
+          },
+        };
+        const approve = vi.fn(() => "deny" as const);
+        const messages: Message[] = [{ role: "user", content: "Write a marker" }];
+        for await (const _event of runAgent({
+          provider, model: "test-model", tools: [command], messages, approve,
+          context: { root },
+          mode: "ask",
+        })) { /* Drain the denied tool request. */ }
+        expect(approve).toHaveBeenCalledTimes(1);
+        await expect(fs.access(path.join(root, "denied.txt"))).rejects.toThrow();
+        expect(messages.find(({ role }) => role === "tool")?.content).toContain("Permission denied");
+      } finally {
+        await fs.rm(root, { recursive: true, force: true });
+      }
+    },
+  );
   it.skipIf(process.platform !== "win32").each(["allow", "deny"] as const)(
     "runs Windows Ask commands on the host only after approval: %s", async (outcome) => {
       const command = createRunCommandTool({ kind: "cmd", executable: `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\cmd.exe` });

@@ -190,12 +190,9 @@ stage=$(mktemp -d "$parent/.cooper-install-XXXXXX")
 payload_dir="$stage/versions/$version"
 mkdir -p "$payload_dir"
 tar -xzf "$tarball_src" -C "$payload_dir" --strip-components=2 \
-  "cooper-$version-linux-$arch/bin/cooper" \
-  "cooper-$version-linux-$arch/bin/sandbox"
+  "cooper-$version-linux-$arch/bin/cooper"
 [ -f "$payload_dir/cooper" ] || fail "runtime tarball does not contain bin/cooper"
 chmod +x "$payload_dir/cooper"
-helper="$payload_dir/sandbox/linux-$arch/cooper-shell-sandbox"
-[ -x "$helper" ] || fail "runtime tarball does not contain bin/sandbox/linux-$arch/cooper-shell-sandbox"
 
 cp "$launcher_src" "$stage/.launcher"
 chmod +x "$stage/.launcher"
@@ -237,8 +234,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# PATH: a ~/.local/bin symlink keeps shell profiles untouched. The directory
-# is already allowlisted for the Linux shell sandbox.
+# PATH: a ~/.local/bin symlink keeps shell profiles untouched.
 # ---------------------------------------------------------------------------
 if [ "$skip_path" -eq 0 ]; then
   link_dir="$HOME/.local/bin"

@@ -21,18 +21,19 @@ Cooper 的审批模式原本在启动时确定一次：`App` 用启动参数构�
 
 ## Decision
 
-权限模式现在是会话内可切换、可持久恢复的策略状态。系统提示保持模式无关，模式
-通过追加的 runtime notice 传达；`PermissionPolicy` 仍然是唯一的执行边界。
-
-文件动作的决定已改由 [Permission Action Model](../../proposed/architecture/2026-11-26-permission-action-model.md) 计算；本 note 描述的 runtime notice、会话 `policy` 记录与切换机制在迁移完成前继续有效。
+权限模式现在是宿主进程内可切换的状态。系统提示保持模式无关，模式通过追加的
+runtime notice 传达；执行边界由 [Permission Action Model](../architecture/2026-11-26-permission-action-model.md)
+中的 `decide()` 与当前 mode 对应的 preset 承担。模式本身不写入会话文件，恢复
+会话时不恢复任何模式。
 
 ### Core
 
-- `PermissionPolicy.preset` 是 getter，`setPreset(next)` 可以在宿主空闲时切换。
-- `decide()` 的顺序不变：`auto` 放行 → 只读工具放行 → `plan` 拒绝 →
-  session grant 放行 → 交互式 `prompt` / 非交互式 `deny`。
-- 切换模式不清空 `sessionAllowed`。一次 “always allow this tool” 是进程级信任，
-  plan 期间仍被 plan 规则覆盖；切回 `ask` 后重新生效。
+- 模式是宿主进程状态；每次调用 `runAgent()` 显式传入 `mode`，由
+  `actionPreset(mode)` 选择 preset，交给 `decide(action, preset, rules)` 求值。
+- `plan` 上限直接拒绝非只读动作；`ask` / `acceptEdits` / `auto` 的 `ask` 结果
+  分别交给人工审批或 Auto 的 reviewer resolver。
+- 切换模式不清空会话 grant。grant 是内存中的精确动作集合，在 `plan` 下仍被
+  preset 上限拒绝；切回可执行模式后重新生效。
 
 ### 系统提示保持稳定
 
@@ -65,12 +66,11 @@ Cooper 的审批模式原本在启动时确定一次：`App` 用启动参数构�
 
 ### Session 与恢复
 
-- 会话新增 `policy` 记录：`{"type":"policy","at":"...","preset":"plan|ask|auto"}`；
-  `LoadedSession.preset` 读取最后一条有效记录。
-- `SessionWriter.appendPolicy()` 追加记录；写失败只显示通知，不中断对话。
-- **不持久化 session grant。** “always allow” 仍然是进程内状态，恢复后清零。
-- 恢复时只沿用会话记录的 `plan` 或 `ask`，跳过保存的 `auto`。启动优先级与
-  授权来源见 [Per-Process Auto Authorization](2026-11-11-per-process-auto-authorization.md)。
+- 模式不落盘：会话文件只保留对话、工具结果与 runtime notice；旧 `policy` 记录
+  在加载时忽略。恢复时的模式来自新的启动解析，不来自历史文件。
+- **不持久化 session grant。** “本会话允许”只存在内存，恢复后清零。
+- 启动顺序是 `--mode` > 配置默认值 > `ask`；`auto` 只能显式选择，恢复会话
+  从不恢复 `auto`。授权来源见 [Per-Process Auto Authorization](2026-11-11-per-process-auto-authorization.md)。
 
 ### CLI / TUI
 
@@ -79,8 +79,8 @@ Cooper 的审批模式原本在启动时确定一次：`App` 用启动参数构�
   - `/help` 列出命令和当前模式；
   - 任何 `/` 开头的未知输入都在本地报错，不发送给模型。
 - 命令只在空闲时执行；轮次进行中（包括等待审批）不能切换。
-- 切换模式时更新策略、追加 runtime notice、写 `policy` 记录和 notice 到会话，
-  并显示 UI 通知。
+- 切换模式时更新宿主模式状态、追加 runtime notice，并把 notice 写入会话，
+  同时显示 UI 通知。
 - 输入提示和忙碌行显示当前模式（`plan >`、`ask >`、`auto >`）。以 `auto` 模式打开会话时，头部提示工具调用会自动批准。
 - 恢复会话时，如果发生“auto 未恢复”或“显式模式覆盖”，启动 notice 会说明。
 
@@ -97,10 +97,11 @@ Cooper 的审批模式原本在启动时确定一次：`App` 用启动参数构�
 
 ## Testing
 
-- `packages/core/test/permissions.test.ts` 覆盖运行时切换和 grant 跨模式保留。
+- `packages/core/test/decide.test.ts`、`grants.test.ts`、`action.test.ts` 覆盖
+  preset 上限、规则/floor、精确 grant 与模式到 preset 的映射。
 - `packages/core/test/runtime-notice.test.ts` 覆盖通知内容、确定性和识别。
-- `packages/core/test/session.test.ts` 覆盖 `policy` 记录、notice 往返、非法记录
-  跳过和 session 预览过滤。
+- `packages/core/test/session.test.ts` 覆盖 notice 往返、旧记录跳过和 session
+  预览过滤。
 - `packages/core/test/context.test.ts` 覆盖压缩后保留最新 notice。
 - `apps/cli/test/commands.test.ts` 覆盖命令解析和帮助文本。
 - `apps/cli/test/args.test.ts` 覆盖恢复优先级与 auto 不隐式恢复。
@@ -113,8 +114,8 @@ Cooper 的审批模式原本在启动时确定一次：`App` 用启动参数构�
 
 - Anthropic 的显式 `cache_control` 断点、OpenAI 的稳定 `prompt_cache_key`。
   当前实现依赖 provider 的前缀复用能力；这两项是提高命中率的独立优化。
-- per-command / per-path 持久 allowlist。当前 “always allow this tool” 仍会放行
-  该工具的所有调用。
+- per-command / per-path 持久 allowlist。当前“本会话允许”按精确动作资源键存在
+  内存中，不跨进程。
 - 结构化 plan 产物和“批准计划后自动执行”。
 - MCP prompts（需要单独的 slash command / 选择器入口）。
 
@@ -131,7 +132,8 @@ Cooper 的审批模式原本在启动时确定一次：`App` 用启动参数构�
   不一致；user 角色在所有 provider 上都可用。
 - **恢复会话时原样恢复包括 `auto` 在内的所有模式**：拒绝。恢复是新的进程启动，
   隐式恢复全自动会在用户没有重新确认的情况下执行写/命令。
-- **每次切换重建 `PermissionPolicy` 实例**：拒绝。session grant 需要跨切换保留。
+- **每次切换重建策略状态或清空会话 grant**：拒绝。session grant 需要跨切换保留，
+  权限边界由每次传入的 `mode` 决定。
 - **用键盘快捷键而不是 slash command**：拒绝作为第一入口。快捷键不可发现，且
   slash command 是后续 MCP prompts、skills 和会话命令的自然入口。
 - **持久化 session grant**：拒绝。AGENTS 规则 16 明确“always allow”是进程内状态。
@@ -142,7 +144,7 @@ Cooper 的审批模式原本在启动时确定一次：`App` 用启动参数构�
   处理。代价是模型需要理解“最新 notice 生效”的约定。
 - Runtime notice 是模型可见的持久消息；必须靠 `Message.runtime` 标记与真实用户输入
   区分，并在 TUI、恢复视图和 session 预览中过滤。
-- 用户可能伪造模式文本；实际权限由 `PermissionPolicy` 强制，伪造不能绕过策略。
+- 用户可能伪造模式文本；实际权限由 `decide()` 和当前 `mode` 强制，伪造不能绕过策略。
 - 压缩有专门逻辑保留最新 notice；否则模型可能在压缩后按旧模式行动。
 - 不恢复 `auto` 会让部分用户困惑，但这是有意的 fail-closed 取舍；通知会说明
   如何重新启用。

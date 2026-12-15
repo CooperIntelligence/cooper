@@ -15,8 +15,7 @@
 
 - 基础 Linux（`debian:bookworm-slim`）
 - 原生 SEA `cooper`
-- `cooper-shell-sandbox`
-- `bubblewrap`、`jq`、`git` 等运行依赖
+- `jq`、`git` 等运行依赖
 - 非 root 用户、`/workspace`、`/out`
 - 配置注入入口
 
@@ -27,7 +26,6 @@
 ```bash
 npm ci --workspace @cooper-intelligence/cooper-code --include-workspace-root
 
-npm run build:linux-sandbox   # Rust helper
 npm run package               # SEA binary
 npm run package:linux         # tarball
 ```
@@ -42,14 +40,12 @@ tarball 布局：
 
 ```text
 cooper-<version>-linux-x64/
-├── bin/
-│   ├── cooper
-│   └── sandbox/linux-x64/cooper-shell-sandbox
+├── bin/cooper
 ├── share/doc/LICENSE
 └── manifest.json
 ```
 
-CI 的 `linux-runtime` 任务会构建、解压、执行 `--version`、检查 sandbox helper 的动态库并上传 `package-linux` artifact。
+CI 的 `linux-runtime` 任务会构建、解压、执行 `--version` 并上传 `package-linux` artifact。
 
 ## 构建考生镜像
 
@@ -64,7 +60,7 @@ docker build \
 Dockerfile 只做：
 
 ```text
-apt-get install bubblewrap jq git
+apt-get install jq git
 useradd UID 1000 cooper
 tar -xzf runtime.tar.gz -C /opt/cooper
 ln -s /opt/cooper/bin/cooper /usr/local/bin/cooper
@@ -119,7 +115,6 @@ docker run --rm -i \
   -e COOPER_API_KEY \
   -v "$PWD/task:/workspace" \
   -v "$PWD/out:/out" \
-  --security-opt seccomp=unconfined \
   cooper-exam:exam \
   -p "fix the failing test" \
   --mode auto \
@@ -132,23 +127,12 @@ stdout 是一条 `run.finished` JSON；`/out/run.jsonl` 是完整账本。字段
 
 ## 工作区与权限
 
-- 工作区固定为 `/workspace`。不要把任务放在 `/home/cooper` 或 `/tmp`：shell 沙箱会拒绝把工作区放在用户目录、Cooper 运行时目录或系统临时目录内。
+- 工作区固定为 `/workspace`。shell 命令以容器内的 `cooper` 用户执行，可以写 `/workspace`、`/out`、`/home/cooper` 和容器内其他用户可写路径，也可以直接使用容器网络。
+- 容器是隔离边界，不是 Cooper。不要在没有容器或 VM 边界的环境里运行不受信任的任务；需要 root 或系统级工具时，在任务专用镜像里以 root 预装，而不是在运行期让 Cooper 提权。
 - 容器内用户是 UID 1000 的 `cooper`；`/workspace` 和 `/out` 需要对它可写。宿主机 bind mount 的 UID 不一致时，在宿主机把这几个目录交给 UID 1000，或把配置也以只读方式挂载后再用 `--user` 覆盖。
-- `--metrics-out` 是 Cooper 进程直接写文件，不经过 shell 沙箱；`/out` 必须可写。
+- `--metrics-out` 由 Cooper 进程直接写文件；`/out` 必须可写。
 - `plan` 模式不执行写、命令、网络或 MCP，只读任务可以用它验证镜像连通性。
-- 需要 shell 的考试必须让容器允许 bubblewrap 创建命名空间。默认运行配置只使用：
-
-```bash
---security-opt seccomp=unconfined
-```
-
-如果宿主机内核或容器运行时仍拒绝 `bwrap`，说明这个 runner 不在已验证的隔离边界内，不能静默升级权限。考试机若必须放行，应显式登记权限例外并记录：
-
-```bash
---cap-add SYS_ADMIN --security-opt seccomp=unconfined
-```
-
-`--privileged` 是更大的例外，不能作为默认或自动回退；只在考试机自身隔离边界内、且有运行记录时使用。`plan` 验收只证明 CLI、模型配置和账本可用；shell 写文件和执行命令必须在目标 runner 上用模拟端点单独验收。
+- 不需要 `--security-opt seccomp=unconfined`、`--cap-add SYS_ADMIN` 或 `--privileged` 来运行 shell。`plan` 验收只证明 CLI、模型配置和账本可用；shell 写文件和执行命令必须在目标 runner 上用模拟端点单独验收。
 
 ## 验收
 

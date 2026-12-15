@@ -10,7 +10,6 @@ import {
   writeFileTool,
 } from "../src/tools/fs.js";
 import { createRunCommandTool, resolveCommandShell, runCommandTool } from "../src/tools/shell.js";
-import type { ShellSandboxRequest } from "../src/tools/shell-sandbox.js";
 import { toToolSpec } from "../src/tools/tool.js";
 
 let root: string;
@@ -371,34 +370,39 @@ describe("run_command", () => {
     'echo "${HOME:-fixture}"',
     "echo $global:HOME",
     "echo ${env:Home}",
-  ])("blocks the entire host command when it contains %s", async (reference) => {
+    "Set-Variable -Name HOME -Value '.tmp'",
+    "New-Variable -Name home -Value '.tmp' -Force",
+    "Remove-Variable HOME -Force",
+  ])("blocks the entire PowerShell command when it contains %s", async (reference) => {
+    const shellTool = createRunCommandTool({ kind: "pwsh", executable: "pwsh" });
     const input = {
       command: `echo started > marker.txt; ${reference}`,
       description: "Check that the shell blocks HOME before any step runs.",
     };
-    expect(runCommandTool.inputSchema.safeParse(input).success).toBe(true);
-    await expect(runCommandTool.preview?.(input, { root })).resolves.toMatchObject({ kind: "invalid" });
-    await expect(runCommandTool.execute(input, { root })).resolves.toMatchObject({
+    expect(shellTool.inputSchema.safeParse(input).success).toBe(true);
+    await expect(shellTool.preview?.(input, { root })).resolves.toMatchObject({ kind: "invalid" });
+    await expect(shellTool.execute(input, { root })).resolves.toMatchObject({
       isError: true,
       content: expect.stringContaining("No command was started."),
     });
     await expect(fs.readdir(root)).resolves.toEqual([]);
   });
 
-  it("passes HOME references to the platform sandbox", async () => {
+  it("allows a PowerShell variable whose name is not HOME", async () => {
+    const shellTool = createRunCommandTool({ kind: "pwsh", executable: "pwsh" });
+    const input = { command: "$workDir = 'build'; Write-Output $workDir", description: "Use a distinct variable name." };
+
+    await expect(shellTool.preview?.(input, { root }))
+      .resolves.toMatchObject({ kind: "command", command: input.command });
+  });
+
+  it("passes HOME references to the host POSIX shell", async () => {
     const shellTool = createRunCommandTool({ kind: "bash", executable: "/bin/bash" });
-    const input = { command: "echo $HOME", description: "Print the sandbox home directory." };
-    const shellSandbox = vi.fn(async (_request: ShellSandboxRequest) => ({
-      kind: "exited" as const, code: 0, stdout: "scratch\n", stderr: "",
-    }));
+    const input = { command: "echo $HOME", description: "Print the host home directory." };
 
     expect(shellTool.inputSchema.safeParse(input).success).toBe(true);
-    await expect(shellTool.preview?.(input, { root, requireShellSandbox: true, shellSandbox }))
+    await expect(shellTool.preview?.(input, { root }))
       .resolves.toMatchObject({ kind: "command", command: input.command });
-    const result = await shellTool.execute(input, { root, requireShellSandbox: true, shellSandbox });
-    expect(result.isError).toBe(false);
-    expect(shellSandbox).toHaveBeenCalledTimes(1);
-    expect(shellSandbox.mock.calls[0]?.[0]?.args).toContain(input.command);
   });
 
   it("requires a nonblank description and carries it into the command preview", async () => {
@@ -417,6 +421,16 @@ describe("run_command", () => {
     await expect(runCommandTool.preview?.(input, { root })).resolves.toMatchObject({
       kind: "command", command, description,
     });
+  });
+
+  it.skipIf(process.platform === "win32")("runs POSIX commands in the real host environment", async () => {
+    const tool = createRunCommandTool({ kind: "sh", executable: "/bin/sh" });
+    const result = await tool.execute(
+      { command: "printf '%s' \"$HOME\"", description: "Print the host home directory." },
+      { root },
+    );
+    expect(result.isError).toBe(false);
+    expect(result.content).toContain(os.homedir());
   });
 
   it.skipIf(process.platform !== "win32")("uses Windows PowerShell by default and preserves Unicode", async () => {

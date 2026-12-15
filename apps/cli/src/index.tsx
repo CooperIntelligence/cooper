@@ -29,8 +29,6 @@ import {
   IncompleteConfigError,
   loadConfig,
   selectModelTier,
-  localShellSandbox,
-  shellSandboxPlatform,
   windowsAgentShell,
   writeOnboardingConfig,
   type ApprovalMode,
@@ -155,11 +153,9 @@ function printSessions(root: string): void {
 async function main(): Promise<void> {
   const native = isSea();  // Check if Single Executable Application
   const entry = native ? process.execPath : fileURLToPath(import.meta.url);  // Check the paths to Cooper Runtime.
-  const linuxSourceRuntime = entry.endsWith(".tsx") ? path.resolve(path.dirname(entry), "../dist") : path.dirname(entry);
-  const appDirectory = native ? path.dirname(process.execPath)
-    : process.platform === "linux"
-      ? process.env.COOPER_LINUX_RUNTIME_DIR ?? linuxSourceRuntime
-      : process.env.COOPER_WINDOWS_RUNTIME_DIR ?? path.dirname(entry);
+  const appDirectory = native
+    ? path.dirname(process.execPath)
+    : process.env.COOPER_WINDOWS_RUNTIME_DIR ?? path.dirname(entry);
   const windowsShell = windowsAgentShell(appDirectory);
   let args: ParsedArgs;
   try {
@@ -274,7 +270,6 @@ async function main(): Promise<void> {
   const provider = createProvider(config);
 
   const skills = await discoverSkills(root);
-  const shellSandbox = localShellSandbox(appDirectory);
   let prepared: PreparedTools;
   try {
     prepared = await prepareTools({
@@ -313,8 +308,6 @@ async function main(): Promise<void> {
         config,
         root,
         mode,
-        shellSandbox,
-        sandboxPlatform: shellSandboxPlatform,
         prompt,
         provider,
         instructions,
@@ -349,8 +342,6 @@ async function main(): Promise<void> {
         root={root}
         mode={mode}
         rules={flagRules}
-        shellSandbox={shellSandbox}
-        sandboxPlatform={shellSandboxPlatform}
         windowsShell={windowsShell}
         modeSource={modeSource}
         instructions={instructions}

@@ -35,7 +35,7 @@ export type AnthropicProviderOptions = {
   modelOptions?: ModelRequestOptions;
   /** Allow replay of older session data whose originating endpoint is unknown. */
   allowLegacyThinking?: boolean;
-  /** Injectable client, used by tests; the constructor builds one otherwise. */
+  /** Injectable SDK client; the constructor builds one otherwise. */
   client?: Anthropic;
 };
 

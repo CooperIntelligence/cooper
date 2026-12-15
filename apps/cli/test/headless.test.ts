@@ -16,7 +16,6 @@ import {
   type LoadedInstructions,
   type Provider,
   type ProviderEvent,
-  type ShellSandbox,
 } from "@cooper/core";
 import type { Config } from "@cooper/host";
 import { runHeadless } from "../src/headless.js";
@@ -316,43 +315,39 @@ describe("runHeadless", () => {
     expect(out.text).toBe("Done.\n");
   });
 
-  it.each(["available", "missing", "failed"] as const)(
-    "reviews a shell command in auto mode and denies when the reviewer cannot decide (sandbox %s)",
-    async (state) => {
-      const root = await realpath(await makeWorkspace());
-      const cwd = path.join(root, "nested");
-      await mkdir(cwd);
-      const sandbox = vi.fn<ShellSandbox>().mockResolvedValue({ kind: "exited", code: 0, stdout: "from sandbox", stderr: "" });
-      if (state === "failed") sandbox.mockRejectedValue(new Error("Sandbox startup failed"));
-      const requests: ChatRequest[] = [];
-      const provider: Provider = {
-        async *stream(request) {
-          requests.push({ ...request, messages: [...request.messages] });
-          yield { type: "done", finishReason: null, message: requests.length === 1 ? {
-            content: "", toolCalls: [{ id: "command", name: "run_command",
-              arguments: JSON.stringify({ command: "Write-Output 'hello'", description: "Print a marker", cwd: "nested" }) }],
-          } : { content: "Done.", toolCalls: [] } };
-        },
-      };
-      const code = await runHeadless({
-        config: { ...config, shell: { kind: "powershell", executable: process.execPath } }, root,
-        mode: "auto", shellSandbox: state === "missing" ? undefined : sandbox, provider,
-        prompt: "Print a marker", instructions: noInstructions, showReasoning: false, out: collector(), err: collector(),
-      });
+  it("reviews a shell command in auto mode and denies when the reviewer cannot decide", async () => {
+    const root = await realpath(await makeWorkspace());
+    const cwd = path.join(root, "nested");
+    await mkdir(cwd);
+    const requests: ChatRequest[] = [];
+    const provider: Provider = {
+      async *stream(request) {
+        requests.push({ ...request, messages: [...request.messages] });
+        yield { type: "done", finishReason: null, message: requests.length === 1 ? {
+          content: "", toolCalls: [{ id: "command", name: "run_command",
+            arguments: JSON.stringify({ command: "Write-Output 'hello'", description: "Print a marker", cwd: "nested" }) }],
+        } : { content: "Done.", toolCalls: [] } };
+      },
+    };
+    const code = await runHeadless({
+      config: { ...config, shell: { kind: "powershell", executable: process.execPath } }, root,
+      mode: "auto", provider,
+      prompt: "Print a marker", instructions: noInstructions, showReasoning: false, out: collector(), err: collector(),
+    });
 
-      expect(code).toBe(2);
-      expect(sandbox).not.toHaveBeenCalled();
-      // Auto sends the command to the reviewer first; "Done." is not a
-      // verdict, so the reviewer denies and the command never runs.
-      expect(requests[1]?.tools).toEqual([]);
-      expect(requests[1]?.messages[0]).toMatchObject({
-        role: "system", content: expect.stringContaining("Review one proposed action"),
-      });
-      expect(requests.at(-1)?.messages).toContainEqual(expect.objectContaining({
-        role: "tool", toolCallId: "command", content: expect.stringContaining("automatic reviewer"),
-      }));
-    },
-  );
+    expect(code).toBe(2);
+    // Auto sends the command to the reviewer first; "Done." is not a
+    // verdict, so the reviewer denies and the command never runs.
+    expect(requests[1]?.tools).toEqual([]);
+    expect(requests[1]?.messages[0]).toMatchObject({
+      role: "system", content: expect.stringContaining("Review one proposed action"),
+    });
+    expect(requests[1]?.messages[1]?.content).toContain('"isolation":"none"');
+    expect(requests[1]?.messages[1]?.content).toContain('"network":"outbound permitted"');
+    expect(requests.at(-1)?.messages).toContainEqual(expect.objectContaining({
+      role: "tool", toolCallId: "command", content: expect.stringContaining("automatic reviewer"),
+    }));
+  });
 
   it("runs a write allowed by a user rule in ask mode", async () => {
     const root = await makeWorkspace();

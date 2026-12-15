@@ -7,10 +7,10 @@ import {
   hasSessionLocks, isRuntimeNotice, latestRuntimeNotice, listSessions, loadPermissionRules, loadProjectInstructions, loadSession, newSessionId, permissionModeNotice,
   resumeSession, runAgent, sessionWriterBusy, sessionsDir, workspaceKey,
   type ApprovalOutcome, type ApprovalRequest, type CommandShell, type LoadedSession, type Message,
-  type ModeName, type Provider, type RunPhase, type ShellSandbox, type ShellSandboxPlatform, type SkillCatalog, type StopCause, type Tool, type ToolCall,
+  type ModeName, type Provider, type RunPhase, type SkillCatalog, type StopCause, type Tool, type ToolCall,
 } from "@cooper/core";
 import {
-  buildSystemPrompt, configureWebSearchTool, createProvider, linuxWorkspaceNetwork, loadConfig, modelBudget, needsResumeBudgetCheck,
+  buildSystemPrompt, configureWebSearchTool, createProvider, loadConfig, modelBudget, needsResumeBudgetCheck,
   prepareTools, selectModelTier, transitionMessage, type Config, type PreparedTools,
   writeSettingsDocument, type SettingsDocument,
 } from "@cooper/host";
@@ -100,9 +100,7 @@ export class DesktopRuntime {
     private readonly drafts: DraftStore,
     private readonly home?: string,
     private readonly useV2 = hasSessionLocks(),
-    private readonly shellSandbox?: ShellSandbox,
     private readonly windowsShell?: CommandShell,
-    private readonly sandboxPlatform?: ShellSandboxPlatform,
   ) {}
 
   getState(): DesktopState | null {
@@ -207,10 +205,10 @@ export class DesktopRuntime {
     const config = selectModelTier(workspace.config, saved?.modelSelection?.tier);
     const mode = config.defaultMode ?? "ask";
     const system = buildSystemPrompt({
-      root: workspace.root, desktop: true, interactive: true, sandboxPlatform: this.sandboxPlatform,
+      root: workspace.root, desktop: true, interactive: true,
       instructions: workspace.instructions, skills: workspace.skills,
     });
-    const notice = permissionModeNotice(mode, this.sandboxPlatform);
+    const notice = permissionModeNotice(mode);
     const messages: Message[] = [{ role: "system", content: system }, ...(saved?.messages ?? [])];
     if (saved?.header.version !== 2 || latestRuntimeNotice(messages)?.content !== notice.content) messages.push(notice);
     const provider = createProvider(config);
@@ -264,7 +262,7 @@ export class DesktopRuntime {
     this.requireIdle();
     const { workspace, chat } = this.current();
     if (mode !== chat.mode) {
-      const notice = permissionModeNotice(mode, this.sandboxPlatform);
+      const notice = permissionModeNotice(mode);
       chat.mode = mode;
       chat.messages.push(notice);
       chat.notice = notice;
@@ -495,18 +493,14 @@ export class DesktopRuntime {
       });
       for await (const event of runAgent({
         provider: chat.provider, model: chat.config.model, tools: workspace.tools,
-        messages: chat.messages, context: {
-          root: workspace.root, shellSandbox: this.shellSandbox,
-          shellNetwork: linuxWorkspaceNetwork(workspace.root, chat.config.linuxNetworkWorkspaces),
-          ...(chat.config.shellSandbox ? { shellSandboxSettings: chat.config.shellSandbox } : {}),
-        }, mode: chat.mode, sandboxPlatform: this.sandboxPlatform,
+        messages: chat.messages, context: { root: workspace.root }, mode: chat.mode,
         rules: permissionRules.rules,
         grants: chat.grants,
         resolveAsk: chat.mode === "auto"
           ? createAutoReviewer(chat.provider, chat.config.reviewModel ?? chat.config.model, {
             workspace: workspace.root,
-            network: linuxWorkspaceNetwork(workspace.root, chat.config.linuxNetworkWorkspaces),
-            isolation: this.shellSandbox ? "the platform shell sandbox" : "none",
+            network: true,
+            isolation: "none",
           })
           : undefined,
         contextBudget: chat.config.context, signal,
@@ -710,7 +704,6 @@ export class DesktopRuntime {
       model: chat.config.model,
       expandReasoning: chat.config.showReasoning,
       mode: chat.mode,
-      ...(this.sandboxPlatform === "linux" ? { linuxShellStatus: this.shellSandbox ? "available" : "unavailable" } : {}),
       sessionId: chat.sessionId,
       draft: this.readDraft(workspace, chat),
       run,

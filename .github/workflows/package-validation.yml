@@ -30,6 +30,13 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      - name: Check Agent Notes contract
+        run: |
+          if [ -n "${{ github.event.pull_request.base.sha }}" ]; then
+            node scripts/check-notes.mjs --baseline "${{ github.event.pull_request.base.sha }}"
+          else
+            npm run check:notes
+          fi
       - name: Test (excluding the slow model-tier TUI on CI)
         run: |
           npm test --workspace @cooper/core
@@ -54,6 +61,8 @@ jobs:
           "TEMP=C:\Temp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "TMP=C:\Temp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - run: npm run typecheck
+      - name: Check Agent Notes contract
+        run: npm run check:notes
       - name: Test (excluding the slow model-tier TUI on CI)
         run: |
           npm test --workspace @cooper/core
@@ -113,15 +122,13 @@ jobs:
       - name: Install Linux build and runtime dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bubblewrap libssl-dev pkg-config shellcheck
+          sudo apt-get install -y --no-install-recommends shellcheck
       - run: npm ci --workspace @cooper-intelligence/cooper-code --include-workspace-root
       - name: Set build identity
         run: |
           version=$(node -p "require('./apps/cli/package.json').version")
           echo "COOPER_BUILD_VERSION=$version" >> "$GITHUB_ENV"
           echo "COOPER_BUILD_COMMIT=$GITHUB_SHA" >> "$GITHUB_ENV"
-      - name: Build the Linux sandbox helper
-        run: npm run build:linux-sandbox
       - name: Pack and test the npm CLI on Linux
         run: |
           set -euo pipefail
@@ -132,8 +139,6 @@ jobs:
           npm install -g --prefix "$prefix" "$pack_dir"/*.tgz
           test "$("$prefix/bin/cooper" --version)" = "$COOPER_BUILD_VERSION"
           "$prefix/bin/cooper" --help >/dev/null
-          runtime="$prefix/lib/node_modules/@cooper-intelligence/cooper-code/dist"
-          node --import tsx scripts/test-linux-sandbox.mjs "$runtime"
       - name: Build the SEA executable
         run: npm run package
       - name: Package the runtime tarball
@@ -168,7 +173,6 @@ jobs:
           test "$("$root/bin/cooper" --launcher-version)" = "$version"
           test "$("$root/bin/cooper" --version)" = "$version"
           "$root/bin/cooper" --help >/dev/null
-          test -x "$root/versions/$version/sandbox/linux-$(node -p 'process.arch')/cooper-shell-sandbox"
           test "$(readlink "$home/.local/bin/cooper")" = "$root/bin/cooper"
           HOME="$home" ./scripts/install-native-cli.sh --from dist --version "$version"
           if "$root/bin/cooper" rollback >/dev/null 2>&1; then
@@ -184,20 +188,14 @@ jobs:
           listing="$RUNNER_TEMP/cooper-runtime.list"
           tar -tzf "$tarball" > "$listing"
           grep -q '/bin/cooper$' "$listing"
-          grep -q '/bin/sandbox/linux-[^/]*/cooper-shell-sandbox$' "$listing"
+          ! grep -q '/sandbox/' "$listing"
           install_dir="$RUNNER_TEMP/cooper-runtime"
           mkdir -p "$install_dir"
           tar -xzf "$tarball" -C "$install_dir" --strip-components=1
           test -x "$install_dir/bin/cooper"
-          test -x "$install_dir/bin/sandbox/linux-$(node -p 'process.arch')/cooper-shell-sandbox"
           actual=$("$install_dir/bin/cooper" --version)
           test "$actual" = "$version"
           "$install_dir/bin/cooper" --help >/dev/null
-          if ldd "$install_dir/bin/sandbox/linux-$(node -p 'process.arch')/cooper-shell-sandbox" 2>&1 | grep 'not found'; then
-            echo "sandbox helper has unresolved shared libraries" >&2
-            exit 1
-          fi
-          bwrap --version
       - name: Build and smoke the candidate image
         run: |
           set -euo pipefail
@@ -211,8 +209,7 @@ jobs:
           test "$actual" = "$version"
           docker run --rm cooper-exam:ci --help >/dev/null
           test "$(docker run --rm --entrypoint id cooper-exam:ci -u)" = "1000"
-          docker run --rm --entrypoint sh cooper-exam:ci -c \
-            'test -x /opt/cooper/bin/cooper && test -x /opt/cooper/bin/sandbox/linux-x64/cooper-shell-sandbox'
+          docker run --rm --entrypoint sh cooper-exam:ci -c 'test -x /opt/cooper/bin/cooper'
       - uses: actions/upload-artifact@v4
         with:
           name: package-npm

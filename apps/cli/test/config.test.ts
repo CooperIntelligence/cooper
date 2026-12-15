@@ -88,14 +88,15 @@ describe("loadConfig", () => {
     expect(config.sources.shell).toBe("config");
   });
 
-  it("passes explicit Linux sandbox settings through the config", () => {
-    const shellSandbox = {
-      readOnly: ["/home/dev/.cargo/bin"],
-      readWrite: ["/home/dev/.cache/uv"],
-      env: { CARGO_HOME: "/home/dev/.cargo" },
-    };
-    writeConfig({ ...connection, shellSandbox });
-    expect(loadConfig({ home }).shellSandbox).toEqual(shellSandbox);
+  it("drops removed sandbox settings from the config", () => {
+    writeConfig({
+      ...connection,
+      shellSandbox: { readOnly: ["/home/dev/.cargo/bin"] },
+      linuxNetworkWorkspaces: ["/home/dev/project"],
+    });
+    const config = loadConfig({ home });
+    expect(config).not.toHaveProperty("shellSandbox");
+    expect(config).not.toHaveProperty("linuxNetworkWorkspaces");
   });
 
   it("ignores ambient overrides and keeps the saved key out of the process environment", () => {

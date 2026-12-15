@@ -99,18 +99,6 @@ Auto 的 reviewer 是一次独立的 provider 调用：自己的提示词与消�
 
 `-p` 没有审批者：`ask` 一律 deny，除非规则或 `--allow` / `--allow-exec` 放行。`--mode auto` 才安装 reviewer，reviewer 的 `ask` 同样按 deny 处理。被拒绝的工具让进程以 2 退出，1 留给运行失败；stderr 在存在规则或 reviewer 时打印一行启动摘要和全部生效规则。
 
-## Consequences
-
-- **Auto 每次判定多一次模型调用。** 这是它替代人工审批的代价；`reviewModel` 允许换成更便宜的专用模型。
-- **reviewer 的能力上限就是模型本身。** 它可能错放或错拒；错拒是可以接受的失败方向，错放不是。审计只保留拒绝理由，放行不解释。
-- **grant 不跨进程。** 恢复会话后，之前的“本会话允许”全部失效，必须重新批准；这是有意的，授权不能靠恢复会话悄悄回来。
-- **工作区层不能放行。** 本地层和项目层都只能 ask/deny，仓库无法为自己开白名单；代价是团队不能把“这个仓库里 `npm test` 免问”写进工作区配置，放行只能来自用户层，或在未来引入 workspace-trust 后另行设计。
-- **agent 接收 `mode` 与 `sandboxPlatform`。** 旧的 `PermissionPolicy` 载体已删除，模式不再是可变的 policy 对象，而是每次 `runAgent()` 的一个参数；切换模式由宿主更新自己的状态。
-- **桌面审批已有“本会话允许”。** 和 CLI 一样只存内存；新建、`/clear`、`/resume` 或重启后清空。
-- **`list_dir` / `grep` 不再是只读兜底。** 两者都有 `actionOf`；遍历时通过 `readDecision` 逐路径复核，跳过并报告非 `allow` 的条目。
-- **沙箱只在 Linux。** Windows/macOS 的 shell 以宿主用户身份运行，reviewer 收到的隔离事实会如实写明“没有沙箱”。
-- **模式不落盘。** 会话文件只保留对话与 runtime notice；旧 `policy` 行在加载时被忽略，`--resume` 不恢复任何模式。
-
 ## Alternatives considered
 
 **保留预设枚举，逐平台打补丁。** 这是旧实现。它的问题不是某个平台判断写错，而是“一个词同时表示能力、记忆和意愿”，任何补丁都会在另一个平台失效。
@@ -137,6 +125,18 @@ Auto 的 reviewer 是一次独立的 provider 调用：自己的提示词与消�
 
 **在策略里保留 `interactive` 标志。** 没有人的时候不是另一种分支，而是换一个 resolver（`none`）。
 
+## Consequences
+
+- **Auto 每次判定多一次模型调用。** 这是它替代人工审批的代价；`reviewModel` 允许换成更便宜的专用模型。
+- **reviewer 的能力上限就是模型本身。** 它可能错放或错拒；错拒是可以接受的失败方向，错放不是。审计只保留拒绝理由，放行不解释。
+- **grant 不跨进程。** 恢复会话后，之前的“本会话允许”全部失效，必须重新批准；这是有意的，授权不能靠恢复会话悄悄回来。
+- **工作区层不能放行。** 本地层和项目层都只能 ask/deny，仓库无法为自己开白名单；代价是团队不能把“这个仓库里 `npm test` 免问”写进工作区配置，放行只能来自用户层，或在未来引入 workspace-trust 后另行设计。
+- **agent 接收 `mode`。** 旧的 `PermissionPolicy` 载体已删除，模式不再是可变的 policy 对象，而是每次 `runAgent()` 的一个参数；切换模式由宿主更新自己的状态。
+- **桌面审批已有“本会话允许”。** 和 CLI 一样只存内存；新建、`/clear`、`/resume` 或重启后清空。
+- **`list_dir` / `grep` 不再是只读兜底。** 两者都有 `actionOf`；遍历时通过 `readDecision` 逐路径复核，跳过并报告非 `allow` 的条目。
+- **所有平台的 shell 都以宿主用户运行。** Linux 的 bubblewrap 执行面已移除；reviewer 收到的边界固定为 `isolation: none`、网络可用。见 [Host Shell Execution](2026-12-13-host-shell-execution.md)。
+- **模式不落盘。** 会话文件只保留对话与 runtime notice；旧 `policy` 行在加载时被忽略，`--resume` 不恢复任何模式。
+
 ## Related
 
 - [Runtime-Switchable Permission Modes](../feature/2026-11-09-runtime-permission-modes.md)（部分被本决定取代）
@@ -144,7 +144,7 @@ Auto 的 reviewer 是一次独立的 provider 调用：自己的提示词与消�
 - [Interactive Tool Approvals](../feature/2026-11-11-interactive-tool-approvals.md)（部分被取代）
 - [Agent Skills](../feature/2026-11-13-agent-skills.md)（部分被取代）
 - [Skill Scope Identity](2026-11-26-skill-scope-identity.md)
-- [Linux Shell Sandbox](2026-11-23-linux-shell-sandbox.md)（保留为可选后端）
+- [Host Shell Execution](2026-12-13-host-shell-execution.md)
 - [Windows Host Shell](2026-11-26-windows-host-shell.md)
 - [Auto Mode Tool Review](../../proposed/feature/2026-11-20-auto-mode-tool-review.md)（`auto` 预设退役，审核器成为 Auto 的 resolver）
 - [Windows AUTO Shell Sandbox](../../archived/architecture/2026-11-21-auto-shell-sandbox.md)（已归档）

@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { ToolAction } from "../permission/action.js";
 import type { ToolSpec } from "../types.js";
-import type { ShellSandbox, ShellSandboxSettings } from "./shell-sandbox.js";
 
 /** What a tool is capable of; a backstop, not the permission decision. */
 export type ToolCapability = "read" | "write" | "execute" | "network";
@@ -19,10 +18,6 @@ export type ToolContext = {
   readDecision?: (relativePath: string) => Promise<"allow" | "ask" | "deny">;
   /** Aborts in-flight work when the user interrupts or the host shuts down. */
   signal?: AbortSignal;
-  shellSandbox?: ShellSandbox;
-  requireShellSandbox?: boolean;
-  shellNetwork?: boolean;
-  shellSandboxSettings?: ShellSandboxSettings;
 };
 
 export type ToolResult = {
