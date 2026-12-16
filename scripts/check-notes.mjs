@@ -48,6 +48,17 @@ function readText(file) {
   return fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
 }
 
+// Seals bind the note's text, not the checkout's line endings: a working tree
+// with CRLF (autocrlf, stale checkout) must hash the same as the LF manifest.
+function hashContent(content) {
+  const text = typeof content === "string" ? content : content.toString("utf8");
+  return createHash("sha256").update(text.replace(/\r\n/g, "\n"), "utf8").digest("hex");
+}
+
+function hashFile(file) {
+  return hashContent(fs.readFileSync(file));
+}
+
 function validDate(value) {
   if (!DATE_LINE.test(value)) return false;
   const [year, month, day] = value.split("-").map(Number);
@@ -285,7 +296,7 @@ function checkClassDirectory(base, cls, manifestFiles, archived) {
         fail(relative, "pairing record is empty");
       } else {
         for (const part of [baseFile, full]) {
-          const hash = createHash("sha256").update(fs.readFileSync(part)).digest("hex");
+          const hash = hashFile(part);
           if (!recordText.includes(hash)) {
             fail(relative, `pairing record does not bind ${path.basename(part)}`);
           }
@@ -297,7 +308,7 @@ function checkClassDirectory(base, cls, manifestFiles, archived) {
     checkNote(lifecycle, cls, name, full, archived);
     if (archived) {
       const key = `${cls}/${name}`;
-      const hash = `sha256:${createHash("sha256").update(fs.readFileSync(full)).digest("hex")}`;
+      const hash = `sha256:${hashFile(full)}`;
       const sealed = manifestFiles[key];
       if (sealed === undefined) fail(relative, `missing archived/manifest.json entry for ${key}`);
       else if (sealed !== hash) fail(relative, `archived hash mismatch for ${key}`);
@@ -374,10 +385,10 @@ function checkManifest(archivedRoot, baselineRef) {
             fail(relative, `existing entry disappeared: ${key}`);
             continue;
           }
-          const baselineActual = `sha256:${createHash("sha256").update(baselineBytes).digest("hex")}`;
+          const baselineActual = `sha256:${hashContent(baselineBytes)}`;
           const currentPath = path.join(archivedRoot, key);
           const currentActual = isFile(currentPath)
-            ? `sha256:${createHash("sha256").update(fs.readFileSync(currentPath)).digest("hex")}`
+            ? `sha256:${hashFile(currentPath)}`
             : undefined;
           const repaired = value !== baselineActual && files[key] === currentActual && currentActual === baselineActual;
           if (!repaired) fail(relative, `existing entry changed or disappeared: ${key}`);

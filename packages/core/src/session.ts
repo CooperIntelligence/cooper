@@ -161,6 +161,19 @@ export function sessionsDir(cwd: string, home = cooperHome()): string {
   return path.join(home, "projects", workspaceKey(cwd), "sessions");
 }
 
+/**
+ * The run ledger for the session stored at `sessionFile`, living beside
+ * `sessions/` so `listSessions()` never mistakes it for a conversation:
+ * `<...>/projects/<key>/sessions/<id>.jsonl` →
+ * `<...>/projects/<key>/metrics/<id>.jsonl`.
+ * Derived from the file itself so a custom home travels with the session.
+ */
+export function sessionMetricsFile(sessionFile: string): string {
+  const id = path.basename(sessionFile, ".jsonl");
+  if (!SESSION_ID_PATTERN.test(id)) throw new Error("Invalid session id.");
+  return path.join(path.dirname(path.dirname(sessionFile)), "metrics", `${id}.jsonl`);
+}
+
 export function sameWorkspace(left: string, right: string): boolean {
   const a = path.resolve(left);
   const b = path.resolve(right);

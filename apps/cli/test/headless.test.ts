@@ -856,4 +856,179 @@ describe("runHeadless", () => {
     expect(ledger.some(({ type }) => type === "request.completed")).toBe(true);
     expect(err.text).not.toContain("answer");
   });
+
+  it("writes a per-session ledger beside a durable session, without conversation content", async () => {
+    const root = await makeWorkspace();
+    const home = await makeWorkspace();
+    const writer = SessionWriter.create({ cwd: root, home, model: config.model, version: 2 });
+    const out = collector();
+    const err = collector();
+    const provider: Provider = {
+      async *stream() {
+        yield { type: "text", delta: "the visible answer" };
+        yield {
+          type: "done",
+          message: { content: "the visible answer", toolCalls: [] },
+          finishReason: "stop",
+          usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+        };
+      },
+    };
+    try {
+      const code = await runHeadless({
+        config,
+        root,
+        instructions: noInstructions,
+        showReasoning: false,
+        mode: "plan",
+        prompt: "SECRET PROMPT TOKEN",
+        provider,
+        out,
+        err,
+        session: writer,
+      });
+      expect(code).toBe(0);
+
+      const ledgerPath = path.join(
+        path.dirname(path.dirname(writer.file)),
+        "metrics",
+        `${writer.id}.jsonl`,
+      );
+      const raw = await readFile(ledgerPath, "utf8");
+      const ledger = raw
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { type: string });
+      expect(ledger[0]?.type).toBe("run.started");
+      expect(ledger.at(-1)?.type).toBe("run.finished");
+      expect(ledger.some(({ type }) => type === "request.completed")).toBe(true);
+      // The ledger holds observations only: never prompts or answers.
+      expect(raw).not.toContain("SECRET PROMPT TOKEN");
+      expect(raw).not.toContain("the visible answer");
+    } finally {
+      writer.close();
+    }
+  });
+
+  it("keeps the default ledger byte-identical to an explicit --metrics-out", async () => {
+    const root = await makeWorkspace();
+    const home = await makeWorkspace();
+    const writer = SessionWriter.create({ cwd: root, home, model: config.model, version: 2 });
+    const out = collector();
+    const err = collector();
+    const provider: Provider = {
+      async *stream() {
+        yield { type: "text", delta: "answer" };
+        yield {
+          type: "done",
+          message: { content: "answer", toolCalls: [] },
+          finishReason: "stop",
+          usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 },
+        };
+      },
+    };
+    try {
+      const explicitPath = path.join(root, "run.jsonl");
+      const code = await runHeadless({
+        config,
+        root,
+        instructions: noInstructions,
+        showReasoning: false,
+        mode: "plan",
+        prompt: "measure",
+        provider,
+        out,
+        err,
+        session: writer,
+        metricsOut: explicitPath,
+      });
+      expect(code).toBe(0);
+
+      const ledgerPath = path.join(
+        path.dirname(path.dirname(writer.file)),
+        "metrics",
+        `${writer.id}.jsonl`,
+      );
+      expect(await readFile(ledgerPath, "utf8")).toBe(await readFile(explicitPath, "utf8"));
+    } finally {
+      writer.close();
+    }
+  });
+
+  it("writes no ledger for a legacy v1 session", async () => {
+    const root = await makeWorkspace();
+    const home = await makeWorkspace();
+    const writer = SessionWriter.create({ cwd: root, home, model: config.model });
+    const provider: Provider = {
+      async *stream() {
+        yield { type: "text", delta: "answer" };
+        yield {
+          type: "done",
+          message: { content: "answer", toolCalls: [] },
+          finishReason: "stop",
+        };
+      },
+    };
+    try {
+      const code = await runHeadless({
+        config,
+        root,
+        instructions: noInstructions,
+        showReasoning: false,
+        mode: "plan",
+        prompt: "measure",
+        provider,
+        out: collector(),
+        err: collector(),
+        session: writer,
+      });
+      expect(code).toBe(0);
+
+      const ledgerPath = path.join(
+        path.dirname(path.dirname(writer.file)),
+        "metrics",
+        `${writer.id}.jsonl`,
+      );
+      await expect(readFile(ledgerPath)).rejects.toThrow();
+    } finally {
+      writer.close();
+    }
+  });
+
+  it("writes no ledger for --no-session runs", async () => {
+    const root = await makeWorkspace();
+    const home = await makeWorkspace();
+    const writer = SessionWriter.create({ cwd: root, home, model: config.model, version: 2 });
+    const ledgerPath = path.join(
+      path.dirname(path.dirname(writer.file)),
+      "metrics",
+      `${writer.id}.jsonl`,
+    );
+    writer.close();
+
+    const provider: Provider = {
+      async *stream() {
+        yield { type: "text", delta: "answer" };
+        yield {
+          type: "done",
+          message: { content: "answer", toolCalls: [] },
+          finishReason: "stop",
+        };
+      },
+    };
+    const code = await runHeadless({
+      config,
+      root,
+      instructions: noInstructions,
+      showReasoning: false,
+      mode: "plan",
+      prompt: "measure",
+      provider,
+      out: collector(),
+      err: collector(),
+      session: null,
+    });
+    expect(code).toBe(0);
+    await expect(readFile(ledgerPath)).rejects.toThrow();
+  });
 });

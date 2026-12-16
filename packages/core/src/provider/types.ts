@@ -64,6 +64,19 @@ export function totalTokenCount(usage: TokenUsage | undefined): number {
   return inputTokenCount(usage) + (usage?.outputTokens ?? 0);
 }
 
+/**
+ * A cost amount exactly as the provider reported it. Cooper never converts,
+ * interprets, or sums these across units; `unit` stays null when the payload
+ * does not declare one.
+ */
+export type ProviderCost = {
+  amount: number;
+  /** Provider-declared unit (e.g. "credits"); null when undeclared. */
+  unit: string | null;
+  /** Where the value came from, e.g. "usage.cost". */
+  source: string;
+};
+
 export type ProviderEvent =
   | { type: "text"; delta: string }
   /** Display-only reasoning text. The adapter handles protocol continuation data. */
@@ -74,6 +87,8 @@ export type ProviderEvent =
       finishReason: string | null;
       /** Present when the endpoint reports usage; used to calibrate estimates. */
       usage?: TokenUsage;
+      /** Present when the response body itself reports a cost. */
+      cost?: ProviderCost;
     };
 
 /**

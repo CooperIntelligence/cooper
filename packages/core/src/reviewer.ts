@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { AskResolver, AskResolverInput, AskReview } from "./permission/ask.js";
-import type { Provider, TokenUsage } from "./provider/types.js";
+import type { Provider, ProviderCost, TokenUsage } from "./provider/types.js";
 import type { Message } from "./types.js";
 
 const verdictSchema = z.strictObject({
@@ -160,12 +160,14 @@ export function createAutoReviewer(
 
     const startedAt = Date.now();
     let usage: TokenUsage | undefined;
+    let cost: ProviderCost | undefined;
     const finish = (review: AskReview): AskReview => ({
       ...review,
       call: {
         model,
         durationMs: Math.max(0, Date.now() - startedAt),
         ...(usage === undefined ? {} : { usage }),
+        ...(cost === undefined ? {} : { cost }),
       },
     });
 
@@ -183,6 +185,7 @@ export function createAutoReviewer(
         signal.throwIfAborted();
         if (event.type !== "done") continue;
         usage = event.usage;
+        cost = event.cost;
         if (event.message.toolCalls.length ||
             ["length", "max_tokens", "incomplete"].includes(event.finishReason ?? "")) {
           return finish({ decision: "ask", reason: "The reviewer returned an incomplete answer." });

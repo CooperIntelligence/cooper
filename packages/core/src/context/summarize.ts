@@ -1,5 +1,5 @@
 import type { Message, ToolCall } from "../types.js";
-import type { Provider, TokenUsage } from "../provider/types.js";
+import type { Provider, ProviderCost, TokenUsage } from "../provider/types.js";
 import { estimateMessageTokens } from "./estimator.js";
 import { groupMessages, toolCallIndex } from "./groups.js";
 
@@ -16,7 +16,7 @@ export type SummarizeOptions = {
   signal?: AbortSignal;
   useBaseModelOptions?: boolean;
   /** Called once per completed summarizer request. */
-  onUsage?: (usage: TokenUsage | undefined) => void;
+  onUsage?: (usage: TokenUsage | undefined, cost?: ProviderCost) => void;
 };
 
 const SUMMARY_SYSTEM = [
@@ -130,7 +130,7 @@ async function summarizeChunk(
     if (event.type === "text") {
       text += event.delta;
     } else if (event.type === "done") {
-      options.onUsage?.(event.usage);
+      options.onUsage?.(event.usage, event.cost);
       if (event.message.content) text = event.message.content;
     }
   }

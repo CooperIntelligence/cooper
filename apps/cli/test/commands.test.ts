@@ -389,4 +389,82 @@ describe("formatRunMetrics", () => {
   it("has an explicit empty state", () => {
     expect(formatRunMetrics(null)).toBe("No run metrics in this process yet.");
   });
+
+  it("totals provider-reported cost only when every model call reports one unit", () => {
+    const collector = new RunMetricsCollector({
+      runId: "run-cost",
+      model: "test-model",
+      mode: "ask",
+      startedAt: new Date(0),
+      now: () => 1_000,
+    });
+    collector.record({ type: "turn-start", turn: 1 });
+    collector.record({
+      type: "assistant-done",
+      content: "ok",
+      toolCalls: [],
+      finishReason: "stop",
+      durationMs: 100,
+      attempt: 1,
+      usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+      cost: { amount: 0.25, unit: "credits", source: "usage.cost" },
+    });
+    const text = formatRunMetrics(collector.finish("completed", null, 0, 1_000));
+    expect(text).toContain("Cost: 0.25 credits (provider-reported)");
+  });
+
+  it("shows coverage instead of a total when cost is only partial", () => {
+    const collector = new RunMetricsCollector({
+      runId: "run-partial-cost",
+      model: "test-model",
+      mode: "ask",
+      startedAt: new Date(0),
+      now: () => 1_000,
+    });
+    collector.record({ type: "turn-start", turn: 1 });
+    collector.record({
+      type: "assistant-done",
+      content: "one",
+      toolCalls: [],
+      finishReason: "stop",
+      durationMs: 50,
+      attempt: 1,
+      usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+      cost: { amount: 0.25, unit: "credits", source: "usage.cost" },
+    });
+    collector.record({
+      type: "assistant-done",
+      content: "two",
+      toolCalls: [],
+      finishReason: "stop",
+      durationMs: 50,
+      attempt: 1,
+      usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+    });
+    const text = formatRunMetrics(collector.finish("completed", null, 0, 1_000));
+    expect(text).toContain("Cost: provider reported on 1/2 calls (unit: credits)");
+    expect(text).not.toContain("Cost: 0.25");
+  });
+
+  it("omits the cost line when no provider reported a cost", () => {
+    const collector = new RunMetricsCollector({
+      runId: "run-no-cost",
+      model: "test-model",
+      mode: "ask",
+      startedAt: new Date(0),
+      now: () => 1_000,
+    });
+    collector.record({ type: "turn-start", turn: 1 });
+    collector.record({
+      type: "assistant-done",
+      content: "ok",
+      toolCalls: [],
+      finishReason: "stop",
+      durationMs: 100,
+      attempt: 1,
+      usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+    });
+    const text = formatRunMetrics(collector.finish("completed", null, 0, 1_000));
+    expect(text).not.toContain("Cost:");
+  });
 });
