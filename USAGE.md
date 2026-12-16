@@ -173,22 +173,22 @@ echo "列出行数最多的文件" | npm run dev -- -p
 | `context.reserveOutputTokens` | 16,384 |
 | `context.compact` | `true` |
 | `context.summaryModel` | 使用主模型 |
-| `shell` | Windows 安装包自带 PowerShell 7，源码和 npm 入口默认使用系统 Windows PowerShell。Linux 默认 Bash，macOS 默认 zsh |
+| `shell` | Windows 默认使用系统 Windows PowerShell（5.1），Linux 默认 Bash，macOS 默认 zsh |
 | `webSearch` | 默认使用 Tavily 免费免 Key 搜索，设为 `false` 可关闭 |
 
 - 首次在交互界面启动且缺少必填字段时进入引导：选择协议、模型 ID（必填）、可选的上下文窗口、服务地址与密钥，再用该配置请求一次模型列表（10 秒超时）验证连接；验证失败可重试、修改或跳过，放弃则退出并提示手工写入。无头或重定向启动不会进入引导，直接报错。
-- 编辑器可改四个连接字段、`maxOutputTokens`、`showReasoning`、`mode` 和四个 `context.*`。在 Linux 和 macOS 上也可编辑 `shell`。`webSearch`、`defaultTier`、`modelTiers` 只能手改文件后用 `/reload` 应用。
+- 编辑器可改四个连接字段、`maxOutputTokens`、`showReasoning`、`mode`、`shell` 和四个 `context.*`。`webSearch`、`defaultTier`、`modelTiers` 只能手改文件后用 `/reload` 应用。
 - 未知字段、疑似密钥的其他字段、旧的 `env` 对象、`mode: "auto"` 都只是警告并忽略；JSON 语法错误或类型不匹配是硬错误，不会静默改变行为。
 - `/config` 保存时先写同目录临时文件（POSIX 上权限 `0600`）再替换，并检查保存期间是否被外部修改；`/reload` 应用外部编辑，校验失败时继续使用已生效的配置。
 - 旧配置可以把 `env` 中的 `COOPER_BASE_URL`、`COOPER_API_KEY` 移到顶层 `baseURL`、`apiKey`，然后删除 `env`。
 
-在 Linux 和 macOS 上，命令解释器可以通过 `shell` 设置覆盖。
+命令解释器可以通过 `shell` 设置覆盖。
 
 ```json
 { "shell": { "kind": "pwsh" } }
 ```
 
-可选解释器为 `pwsh`、`sh`、`bash` 或 `zsh`。`shell.executable` 接受绝对路径。Windows 安装包使用随包 PowerShell 7。没有随包 PowerShell 的 Windows 入口也接受 `shell` 设置，包括 `powershell` 和 `cmd`。
+可选解释器为 `pwsh`、`sh`、`bash` 或 `zsh`，Windows 上还包括 `powershell` 和 `cmd`。`shell.executable` 接受绝对路径。Windows 上配置 `pwsh` 时依次从 PATH、Program Files 和 Store 应用别名解析 PowerShell 7。
 
 ## 模型档位（实验性）
 

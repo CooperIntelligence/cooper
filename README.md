@@ -64,13 +64,6 @@ npm run dev -- --resume <id>                        # 继续已有会话
 
 在窗口中选择工作区即可发送消息，也可从侧栏恢复相同工作区的既有会话。窗口内可在 `plan`、`ask`、`acceptEdits` 和 `auto` 之间切换；`auto` 在所有平台都可用。审批面板提供本次允许、本会话允许和拒绝。会话授权只保存在内存中，新建会话、执行 `/clear` 或 `/resume`、重启应用时都会清空。恢复会话不会恢复模式。 [权限模式](USAGE.md#权限模式)
 
-本地 Windows 开发默认可用系统 PowerShell。如需使用安装包同款的 PowerShell 7，可通过 `COOPER_WINDOWS_RUNTIME_DIR` 指定运行时。 [开发运行时布局](docs/cli.md#windows-原生安装包构建)
-
-```powershell
-$env:COOPER_WINDOWS_RUNTIME_DIR = (./scripts/build-windows-runtime.ps1).FullName
-npm run dev:desktop
-```
-
 输入框默认用 Enter 发送，Shift+Enter 换行。可在 **Send with** 中改为 Ctrl/⌘+Enter 或 Shift+Enter 发送，单按 Enter 即换行。此偏好会在重启后保留。
 
 Desktop 会按工作区和会话保存草稿，用户消息写入会话后才清空输入框。重开时如有发送状态待确认的草稿，先检查会话记录，再选择继续编辑。

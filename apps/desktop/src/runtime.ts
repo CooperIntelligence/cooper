@@ -6,7 +6,7 @@ import {
   SessionGrants, SessionWriter, createRunCommandTool, createAutoReviewer, createSkillTool, diffText, discoverSkills,
   hasSessionLocks, isRuntimeNotice, latestRuntimeNotice, listSessions, loadPermissionRules, loadProjectInstructions, loadSession, newSessionId, permissionModeNotice,
   resumeSession, runAgent, sessionWriterBusy, sessionsDir, workspaceKey,
-  type ApprovalOutcome, type ApprovalRequest, type CommandShell, type LoadedSession, type Message,
+  type ApprovalOutcome, type ApprovalRequest, type LoadedSession, type Message,
   type ModeName, type Provider, type RunPhase, type SkillCatalog, type StopCause, type Tool, type ToolCall,
 } from "@cooper/core";
 import {
@@ -100,7 +100,6 @@ export class DesktopRuntime {
     private readonly drafts: DraftStore,
     private readonly home?: string,
     private readonly useV2 = hasSessionLocks(),
-    private readonly windowsShell?: CommandShell,
   ) {}
 
   getState(): DesktopState | null {
@@ -166,7 +165,7 @@ export class DesktopRuntime {
   private async prepareWorkspace(directory: string): Promise<DesktopState> {
     const root = resolve(directory);
     if (!(await stat(root)).isDirectory()) throw new Error(`Not a directory: ${root}`);
-    const config = loadConfig({ home: this.home, windowsShell: this.windowsShell });
+    const config = loadConfig({ home: this.home });
     const userHome = this.home === undefined ? undefined : dirname(this.home);
     const [instructions, skills] = await Promise.all([
       loadProjectInstructions(root, { home: userHome }),

@@ -26,7 +26,6 @@ import {
   toToolSpec,
   type ApprovalOutcome,
   type ApprovalRequest,
-  type CommandShell,
   type LoadedInstructions,
   type LoadedSession,
   type Message,
@@ -343,7 +342,6 @@ export function App({
   config: initialConfig,
   root,
   mode,
-  windowsShell,
   modeSource,
   instructions,
   skills,
@@ -359,7 +357,6 @@ export function App({
   config: Config;
   root: string;
   mode: ApprovalMode;
-  windowsShell?: CommandShell;
   /** Where the startup mode came from (flag/env/session/config/default). */
   modeSource: ModeResolution["source"];
   instructions: LoadedInstructions;
@@ -709,7 +706,7 @@ export function App({
 
   const reloadConfig = async () => {
     try {
-      const config = selectModelTier(loadConfig({ showReasoning: showReasoningFlag, windowsShell }),
+      const config = selectModelTier(loadConfig({ showReasoning: showReasoningFlag }),
         active.current.config.modelSelection?.tier);
       const rules = await reloadRules(config);
       if (await applyModelConfig(prepareConfig(config))) reportConfig(config, "reloaded");
@@ -721,7 +718,7 @@ export function App({
   };
 
   const openConfig = (name: string) => {
-    const field = configFieldIndex(name, !windowsShell);
+    const field = configFieldIndex(name);
     if (field < 0) {
       notice("Unknown setting. Run /config to browse editable settings.", "error");
       return;
@@ -740,7 +737,7 @@ export function App({
     const { document } = configEdit;
     try {
       const settings = parseSettings(values, document.file);
-      const config = selectModelTier(resolveConfig(settings, { showReasoning: showReasoningFlag, windowsShell }),
+      const config = selectModelTier(resolveConfig(settings, { showReasoning: showReasoningFlag }),
         active.current.config.modelSelection?.tier);
       const next = prepareConfig(config);
       if (await applyModelConfig(next, () => writeSettingsDocument(document, values))) {
@@ -1670,7 +1667,6 @@ export function App({
           <ModelConfirmationPanel confirmation={modelConfirmation} />
         ) : configEdit !== null && !busy ? (
           <ConfigEditor
-            allowShell={!windowsShell}
             initial={configEdit.document.raw}
             initialIndex={configEdit.field}
             onSave={saveConfig}

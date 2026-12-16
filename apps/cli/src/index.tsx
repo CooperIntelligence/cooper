@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
-import { isSea } from "node:sea";
-import { fileURLToPath } from "node:url";
 import React from "react";
 import { render } from "ink";
 import cliPackage from "../package.json" with { type: "json" };
@@ -29,7 +27,6 @@ import {
   IncompleteConfigError,
   loadConfig,
   selectModelTier,
-  windowsAgentShell,
   writeOnboardingConfig,
   type ApprovalMode,
   type Config,
@@ -151,12 +148,6 @@ function printSessions(root: string): void {
 }
 
 async function main(): Promise<void> {
-  const native = isSea();  // Check if Single Executable Application
-  const entry = native ? process.execPath : fileURLToPath(import.meta.url);  // Check the paths to Cooper Runtime.
-  const appDirectory = native
-    ? path.dirname(process.execPath)
-    : process.env.COOPER_WINDOWS_RUNTIME_DIR ?? path.dirname(entry);
-  const windowsShell = windowsAgentShell(appDirectory);
   let args: ParsedArgs;
   try {
     args = parseArgs(process.argv.slice(2));
@@ -213,7 +204,7 @@ async function main(): Promise<void> {
     // TUI is the one entry point into onboarding; headless and every other
     // config error fail closed as before.
     try {
-      config = loadConfig({ showReasoning: args.showReasoning, windowsShell });
+      config = loadConfig({ showReasoning: args.showReasoning });
     } catch (error) {
       if (!(error instanceof IncompleteConfigError)) throw error;
       if (args.prompt !== null || !process.stdin.isTTY || !process.stdout.isTTY) {
@@ -230,7 +221,7 @@ async function main(): Promise<void> {
         );
       }
       writeOnboardingConfig(undefined, result);
-      config = loadConfig({ showReasoning: args.showReasoning, windowsShell });
+      config = loadConfig({ showReasoning: args.showReasoning });
     }
 
     for (const warning of config.settingsWarnings) {
@@ -342,7 +333,6 @@ async function main(): Promise<void> {
         root={root}
         mode={mode}
         rules={flagRules}
-        windowsShell={windowsShell}
         modeSource={modeSource}
         instructions={instructions}
         skills={skills}

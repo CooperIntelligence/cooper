@@ -7,7 +7,6 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
-. (Join-Path $PSScriptRoot 'windows/powershell-runtime.ps1')
 . (Join-Path $PSScriptRoot 'windows/setup-build-identity.ps1')
 $identity = Get-CooperSetupIdentity -Version $Version -InternalBuild $InternalBuild
 $Version = $identity.Version
@@ -23,7 +22,6 @@ $launcher = Join-Path $repo 'apps/cli/launcher/target/release/cooper.exe'
 $payload = Join-Path $repo 'dist/cooper.exe'
 $output = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $repo 'dist/native-setup' }
 $outputFile = Join-Path $output "CooperSetup-$Version-windows-x64.exe"
-$runtimeStage = Join-Path $repo ('dist/powershell-stage-' + [guid]::NewGuid().ToString('N'))
 $savedBuildVersion = $env:COOPER_BUILD_VERSION
 $savedLauncherVersion = $env:COOPER_LAUNCHER_BUILD_VERSION
 $savedLauncherChannel = $env:COOPER_LAUNCHER_BUILD_CHANNEL
@@ -74,9 +72,8 @@ Set-CooperUserPath -Action $env:COOPER_SETUP_PATH_ACTION -Bin $env:COOPER_SETUP_
 '@
     $encodedPathScript = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($pathScript))
     New-Item -ItemType Directory -Path $output -Force | Out-Null
-    Expand-CooperPowerShell -Destination $runtimeStage -Cache (Join-Path $repo 'dist/tools')
     & $InnoCompiler /Qp "/DCooperVersion=$Version" "/DCooperInternal=$($identity.InnoInternal)" "/DLauncherPath=$launcher" "/DPayloadPath=$payload" `
-        "/DPowerShellDir=$runtimeStage" "/DSetupOutputDir=$output" "/DPathScript=$encodedPathScript" 'scripts/windows/cooper-setup.iss' | Out-Host
+        "/DSetupOutputDir=$output" "/DPathScript=$encodedPathScript" 'scripts/windows/cooper-setup.iss' | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Inno Setup could not create CooperSetup.' }
     Get-Item -LiteralPath $outputFile
 } finally {
@@ -91,11 +88,4 @@ Set-CooperUserPath -Action $env:COOPER_SETUP_PATH_ACTION -Bin $env:COOPER_SETUP_
     }
     Pop-Location
     $buildLock.Dispose()
-    if (Test-Path -LiteralPath $runtimeStage) {
-        $resolvedStage = (Resolve-Path -LiteralPath $runtimeStage).Path
-        if ((Split-Path -Parent $resolvedStage) -eq (Resolve-Path -LiteralPath (Join-Path $repo 'dist')).Path -and
-            (Split-Path -Leaf $resolvedStage) -like 'powershell-stage-*') {
-            Remove-Item -LiteralPath $resolvedStage -Recurse -Force
-        }
-    }
 }
