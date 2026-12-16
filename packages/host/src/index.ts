@@ -5,4 +5,3 @@ export * from "./provider.js";
 export * from "./mcp.js";
 export * from "./system-prompt.js";
 export * from "./model-transition.js";
-export * from "./windows-shell.js";

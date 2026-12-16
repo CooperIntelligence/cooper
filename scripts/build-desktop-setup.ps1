@@ -7,7 +7,6 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
-. (Join-Path $PSScriptRoot 'windows/powershell-runtime.ps1')
 . (Join-Path $PSScriptRoot 'windows/setup-build-identity.ps1')
 $identity = Get-CooperSetupIdentity -Version $Version -InternalBuild $InternalBuild
 $Version = $identity.Version
@@ -77,7 +76,6 @@ try {
     foreach ($bundle in $bundles) {
         Copy-Item -LiteralPath (Join-Path $desktop "dist/$bundle") -Destination $appDist -Recurse
     }
-    Expand-CooperPowerShell -Destination (Join-Path $resources 'powershell') -Cache (Join-Path $repo 'dist/tools')
 
     & $InnoCompiler /Qp "/DCooperVersion=$Version" "/DCooperInternal=$($identity.InnoInternal)" "/DStageDir=$stage" "/DSetupOutputDir=$output" `
         'scripts/windows/cooper-desktop-setup.iss' | Out-Host

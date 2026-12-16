@@ -26,12 +26,8 @@ const FIELDS: readonly Field[] = [
   { name: "context.summaryModel" },
 ];
 
-function editableFields(allowShell: boolean): readonly Field[] {
-  return allowShell ? FIELDS : FIELDS.filter((field) => field.kind !== "shell");
-}
-
-export function configFieldIndex(name: string, allowShell = true): number {
-  return name === "" ? 0 : editableFields(allowShell).findIndex((field) => field.name.toLowerCase() === name.toLowerCase());
+export function configFieldIndex(name: string): number {
+  return name === "" ? 0 : FIELDS.findIndex((field) => field.name.toLowerCase() === name.toLowerCase());
 }
 
 function section(values: Values, name: string): Values {
@@ -78,18 +74,17 @@ function editField(values: Values, field: Field, input: string): Values {
   return next;
 }
 
-export function ConfigEditor({ initial, initialIndex, onSave, onCancel, allowShell = true }: {
+export function ConfigEditor({ initial, initialIndex, onSave, onCancel }: {
   initial: Values;
   initialIndex: number;
   onSave: (values: Values) => void;
   onCancel: () => void;
-  allowShell?: boolean;
 }) {
   const [draft, setDraft] = useState(initial);
   const [index, setIndex] = useState(initialIndex);
   const [editing, setEditing] = useState(false);
   const [input, setInput] = useState("");
-  const fields = editableFields(allowShell);
+  const fields = FIELDS;
   const field = fields[index]!;
 
   useInput((char, key) => {

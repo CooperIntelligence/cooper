@@ -164,7 +164,7 @@ export class IncompleteConfigError extends Error {
 }
 
 /** Resolve Cooper settings from the user configuration file. */
-type ConfigOptions = { home?: string; showReasoning?: boolean; windowsShell?: CommandShell };
+type ConfigOptions = { home?: string; showReasoning?: boolean };
 
 export function loadConfig(options: ConfigOptions = {}): Config {
   return resolveConfig(loadSettings(options), options);
@@ -200,12 +200,9 @@ export function resolveConfig(
   const webSearch: WebSearchConfig = searchSettings === undefined
     ? {}
     : webSearchApiKey ? { apiKey: webSearchApiKey } : false;
-  const searchWarnings = searchSettings && !webSearchApiKey
+  const settingsWarnings = searchSettings && !webSearchApiKey
     ? [...warnings, `Web search is disabled. Set a valid Tavily API key in ${searchSettings.apiKeyEnv}.`]
     : warnings;
-  const settingsWarnings = options.windowsShell && settings?.shell
-    ? [...searchWarnings, "Windows uses the bundled PowerShell 7; the configured shell is ignored."]
-    : searchWarnings;
 
   const fallbackOutput = settings?.maxOutputTokens ?? (protocol === "anthropic-messages" ? DEFAULT_MAX_OUTPUT_TOKENS : undefined);
   const makeSelection = (
@@ -251,7 +248,7 @@ export function resolveConfig(
     contextWindowAssumed: assumed,
     showReasoning: options.showReasoning || (settings?.showReasoning ?? false),
     defaultMode: settings?.mode,
-    shell: options.windowsShell ?? resolveCommandShell(settings?.shell),
+    shell: resolveCommandShell(settings?.shell),
     permissions: settings?.permissions ?? [],
     reviewModel: settings?.reviewModel,
     webSearch,
@@ -262,7 +259,7 @@ export function resolveConfig(
       apiKey: "config",
       maxOutputTokens: source(settings?.maxOutputTokens),
       showReasoning: options.showReasoning ? "flag" : source(settings?.showReasoning),
-      shell: source(options.windowsShell ? undefined : settings?.shell),
+      shell: source(settings?.shell),
       "context.window": source(configuredWindow),
       "context.reserveOutputTokens": source(context?.reserveOutputTokens),
       "context.compact": source(context?.compact),

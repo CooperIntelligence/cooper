@@ -258,11 +258,6 @@ jobs:
           ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
           if (-not $iscc) { throw 'ISCC.exe was not found after installing Inno Setup 7.' }
           "ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      - name: Cache the bundled PowerShell runtime
-        uses: actions/cache@v4
-        with:
-          path: dist/tools
-          key: cooper-powershell-7.7.0
       - name: Build CLI and Desktop installers
         shell: pwsh
         run: |
