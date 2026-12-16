@@ -1,16 +1,16 @@
 # Agent Note: 运行观测数据的持久化与成本口径
 
-Status: proposed
+Status: implemented
 
 ## Problem
 
-一次 run 的 token 用量、缓存命中、时延、工具与审批计数，是 Cooper 能直接观测到的全部事实。今天这些事实只活在 `RunMetricsCollector` 的内存里：headless 仅在显式传 `--metrics-out` 时才创建 `MetricsLedger`，TUI 的 `/metrics` 只读 `lastMetrics.current`，进程退出后一切消失。交互式使用因此没有可回看的成本与行为数据，也无法把它和 session 关联起来。现有账本契约见 [run-metrics.md](../../../../docs/run-metrics.md)。
+一次 run 的 token 用量、缓存命中、时延、工具与审批计数，是 Cooper 能直接观测到的全部事实。在本决策落地前，这些事实只活在 `RunMetricsCollector` 的内存里：headless 仅在显式传 `--metrics-out` 时才创建 `MetricsLedger`，TUI 的 `/metrics` 只读 `lastMetrics.current`，进程退出后一切消失。交互式使用因此没有可回看的成本与行为数据，也无法把它和 session 关联起来。现有账本契约见 [run-metrics.md](../../../../docs/run-metrics.md)。
 
 金额是另一个问题。模型单价由服务方、转售网关或自定义平台决定，单位可能是 USD、credits，或者根本不公开；同一个模型在不同端点也可能不同价。Cooper 按价格表计算，只会得到一个看起来精确、实际不可维护的数字，而且它无法覆盖用户真正在用的自定义平台。
 
 考试机需要登记 run 数据，但考试机可以跟着本仓库改动。它需要的是稳定的接口或可预期的行为，不需要 Cooper 为它改变运行时形状。Cooper 应该先把自己能确定的事实保存好，再由消费方解释。
 
-## Proposal
+## Decision
 
 ### 1. 只记录观测，不推导价格
 
@@ -31,51 +31,41 @@ Cooper 的持久单位是 session。默认 sink 放在 session 的同级目录�
 ```text
 ~/.cooper/projects/<workspace-key>/
   sessions/<session-id>.jsonl     # 对话与恢复语义，不变
-  metrics/<session-id>.jsonl      # 新增：该 session 的 run 账本
+  metrics/<session-id>.jsonl      # 该 session 的 run 账本
 ```
 
 - **格式不变**：直接复用 `--metrics-out` 的 JSONL 与记录序列（`run.started` … `run.finished`），同一个 `RUN_METRICS_SCHEMA_VERSION`。不定义第二套“会话内摘要”schema。
-- **写入方式**：v2 session 的 run 创建 `RunMetricsCollector` 时，同时打开这个 append-only 文件；`emit` 把同一条记录写给默认 sink，以及可选的 `--metrics-out`。默认 sink 以 append 打开；`--metrics-out` 保持现有的一次性文件语义（truncate），两者不一致时以显式路径为准。
-- **读取方式**：`/metrics` 优先用当前进程的内存 summary；没有时读该 session 的账本，显示最后一条 `run.finished`，并标注“来自磁盘：本 session 最近一次 run”。
-- **共享同一把写入权**：账本由持有 session 的进程写。v2 session 已经要求独占写入者，所以不需要为账本再引入一把跨进程锁。`--no-session` 没有 session，也就没有默认 sink。
+- **写入方式**：`sessionMetricsFile()`（`packages/core/src/session.ts`）从 session 路径推导账本路径。v2（durable）session 的 run 在创建 `RunMetricsCollector` 时同时以 append 打开这个文件；`emit` 把同一条记录写给默认 sink，以及可选的 `--metrics-out`。默认 sink 以 `a` 打开；`--metrics-out` 保持一次性文件语义（truncate）。headless 里若 `--metrics-out` 恰好指向默认 sink 路径，只开一次，以显式路径语义为准，避免自我截断。
+- **读取方式**：`/metrics` 优先用当前进程的内存 summary；没有时读该 session 的账本（`readLastRunSummary()`），显示最后一条 `run.finished`，并标注 “From disk: last run of this session”。被强杀的 run 可能没有终态记录；读取端不补终态。
+- **共享同一把写入权**：账本由持有 session 的进程写。v2 session 已经要求独占写入者，所以不需要为账本再引入一把跨进程锁。`--no-session`、v1 session 没有默认 sink。
 
-放在 `metrics/` 而不是 `sessions/`，是因为 `listSessions()`（[session.ts](../../../../packages/core/src/session.ts)）会把 `sessions/` 下所有 `.jsonl` 当成 session；账本不是对话，不应出现在会话列表里。
+放在 `metrics/` 而不是 `sessions/`，是因为 `listSessions()` 会把 `sessions/` 下所有 `.jsonl` 当成 session；账本不是对话，不应出现在会话列表里。
 
-Desktop 目前没有 `RunMetricsCollector`，不在这条决策里顺便新增；它将来接入时复用同一路径约定，不另起一套存储。
+Desktop 目前没有 `RunMetricsCollector`，不在这条决策里；它将来接入时复用同一路径约定，不另起一套存储。
 
 ### 3. 导出仍是显式接口
 
-`--metrics-out <file>` 保持现状：只有显式传参才写完整 JSONL，语义、字段、`schemaVersion` 都不变。它现在是默认 sink 之外的一个额外路径，而不是唯一的持久化。
+`--metrics-out <file>` 语义、字段、`schemaVersion` 都不变。它现在是默认 sink 之外的一个额外路径，而不是唯一的持久化。
 
-`--output-format json` / `stream-json` 也不变。如果 `--metrics-out` 恰好指向默认 sink 的路径，只写一次，避免自我截断。
+`--output-format json` / `stream-json` 不变。不新增 `runs.jsonl`、不新增全局 metrics 目录、不新增后台守护进程。`--no-session` 的 run 仍然只有内存和显式导出；这是有意的，不是遗漏。
 
-不新增 `runs.jsonl`、不新增全局 metrics 目录、不新增后台守护进程。`--no-session` 的 run 仍然只有内存和显式导出；这是有意的，不是遗漏。
+### 4. 成本只做透传
 
-### 4. 成本只做透传（待确认字段）
-
-在 provider 边界增加一个可选观测：
+在 provider 边界增加可选观测 `ProviderCost`（`packages/core/src/provider/types.ts`）：
 
 ```ts
 export type ProviderCost = {
   amount: number;
   /** provider 自己声明的单位；字段没写就是 null。 */
   unit: string | null;
-  /** 线上来源，例如 "usage.cost" 或 "header:x-litellm-response-cost"。 */
+  /** 线上来源，例如 "usage.cost"。 */
   source: string;
 };
 ```
 
-`ProviderEvent.done` 可以携带 `cost?: ProviderCost`；`request.completed`、`reviewer.completed`、`context.compacted` 的明细里可以携带同一个对象。`run.finished` **不**生成跨请求的金额合计；如果消费方要合计，只能对单位相同、且每个请求都有报告的值求和，并显式标注 `partial`。
+`ProviderEvent.done` 携带 `cost?: ProviderCost`；`request.completed`、`reviewer.completed`、`context.compacted` 的明细携带同一个对象。第一版只读 OpenAI 兼容适配器响应体里的 `usage.cost`；不为拿成本修改请求参数，也不为响应头改造适配器。`run.finished` **不**生成跨请求的金额合计；消费方要合计，只能对单位相同、且每个请求都有报告的值求和，并显式标注 `partial`。
 
-`/metrics` 的人读输出只在“单位唯一且所有模型调用都报告了成本”时显示合计，否则显示“provider 在 N/M 次调用中报告了成本（单位 X）”，避免把不完整的数据伪装成总价。
-
-已确认的现状（2026-12）：
-
-- OpenRouter 的 usage 里有 `cost`（单位 credits），并带 `cost_details`、`is_byok`；完整 usage 是否总随响应返回、是否还需要 `usage.include`，以实际端点为准（[Usage Accounting](https://openrouter.ai/docs/cookbook/administration/usage-accounting)）。
-- LiteLLM 在响应头里给 `x-litellm-response-cost`（USD）；有报告称流式请求不返回该头，需要确认，而且我们的适配器目前不读响应头（[Response Headers](https://docs.litellm.ai/docs/proxy/response_headers)）。
-- Anthropic、OpenAI 的标准 usage 不包含金额。
-
-因此第一版只读取适配器本来就能看到的响应体；不为拿成本而修改请求参数，也不为响应头改造所有适配器。头部来源和自定义平台留到确认真实 payload 后再接。
+`/metrics` 的人读输出只在“单位唯一且所有模型调用都报告了成本”时显示合计，否则显示 `provider reported on N/M calls (unit: …)`，避免把不完整的数据伪装成总价。
 
 ### 5. 考试机不进入运行时
 
@@ -92,7 +82,7 @@ export type ProviderCost = {
 
 - **session 不变**：不新增 session 记录类型、不改 `run-end`、不动 checkpoint。旧 session 原样加载；旧版本的 Cooper 根本不看 `metrics/`，也不会因此把新 session 标成 damaged。
 - **隐私**：账本不含提示词、回答、工具输入输出、文件内容、密钥、审批 grant；审批只留结果计数。`workspace` 绝对路径已经存在于账本，沿用原有边界。
-- **默认 sink 失败**：只报告一次并停用该 sink，不把已经成功的 run 改成 failed，也不静默吞掉。`--metrics-out` 打开失败仍按现有契约以退出码 1 结束。
+- **默认 sink 失败**：只报告一次并停用该 sink，不把已经成功的 run 改成 failed，也不静默吞掉。`--metrics-out` 打开失败仍以退出码 1 结束。
 - **部分写入**：进程被强杀时账本可能停在最后一条已写记录，没有 `run.finished`；消费方必须把缺失终态当成不完整 run，不能当成成功。
 - **`--no-session`**：没有默认落点，保持现状。
 - **v1 session**：不创建账本；不迁移。
@@ -102,13 +92,6 @@ export type ProviderCost = {
 - 账本与 session 同生共死是目标，但当前没有“删除 session”的命令；如果以后新增，必须同时删除 `metrics/<session-id>.jsonl`，否则会留下孤儿。
 - 复制、备份、分享单个 `.jsonl` 会话文件时，账本不会自动跟随。这是有意的取舍：metrics 是辅助观测，不是对话的一部分；需要完整数据的场景用 `--metrics-out` 或显式打包 `metrics/`。
 - 保留期与体积：按 session 自然分片，一个 session 的账本随其 run 数增长。暂不自动轮转；如果实测不可接受，再引入按 session 的保留策略。
-
-## 待确认
-
-1. OpenRouter 的 `usage.cost` 在流式最终 chunk 里是否总是存在，单位 credits 是否稳定；是否需要记录 `cost_details` / `is_byok`。
-2. LiteLLM 的响应头在流式下是否可用；如果不可以，是否有 body 字段，或是否要求使用方走非流式。
-3. 其他自定义平台（OneAPI、New API、内部网关）的字段与单位。
-4. 是否需要在 `requestDetails` 之外保留 provider 的原始 usage 对象（可能帮助发现未知字段），还是只记录已确认字段。
 
 ## Alternatives considered
 
@@ -180,22 +163,23 @@ export type ProviderCost = {
 
 **为什么没选**：考试机已经愿意跟着仓库改；Cooper 提供通用导出和文档化行为，转换留在考试机。
 
-**何时翻案**：如果出现正式的、多方的外部契约，再定义版本化的公共 API，而不是把内部形状直接暴露。
+**何时翻案**：如果出现正式的、多方的外部契约，先定义版本化的公共 API，而不是把内部形状直接暴露。
 
-## Acceptance criteria
+## Consequences
 
-- 在有 v2 session 的 TUI run 结束后，`metrics/<session-id>.jsonl` 存在，最后一条是 `run.finished`；不传 `--metrics-out` 也有。
+**买到了**：
+
+- 有 v2 session 的 TUI / headless run 结束后，`metrics/<session-id>.jsonl` 存在，最后一条是 `run.finished`；不传 `--metrics-out` 也有。
 - 重启并 resume 该 session 后，`/metrics` 能显示最近一次 run 的 tokens、时延与计数，并标注来源是磁盘。
-- 同一次 run 的默认账本与显式 `--metrics-out` 文件内容一致（可用测试固定）。
-- `listSessions()` 不会把 `metrics/<session-id>.jsonl` 当成 session。
+- 同一次 run 的默认账本与显式 `--metrics-out` 文件内容一致（`headless.test.ts` 固定）。
+- `listSessions()` 不会把 `metrics/<session-id>.jsonl` 当成 session（`session.test.ts`）。
 - session 文件格式不变；旧 session 加载不变；旧版本 Cooper 不会因为账本把新 session 标成 damaged。
-- 账本与导出都不含提示词、回答、工具输入输出、密钥、grant；隐私测试覆盖。
+- 账本与导出都不含提示词、回答、工具输入输出、密钥、grant。
 - `--no-session` 不产生账本；`/metrics` 仍然是内存态。
 - 默认 sink 写失败只告警，不改变 run 结果；`--metrics-out` 失败仍退出 1。
 - 不为成本修改 provider 请求；没有返回成本时字段缺失；OpenRouter 类 fixture 只记录 `amount` / `unit` / `source`，不求和。
-- `npm run typecheck` 与 `npm test` 通过。
 
-## Risks
+**付出了**：
 
 - **两个文件的生命周期**：session 与账本可能不一致，尤其是手动删除、复制、备份。当前没有删除命令，但未来必须有成对清理；否则会留下孤儿文件。
 - **默认 sink 的写入失败**：磁盘满、权限、并发删除都可能发生。失败只告警意味着用户可能不知道数据没落盘；需要在 `/status` 或一次性的 stderr 提示里明确说明，而不是只写一行日志。
@@ -203,3 +187,19 @@ export type ProviderCost = {
 - **部分写入**：强杀会留下没有 `run.finished` 的账本；`/metrics` 和考试机都必须把它当成不完整 run，不能补 0 或猜一个终态。
 - **成本字段的虚假确定性**：`cost` 可能是 credits、USD 或未知单位，且只覆盖部分请求。任何合计都可能误导；透传 + 来源/单位 + partial 标注是底线。
 - **本方案可能错**：它把账本放在 session 旁边，优先级是“不碰对话与恢复”。如果未来需要跨 session 分析、`--no-session` 也要持久化、或考试机要求稳定 API，这个分层需要重做；届时优先考虑离线 ETL 或专用存储，而不是把更多职责塞进 session。
+
+## Deferred
+
+- OpenRouter 的 `usage.cost` 在流式最终 chunk 里是否总是存在，单位 credits 是否稳定；是否需要记录 `cost_details` / `is_byok`。
+- LiteLLM 的响应头 `x-litellm-response-cost` 在流式下是否可用；当前适配器不读响应头。
+- 其他自定义平台（OneAPI、New API、内部网关）的字段与单位。
+- 是否需要在 `requestDetails` 之外保留 provider 的原始 usage 对象（可能帮助发现未知字段），还是只记录已确认字段。
+
+## Testing
+
+- `packages/core/test/metrics.test.ts`：cost 进入 `request.completed` / `reviewer.completed` / `context.compacted` 与 summary；缺失时不伪造。
+- `packages/core/test/openai-compatible.test.ts`：响应体 `usage.cost` 规范化为 `ProviderCost`。
+- `apps/cli/test/metrics-ledger.test.ts`：append/truncate 语义与 `readLastRunSummary`。
+- `apps/cli/test/headless.test.ts`：默认 sink 与 `--metrics-out` 的组合、写失败不改 run 结果。
+- `apps/cli/test/commands.test.ts`：`/metrics` 合计 vs 覆盖率展示。
+- `packages/core/test/session.test.ts`：`sessionMetricsFile()` 路径推导。
