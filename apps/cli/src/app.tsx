@@ -12,6 +12,7 @@ import {
   createAutoReviewer,
   contextInputBudget,
   estimateContextTokens,
+  isDurableSessionVersion,
   jobScope,
   listSessions,
   loadPermissionRules,
@@ -788,7 +789,7 @@ export function App({
     let writer: SessionWriter | null = null;
     if (sessionsEnabled) {
       try {
-        writer = SessionWriter.create({ cwd: root, model: next.config.model });
+        writer = SessionWriter.create({ cwd: root, model: next.config.model, version: 3 });
         saveModelSelection(writer, next.config, [], []);
       } catch (error) {
         notice(
@@ -878,7 +879,7 @@ export function App({
     let compacted: boolean;
     const modeMessage = permissionModeNotice(modeState);
     try {
-      if (loaded.header.version === 2) {
+      if (isDurableSessionVersion(loaded.header.version)) {
         writer = SessionWriter.from(loaded, { writeV2: true });
         loaded = reloadReadySession(writer);
       }
@@ -1085,7 +1086,7 @@ export function App({
         // No run in this process yet: fall back to the session's on-disk
         // ledger so a resumed session can still show its last run.
         const ledgerFile =
-          sessionWriter !== null && sessionWriter.header.version === 2
+          sessionWriter !== null && isDurableSessionVersion(sessionWriter.header.version)
             ? sessionMetricsFile(sessionWriter.file)
             : null;
         const fromDisk = ledgerFile !== null ? readLastRunSummary(ledgerFile) : null;
@@ -1229,7 +1230,8 @@ export function App({
 
     const text = value.trim();
     if (!text || busyRef.current) return;
-    const durable = sessionWriter?.header.version === 2;
+    const durable = sessionWriter !== null && sessionWriter !== undefined &&
+      isDurableSessionVersion(sessionWriter.header.version);
     if (durable) {
       try {
         if (!sessionWriter!.hasWriteAccess) throw new Error("Recover the last turn in Cooper Desktop, then use /resume.");
@@ -1449,7 +1451,11 @@ export function App({
         model: config.model,
         tools,
         messages: history.current,
-        context: { root, jobs: jobScope(jobsRef.current, jobOwnerRef.current) },
+        context: {
+          root,
+          jobs: jobScope(jobsRef.current, jobOwnerRef.current),
+          imageInput: config.modelSelection?.imageInput === true,
+        },
         mode: modeRef.current,
         rules: permissionRules.current,
         grants: grants.current,

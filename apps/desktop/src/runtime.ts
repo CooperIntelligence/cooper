@@ -4,7 +4,7 @@ import { stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
   JobService, SessionGrants, SessionWriter, createRunCommandTool, createAutoReviewer, createSkillTool, diffText, discoverSkills,
-  hasSessionLocks, isRuntimeNotice, jobScope, latestRuntimeNotice, listSessions, loadPermissionRules, loadProjectInstructions, loadSession, newSessionId, permissionModeNotice,
+  hasSessionLocks, isDurableSessionVersion, isRuntimeNotice, jobScope, latestRuntimeNotice, listSessions, loadPermissionRules, loadProjectInstructions, loadSession, newSessionId, permissionModeNotice,
   resumeSession, runAgent, sessionWriterBusy, sessionsDir, workspaceKey,
   type ApprovalOutcome, type ApprovalRequest, type LoadedSession, type Message,
   type ModeName, type Provider, type RunPhase, type SkillCatalog, type StopCause, type Tool, type ToolCall,
@@ -218,7 +218,7 @@ export class DesktopRuntime {
     });
     const notice = permissionModeNotice(mode);
     const messages: Message[] = [{ role: "system", content: system }, ...(saved?.messages ?? [])];
-    if (saved?.header.version !== 2 || latestRuntimeNotice(messages)?.content !== notice.content) messages.push(notice);
+    if (!saved || !isDurableSessionVersion(saved.header.version) || latestRuntimeNotice(messages)?.content !== notice.content) messages.push(notice);
     const provider = createProvider(config);
     const preserveFittingHistory = needsResumeBudgetCheck(config, saved?.modelSelection);
     if (saved && preserveFittingHistory) {
@@ -350,7 +350,7 @@ export class DesktopRuntime {
   async continueTurn(turnId: string, confirmReview = false): Promise<DesktopState> {
     this.requireIdle();
     const { workspace, chat } = this.current();
-    if (chat.saved?.header.version !== 2) throw new Error("This conversation does not support continuation.");
+    if (chat.saved === undefined || !isDurableSessionVersion(chat.saved.header.version)) throw new Error("This conversation does not support continuation.");
     return this.start(async (signal) => {
       const writer = SessionWriter.from(chat.saved!, { writeV2: true });
       try {
@@ -392,8 +392,8 @@ export class DesktopRuntime {
     const key = this.draftKey(workspace, chat);
     const previous = this.drafts.read(key);
     if (previous.pending) throw new Error("Check the pending draft before sending again.");
-    const version = chat.saved?.header.version ?? chat.writer?.header.version ?? (this.useV2 ? 2 : 1);
-    const submission = version === 2
+    const version = chat.saved?.header.version ?? chat.writer?.header.version ?? (this.useV2 ? 3 : 1);
+    const submission = isDurableSessionVersion(version)
       ? (previous.text === draftText && previous.submission) || { sessionId: chat.sessionId ?? newSessionId(), requestId: randomUUID() }
       : undefined;
     const draft: Draft = { text: draftText, pending: true, ...(submission ? { submission } : {}) };
@@ -406,7 +406,7 @@ export class DesktopRuntime {
       writer = chat.writer ?? (linked
         ? SessionWriter.from(linked, { writeV2: true })
         : SessionWriter.create({ cwd: workspace.root, model: chat.config.model, home: this.home,
-          id: submission?.sessionId, version: submission ? 2 : 1 }));
+          id: submission?.sessionId, version: 3 }));
       if (!submission) chat.writer = writer;
       if (submission) {
         const current = loadSession(writer.file);
@@ -455,7 +455,7 @@ export class DesktopRuntime {
       }
       throw error;
     } finally {
-      if (writer?.header.version === 2) writer.close();
+      if (writer !== undefined && isDurableSessionVersion(writer.header.version)) writer.close();
     }
   }
 
@@ -506,7 +506,11 @@ export class DesktopRuntime {
       for await (const event of runAgent({
         provider: chat.provider, model: chat.config.model, tools: workspace.tools,
         messages: chat.messages,
-        context: { root: workspace.root, jobs: jobScope(this.jobs, chat.jobOwner) },
+        context: {
+          root: workspace.root,
+          jobs: jobScope(this.jobs, chat.jobOwner),
+          imageInput: chat.config.modelSelection?.imageInput === true,
+        },
         mode: chat.mode,
         rules: permissionRules.rules,
         grants: chat.grants,

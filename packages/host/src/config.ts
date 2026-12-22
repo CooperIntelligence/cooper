@@ -134,7 +134,7 @@ export function modelSelectionChanged(saved: ModelSelection | undefined, config:
   return saved !== undefined && next !== undefined && (
     saved.model !== next.model || saved.reasoningEffort !== next.reasoningEffort ||
     saved.contextWindow !== next.contextWindow || saved.maxOutputTokens !== next.maxOutputTokens ||
-    saved.inputLimit !== next.inputLimit
+    saved.inputLimit !== next.inputLimit || saved.imageInput !== next.imageInput
   );
 }
 
@@ -208,8 +208,10 @@ export function resolveConfig(
   const makeSelection = (
     tier: ModelTier | null, id: string, contextWindow: number,
     maxOutputTokens: number | undefined, reasoningEffort?: ModelSelection["reasoningEffort"],
+    imageInput?: boolean,
   ): ModelSelection => ({
     tier, model: id, contextWindow, maxOutputTokens, reasoningEffort,
+    ...(imageInput === undefined ? {} : { imageInput }),
     inputLimit: contextInputLimit(resolveContextConfig({
       window: contextWindow, reserveOutputTokens: context?.reserveOutputTokens,
       maxOutputTokens,
@@ -223,7 +225,8 @@ export function resolveConfig(
     const resolved = explicitWindow === undefined
       ? resolveContextWindow(entry.model) : { window: explicitWindow, assumed: false };
     const entrySelection = makeSelection(tier, entry.model, resolved.window,
-      entry.maxOutputTokens ?? fallbackOutput, entry.reasoningEffort);
+      entry.maxOutputTokens ?? fallbackOutput, entry.reasoningEffort,
+      entry.imageInput ?? settings?.imageInput);
     const field = `modelTiers.${tier}`;
     validateWindow(entrySelection, `${field}.contextWindow`);
     validateModelRequest(protocol, baseURL, entry.model, entry.reasoningEffort, field);
@@ -232,7 +235,7 @@ export function resolveConfig(
       windowSource: source(explicitWindow), outputSource: source(entry.maxOutputTokens ?? settings?.maxOutputTokens),
     };
   }
-  const fallback = makeSelection(null, model, window, fallbackOutput);
+  const fallback = makeSelection(null, model, window, fallbackOutput, undefined, settings?.imageInput);
   return selectModelTier({
     protocol,
     model,

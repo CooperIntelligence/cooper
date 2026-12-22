@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { JobOwnerScope } from "../jobs.js";
 import type { ToolAction } from "../permission/action.js";
-import type { ToolSpec } from "../types.js";
+import type { ImageBlock, ToolSpec } from "../types.js";
 
 /** What a tool is capable of; a backstop, not the permission decision. */
 export type ToolCapability = "read" | "write" | "execute" | "network";
@@ -24,10 +24,19 @@ export type ToolContext = {
    * current conversation; tools never derive ownership from model input.
    */
   jobs?: JobOwnerScope;
+  /**
+   * Whether the current model route accepts image input. Tools that return
+   * images must fall back to a deterministic text result when false.
+   */
+  imageInput?: boolean;
+  /** Overrides the Cooper home anchor for the attachment store; tests isolate it. */
+  attachmentHome?: string;
 };
 
 export type ToolResult = {
   content: string;
+  /** Image blocks shown to the model after the text, when the route allows it. */
+  images?: ImageBlock[];
   isError?: boolean;
 };
 

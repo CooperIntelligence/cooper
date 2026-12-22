@@ -21,5 +21,7 @@ export const modelSelectionSchema = z.object({
   contextWindow: z.number().int().positive(),
   maxOutputTokens: z.number().int().positive().optional(),
   inputLimit: z.number().int().nonnegative(),
+  /** Whether the model accepts image input; omitted means text-only. */
+  imageInput: z.boolean().optional(),
 });
 export type ModelSelection = z.infer<typeof modelSelectionSchema>;

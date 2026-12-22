@@ -4,6 +4,7 @@ import { gitTool } from "./tools/git.js";
 import { createRunCommandTool, runCommandTool, type CommandShell } from "./tools/shell.js";
 import { jobTools } from "./tools/job.js";
 import { webFetchTool } from "./tools/web-fetch.js";
+import { viewImageTool } from "./tools/image.js";
 
 export * from "./types.js";
 export * from "./agent.js";
@@ -30,6 +31,8 @@ export * from "./provider/anthropic.js";
 export * from "./tools/tool.js";
 export * from "./tools/paths.js";
 export * from "./tools/fs.js";
+export * from "./tools/image.js";
+export * from "./attachments.js";
 export * from "./tools/git.js";
 export * from "./tools/shell.js";
 export * from "./tools/job.js";
@@ -55,8 +58,8 @@ export * from "./mcp/client.js";
 export * from "./diff.js";
 
 /** Tools available without optional service credentials. */
-export const allTools: Tool[] = [...fileTools, gitTool, runCommandTool, ...jobTools, webFetchTool];
+export const allTools: Tool[] = [...fileTools, viewImageTool, gitTool, runCommandTool, ...jobTools, webFetchTool];
 
 export function createBuiltinTools(shell: CommandShell): Tool[] {
-  return [...fileTools, gitTool, createRunCommandTool(shell), ...jobTools, webFetchTool];
+  return [...fileTools, viewImageTool, gitTool, createRunCommandTool(shell), ...jobTools, webFetchTool];
 }

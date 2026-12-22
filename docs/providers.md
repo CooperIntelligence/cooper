@@ -31,6 +31,19 @@
 - Messages 把连续的工具结果合并成一条含多个 `tool_use` 的消息；`stop_reason` 不是 `tool_use` 却带工具调用、参数 JSON 不完整或 id 重复时抛错。被 `max_tokens` 或窗口截断的响应**不生成续传**——半截的 thinking 不能进下一次请求。
 - Chat Completions 与 Responses 关闭了 SDK 重试（`maxRetries: 0`），请求级重试策略由上层掌控；Messages 未显式设置，沿用 SDK 默认。
 
+## 工具结果图片
+
+工具消息的图片是 `Message.images` 里的附件引用（`ImageBlock`），消息与会话里不含 base64。适配器在构造请求时通过 [`attachments.ts`](../packages/core/src/attachments.ts) 按引用读取并复核 master 字节：
+
+- **Messages**：`tool_result` 的 `content` 变成文本块 + `image` base64 块（`media_type` 取引用记录的媒体类型）。
+- **Responses**：`function_call_output.output` 变成 `input_text` + `input_image`（data URL）数组。
+- **Chat Completions**：协议只允许 `role: "tool"` 装文本 part（`ChatCompletionToolMessageParam.content` 只接受字符串或 text part），图片以确定性占位行（`[image: 名称 类型 宽×高] — not sent: …`）附在文本后；在工具结果后追加合成的 user 图片消息是候选路径，见 [提案](../.agents/notes/proposed/feature/2026-12-22-chat-tool-result-images.md)。
+- `estimateInputTokens()` 以不含图片数据的请求形状估算（图片 token 由 [估算](context-and-sessions.md)按文件头宽高计入），不会把 base64 长度当 token。
+
+模型路由的图片输入能力来自配置：`imageInput: true` 写在顶层或 `modelTiers.<tier>`，随 `ModelSelection.imageInput` 传到各表面；省略或未知按仅文本处理。仅文本路由上工具返回文字说明而不是图片块，历史里的图片由适配器保持原引用、由宿主在工具结果处给出“未发送”状态。
+
+相关测试：[图片附件与工具图片](../packages/core/test/images.test.ts)。
+
 ## 展示与协议续传
 
 `reasoning-delta` 只用于当轮展示，生命周期随终端输出结束；`Message.continuation` 才是下次请求必须重放的原始协议数据。[`continuation.ts`](../packages/core/src/provider/continuation.ts) 定义它的身份与锚点：

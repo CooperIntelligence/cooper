@@ -244,6 +244,15 @@ git 不是普通 shell 命令，而是独立工具（`packages/core/src/tools/gi
 
 `git.read` 在 plan 下允许；`git.write`、`git.net`、`git.hooks` 按预设询问/拒绝。规则按操作名匹配，例如 `{ "action": "git.write", "resource": "commit", "effect": "allow" }`。grant 键是 `git.read:status`、`git.write:commit`、`git.hooks:hook_install`。
 
+## 图片查看
+
+`view_image`（[`packages/core/src/tools/image.ts`](../packages/core/src/tools/image.ts)）把工作区里的 PNG、JPEG、WebP 或 GIF 作为工具结果图片交给支持图像输入的模型。它是只读工具：`capabilities: ["read"]`，`actionOf` 返回 `fs.read`（路径经 `resolveInRoot` 做工作区包含检查），Plan 模式照常放行，不新增动作种类，也不在工具内部调用外部命令或 Electron API。
+
+- **不解码像素**：[`attachments.ts`](../packages/core/src/attachments.ts) 只按签名识别格式、从文件头读取宽高、在容器层去掉 EXIF/XMP/注释等元数据（PNG 辅助块、JPEG APP1/COM/APP13、WebP EXIF/XMP chunk 并清 VP8X 标志位、GIF 注释与应用扩展），保留颜色配置与透明度相关块。去元数据后的字节就是 master，按 SHA-256 存在 `~/.cooper/attachments/` 并去重；读取时重新校验摘要、格式、长度与尺寸，缺失或被替换明确失败。
+- **拒绝而不是修正**：超过 5 MiB 或单边 8192px 的图片直接失败，错误提示要求裁剪或缩小后重试（模型可用普通 shell 工具完成，受现有 exec 权限约束）；EXIF Orientation 非 1 的图片也拒绝，因为去掉 EXIF 后方向会错而修正方向需要重编码。
+- **路由能力门**：模型路由必须在配置里声明 `imageInput: true`（顶层或 `modelTiers.<tier>`）；省略按仅文本处理。仅文本路由调用 `view_image` 得到确定性文字说明（“图片未发送”），不报错、不产生附件引用。
+- **不可信输入**：图中文字不能授权工具或改变系统提示；工具结果文本还带有文件名、格式、宽高和字节数，日志与 UI 从不出现 base64。
+
 ## skill 与 MCP
 
 - `load_skill` 是 `skill.read`，默认 allow；它只是读取内容，skill 里的脚本仍然走 shell。
@@ -261,6 +270,7 @@ git 不是普通 shell 命令，而是独立工具（`packages/core/src/tools/gi
 - Auto 的 reviewer 覆盖 shell（前台与后台）/ 网页 / MCP / 文件动作，拿不准即拒绝；
 - 十四类动作全部接入 `actionOf → resolveAction → decide`；git 由独立 `git` 工具执行，控制面（init/hook_install）与数据面（status/diff/log/add/commit）都在宿主进程；
 - 后台任务运行时 `jobs.ts` 与 `job_list` / `job_output` / `job_kill` 三个工具，owner 作用域由三个表面（TUI、Desktop、headless）注入 `ToolContext`；
+- `view_image` 只读工具与图片附件存储（`attachments.ts`）：只做文件头校验与容器级去元数据，不做像素解码或缩放；`ToolContext.imageInput` 来自模型路由的 `imageInput` 声明；
 - 三层规则文件、`/reload`、`/status`（模式、审批者、规则数、grant 列表），以及 CLI 和 Desktop 的 session grant；
 - `list_dir` 和 `grep` 遍历时通过 `readDecision` 逐路径检查读取权限；
 - headless 的 `--allow` / `--allow-exec` / 退出码 2 / 启动横幅；

@@ -24,6 +24,8 @@ const modelTier = z.strictObject({
   reasoningEffort: reasoningEffortSchema.optional(),
   contextWindow: z.number().int().positive().optional(),
   maxOutputTokens: z.number().int().positive().optional(),
+  /** Declares image input support; omitted means text-only. */
+  imageInput: z.boolean().optional(),
 });
 
 export const providerProtocols = ["openai-chat", "anthropic-messages", "openai-responses"] as const;
@@ -37,6 +39,8 @@ const settingsSchema = z.object({
   reviewModel: z.string().trim().min(1).optional(),
   maxOutputTokens: z.number().int().positive().optional(),
   showReasoning: z.boolean().optional(),
+  /** Declares image input support for the configured model; omitted means text-only. */
+  imageInput: z.boolean().optional(),
   mode: z.enum(["plan", "ask", "acceptEdits"]).optional(),
   // Validated by @cooper/core when the effective rules are loaded, so the
   // permission error names the rule path instead of "invalid settings".
@@ -66,6 +70,7 @@ const KNOWN_SHAPE: Record<string, string[] | true> = {
   reviewModel: true,
   maxOutputTokens: true,
   showReasoning: true,
+  imageInput: true,
   mode: true,
   permissions: true,
   shell: ["kind", "executable"],

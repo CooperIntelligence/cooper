@@ -2,6 +2,7 @@ import {
   createBuiltinTools,
   createAutoReviewer,
   JobService,
+  isDurableSessionVersion,
   jobScope,
   loadPermissionRules,
   MODES,
@@ -244,7 +245,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
       return 1;
     }
   }
-  const durable = session?.header.version === 2;
+  const durable = session != null && isDurableSessionVersion(session.header.version);
   if (session) {
     const persist = durable ? persistRunRecord : warnSession;
     if (config.modelSelection) persist(session.appendModelSelection(config.modelSelection));
@@ -400,7 +401,11 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
       model: config.model,
       tools,
       messages,
-      context: { root, jobs: jobScope(jobs, jobOwner) },
+      context: {
+        root,
+        jobs: jobScope(jobs, jobOwner),
+        imageInput: config.modelSelection?.imageInput === true,
+      },
       mode,
       rules,
       resolveAsk: mode === "auto"

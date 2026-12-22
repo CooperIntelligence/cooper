@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { loadSession, type AgentEvent, type LoadedSession, type Message, type RunPhase, type SessionWriter, type ToolCall } from "@cooper/core";
+import { isDurableSessionVersion, loadSession, type AgentEvent, type LoadedSession, type Message, type RunPhase, type SessionWriter, type ToolCall } from "@cooper/core";
 
 export function requireReadySession(session: LoadedSession): void {
-  if (session.header.version !== 2) return;
+  if (!isDurableSessionVersion(session.header.version)) return;
   const submission = [...session.submissions.values()].at(-1);
   const latest = session.runs.findLast(({ turnId }) => turnId === submission?.turnId);
   if (session.damaged || session.needsReview || (submission && (latest?.end?.status !== "completed" || latest.reviewOnly))) {

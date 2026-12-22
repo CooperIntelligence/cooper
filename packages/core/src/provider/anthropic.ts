@@ -8,6 +8,7 @@ import type {
   ToolResultBlockParam,
 } from "@anthropic-ai/sdk/resources/messages";
 import type { Message, ToolCall, ToolSpec } from "../types.js";
+import { appendImagePlaceholders, readImageAttachment } from "../attachments.js";
 import { estimateTextTokens } from "../context/estimator.js";
 import { modelOptionsForRequest } from "./types.js";
 import type {
@@ -37,6 +38,8 @@ export type AnthropicProviderOptions = {
   allowLegacyThinking?: boolean;
   /** Injectable SDK client; the constructor builds one otherwise. */
   client?: Anthropic;
+  /** Overrides the Cooper home anchor for image attachments; tests isolate it. */
+  attachmentHome?: string;
 };
 
 const DEFAULT_MAX_TOKENS = 64_000;
@@ -186,6 +189,7 @@ export function toAnthropicMessages(
   messages: Message[],
   scope?: ThinkingScope,
   tools: ToolSpec[] = [],
+  attachmentOptions: { home?: string; includeImages?: boolean } = {},
 ): {
   system: string | undefined;
   messages: MessageParam[];
@@ -218,10 +222,32 @@ export function toAnthropicMessages(
     if (message.role === "system") continue;
 
     if (message.role === "tool") {
+      const images = message.images ?? [];
+      let content: ToolResultBlockParam["content"] = message.content;
+      if (images.length > 0 && attachmentOptions.includeImages === false) {
+        content = appendImagePlaceholders(message.content, images, "not sent: estimate only");
+      } else if (images.length > 0) {
+        const blocks: Exclude<ToolResultBlockParam["content"], string | undefined> = [];
+        if (message.content.length > 0) blocks.push({ type: "text", text: message.content });
+        for (const image of images) {
+          const bytes = readImageAttachment(image.ref, {
+            ...(attachmentOptions.home === undefined ? {} : { home: attachmentOptions.home }),
+          });
+          blocks.push({
+            type: "image",
+            source: {
+              type: "base64",
+              media_type: image.ref.mediaType,
+              data: bytes.toString("base64"),
+            },
+          });
+        }
+        content = blocks;
+      }
       toolResults.push({
         type: "tool_result",
         tool_use_id: message.toolCallId,
-        content: message.content,
+        content,
         ...(message.isError === true ? { is_error: true } : {}),
       });
       continue;
@@ -370,7 +396,7 @@ export class AnthropicProvider implements Provider {
     return 0;
   }
 
-  private wireInput(request: ChatRequest) {
+  private wireInput(request: ChatRequest, includeImages = true) {
     return toAnthropicMessages(
       request.messages,
       {
@@ -379,11 +405,15 @@ export class AnthropicProvider implements Provider {
         allowLegacy: this.allowLegacyThinking,
       },
       request.tools,
+      {
+        includeImages,
+        ...(this.options.attachmentHome === undefined ? {} : { home: this.options.attachmentHome }),
+      },
     );
   }
 
   estimateInputTokens(request: ChatRequest): number {
-    const { system, messages } = this.wireInput(request);
+    const { system, messages } = this.wireInput(request, false);
     return estimateTextTokens(JSON.stringify({ system, messages, tools: toAnthropicTools(request.tools) }));
   }
 

@@ -5,6 +5,7 @@ import type {
   ChatCompletionMessageParam,
 } from "openai/resources/chat/completions";
 import type { Message, ToolCall } from "../types.js";
+import { appendImagePlaceholders } from "../attachments.js";
 import { estimateTextTokens, estimateToolSpecTokens } from "../context/estimator.js";
 import { modelOptionsForRequest } from "./types.js";
 import type {
@@ -99,10 +100,16 @@ export function toOpenAIMessages(
         return result;
       }
       case "tool":
+        // Chat Completions tool messages accept text parts only; images get a
+        // deterministic placeholder instead of being dropped silently.
         return {
           role: "tool",
           tool_call_id: message.toolCallId,
-          content: message.content,
+          content: appendImagePlaceholders(
+            message.content,
+            message.images,
+            "not sent: this protocol cannot attach images to tool results",
+          ),
         };
     }
   });

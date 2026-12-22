@@ -103,10 +103,13 @@ export class JobService {
   }
 
   start(options: StartJobOptions): JobStartResult {
+    // Finished jobs stay addressable for later reads, but they must not lock
+    // the service out: at the cap, make room by evicting terminal records.
+    if (this.#jobs.size >= MAX_JOBS) this.#pruneTerminal(MAX_JOBS - 1);
     if (this.#jobs.size >= MAX_JOBS) {
       return {
         started: false,
-        reason: `The background job limit (${MAX_JOBS}) is reached. Read or stop a job before starting another.`,
+        reason: `The background job limit (${MAX_JOBS}) is reached. Wait for a running job to finish or stop one before starting another.`,
       };
     }
 
@@ -394,11 +397,17 @@ export class JobService {
     if (this.#jobs.size > MAX_JOBS) this.#pruneTerminal();
   }
 
-  #pruneTerminal(): void {
+  #pruneTerminal(limit = MAX_JOBS): void {
+    // Evict drained records first, so unread output is only dropped when every
+    // finished job still has some.
     const terminal = [...this.#jobs.values()]
       .filter((job) => job.record.status !== "running")
-      .sort((a, b) => (a.record.endedAt ?? 0) - (b.record.endedAt ?? 0));
-    while (this.#jobs.size > MAX_JOBS && terminal.length > 0) {
+      .sort((a, b) => {
+        const unreadA = this.#view(a).unreadChars > 0 ? 1 : 0;
+        const unreadB = this.#view(b).unreadChars > 0 ? 1 : 0;
+        return unreadA - unreadB || (a.record.endedAt ?? 0) - (b.record.endedAt ?? 0);
+      });
+    while (this.#jobs.size > limit && terminal.length > 0) {
       const oldest = terminal.shift();
       if (oldest) this.#jobs.delete(oldest.record.id);
     }

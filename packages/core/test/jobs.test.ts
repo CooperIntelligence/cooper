@@ -160,6 +160,37 @@ describe("JobService", () => {
     expect(chunk.stdout.length).toBeGreaterThan(0);
   }, 15_000);
 
+  it("keeps starting jobs at the cap by evicting finished ones", async () => {
+    const capped = new JobService();
+    const startOne = async (): Promise<string> => {
+      const started = capped.start({
+        owner,
+        command: "quick",
+        cwd: root,
+        executable: process.execPath,
+        args: ["-e", "0"],
+      });
+      expect(started.started).toBe(true);
+      if (!started.started) throw new Error(started.reason);
+      await capped.wait(owner, started.job.id, 10_000);
+      await capped.read(owner, started.job.id);
+      return started.job.id;
+    };
+
+    for (let index = 0; index < 32; index += 1) await startOne();
+    expect(capped.size).toBe(32);
+    const firstEvicted = capped.list(owner).at(-1)?.id;
+
+    const extra = await startOne();
+    expect(capped.size).toBeLessThanOrEqual(32);
+    expect(capped.list(owner).some((job) => job.id === extra)).toBe(true);
+    // Finished jobs are evicted oldest-first once they have no unread output.
+    if (firstEvicted !== undefined) {
+      expect(capped.list(owner).some((job) => job.id === firstEvicted)).toBe(false);
+    }
+    await capped.shutdown();
+  }, 30_000);
+
   it("keeps foreground commands readable after the wait limit hands them off", async () => {
     const input = {
       command: sleepCommand,
