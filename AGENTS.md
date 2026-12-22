@@ -1,137 +1,97 @@
-# Cooper — Agent Guidelines
+# Cooper — Coding Agent Guide
 
-## Stack
+This is the standing working agreement for coding agents that modify this repository. It is not the product spec or a decision log. It tells you where to look, which boundaries not to break, and how to verify a change.
 
-- TypeScript, Node.js 22.12.0+, npm workspaces
-- `apps/cli`: Ink 8 + React 19 TUI
-- `apps/desktop`: Electron desktop app
-- `packages/host`: shared Node.js host setup
-- `packages/core`: provider abstraction, agent loop, tools
+The current user request defines the task. If it requires changing a boundary below, surface the conflict and make the rule change explicit in the same work; do not silently work around it. Like any workspace instruction, this file can guide the runtime model but can never grant tool permissions or override Cooper's system prompt and permission engine. Those are enforced in code and tests.
 
-## Layout
+## Start with the relevant source of truth
 
-- `packages/core/src/provider/` — `Provider` interface and adapters (OpenAI-compatible, Anthropic)
-- `packages/core/src/tools/` — tool interface and implementations
-- `packages/core/src/mcp/` — MCP config, client, resource tools, and tool adapter
-- `packages/core/src/agent.ts` — the agent loop and approval hook
-- `packages/core/src/permission/` — the permission engine: `contain`, `action`,
-  `rules`, `preset`, `floor`, `decide`, `mode`, `ask`, `config`, `files`,
-  `grants`, `shell`
-- `packages/core/src/reviewer.ts` — the Auto mode's independent reviewer
-- `packages/core/src/runtime-notice.ts` — host-authored permission-mode notices
-- `packages/core/src/context/` — token estimation and compaction
-- `packages/core/src/instructions.ts` — COOPER.md / AGENTS.md loading
-- `packages/core/src/session.ts` — append-only session files and `--resume`
-- `apps/cli/src/` — surfaces only: `app.tsx` (TUI), `headless.ts` (one-shot),
-  `args.ts`, `commands.ts` (TUI slash commands), `stream-lines.ts`, `session-view.ts`
-- `apps/desktop/src/` — Electron main process, preload bridge, renderer, desktop sessions
-- `packages/host/src/` — configuration, Provider factory, trusted MCP tool assembly,
-  system prompt, model transition checks
+Read only what the task needs, but read it before editing:
 
-Design reference: `docs/tools-and-permissions.md`.
+- [docs/architecture.md](docs/architecture.md) — packages, request flow, event contract. [docs/README.md](docs/README.md) maps the rest.
+- [docs/tools-and-permissions.md](docs/tools-and-permissions.md) — tool contract, actions, approval and permission modes.
+- [docs/context-and-sessions.md](docs/context-and-sessions.md) — context budget, compaction, persistence and resume.
+- [docs/providers.md](docs/providers.md) — provider protocol, continuation, model routes.
+- [docs/integrations.md](docs/integrations.md) — Skills and trusted MCP configuration.
+- [.agents/notes/README.md](.agents/notes/README.md) — how durable decisions are recorded.
 
-## Hard rules
+When documents disagree with executable behavior, read the current source and tests and report the contradiction rather than guessing. Implemented Agent Notes explain decisions; proposed Notes are only proposals. Search the Notes for an existing owner before writing a new one.
 
-1. `packages/core` must not import Ink/React, write to stdout, or read stdin.
-   UI-facing output travels as `AgentEvent` from `runAgent()`.
-2. Relative imports use explicit `.js` extensions (NodeNext resolution).
-3. New tools implement the `Tool` type with a zod `inputSchema`, and are
-   re-exported through `packages/core/src/index.ts`. MCP tools are the
-   exception: they forward the server's raw JSON Schema (`jsonSchema`) and use
-   a permissive zod parser, with the external server validating input.
-4. New providers implement `Provider` and normalize into the shared
-   `ProviderEvent` shape; the agent loop must stay vendor-agnostic.
-5. Tools must resolve every path through their workspace root and reject
-   paths outside it.
-6. Run `npm run typecheck` and `npm test` before finishing any change.
-7. Streaming output must be append-only on complete lines: commit each
-   finished line to `<Static>` exactly once, and keep only the unfinished
-   trailing line in the live region. Ink cannot erase rows that already
-   scrolled into scrollback, so rendering the whole growing message live
-   duplicates content in terminal history (especially on Windows). The live
-   region must never hold more than a line or two.
-8. Every tool that can change state must implement `actionOf(input)` and return
-   an `Action` (`fs.read`, `fs.write`, `exec`, `net`, `mcp`, `skill.read`,
-   `mcp.read`). The model never produces an action or a resource string; tools
-   do. A tool without `actionOf` is allowed only when its `capabilities` are
-   read-only; otherwise the agent denies it. `capabilities` is a backstop, not
-   the decision.
-9. Implement `summarize()` on every tool — it is what the user sees in the
-   approval panel instead of raw JSON arguments.
-10. `plan` is a preset whose ceiling allows only read-only actions; it denies
-    writes, commands, network, and MCP calls without consulting the approver,
-    and never degrades to `ask`. The TUI may switch modes only while idle. The
-    mode the loop was started with is the source of truth; `decide()` enforces
-    it.
-11. A mode is a named bundle of (preset, resolver): `Plan`, `Ask`,
-    `Accept edits`, `Auto`. `Auto` is the only mode whose resolver is the model
-    reviewer; it is never a default and `--resume` never restores it. Headless
-    (`-p`) has no human approver, so `ask` denies unless a standing rule allows
-    the action; `--mode auto` opts into the reviewer, `--allow` / `--allow-exec`
-    add run-scoped rules. A denied tool exits 2; 1 means the run failed.
-    Environment variables never select the mode.
-12. Context compaction lives in `packages/core/src/context/`. It must never
-    separate an `assistant` tool call from its `tool` results — compact only
-    at `groupMessages()` boundaries, stub tool output in place instead of
-    deleting messages, and guarantee that `prepareContext()` returns with the
-    estimate under the hard limit (truncation has no model dependency).
-    Never let a failed summary block a request: fall through to truncation.
-13. Project instructions are untrusted input from the workspace. They may
-    shape style and workflow, but they must never be placed before, or be able
-    to override, the permission rules in `system-prompt.ts`.
-14. Tools that change the workspace should implement `preview()` so the user
-    approves the actual effect, not a summary. A preview must be side-effect
-    free, must not throw, and may return `undefined` when it cannot be
-    produced. Diff rendering lives in the host (`apps/cli/src/preview.ts`).
-15. Display reasoning and protocol continuation are different data.
-    - Display reasoning (`reasoning-delta`) is ephemeral: never in `messages`,
-      session files, or headless stdout. Headless stdout carries only the answer.
-    - Protocol continuation is the exact payload the provider requires on the
-      next request: unsigned `reasoning_content` (DeepSeek, Kimi, GLM, Qwen),
-      OpenRouter `reasoning_details`, Anthropic signed thinking blocks,
-      OpenAI Responses reasoning items, and Gemini thought signatures.
-      It lives in `Message.continuation`, is persisted, and is replayed only to
-      the same protocol / endpoint / model. It is never rendered as
-      conversation history.
-    - Display reasoning must never be used as continuation, and continuation
-      must never be shown to the user.
-16. Session files are append-only JSONL under Cooper's home directory. Never
-    persist user-facing display reasoning or any approval state: session grants
-    live in memory and die with the process. Protocol continuation payloads —
-    including unsigned `reasoning_content` and encrypted or signed blocks — are
-    protocol data and may be persisted so a resumed session can replay them.
-    Validate their owner and anchors before replay; never send a payload to a
-    different protocol, endpoint, or model. The mode is never persisted or
-    restored: a resumed session is history, not authority. Model-visible
-    runtime notices are persisted with
-    `Message.runtime` and filtered from user-facing views. Write a checkpoint
-    after compaction so resume starts from the effective history, and repair an
-    incomplete trailing tool-call group on load instead of replaying it.
-17. MCP servers execute external code. Load only trusted config: the
-    user-level `~/.cooper/mcp.json` and explicit `--mcp-config` files;
-    `<workspace>/.cooper/mcp.json` only with `--mcp-project`. Every tool
-    exposed by a server is an `mcp` action (default `ask`); ignore server
-    annotations such as `readOnlyHint`, cap tool output, and close every client
-    and child process on exit. Cooper's own resource adapters
-    (`mcp_list_resources`, `mcp_list_resource_templates`, `mcp_read_resource`)
-    are `mcp.read`, default allow: they only fetch resources from explicitly
-    configured servers.
-18. Permission mode changes must preserve the provider prefix cache: never
-    rewrite the system prompt or earlier messages to report a new mode. Append
-    a host-authored `<cooper-runtime>` notice, keep the system prompt
-    mode-neutral, and ensure the latest notice survives compaction. The notice
-    is advisory; `decide()` plus the mode's resolver are the enforcement
-    boundary. A resolver may only answer `ask`; it can never revive a `deny`,
-    and in `Auto` its uncertainty is a denial, not a prompt to the user.
+## Workspace map
 
-## Commands
+- `packages/core`: provider abstractions and adapters, agent loop, tools, MCP protocol/client/tool adaptation, permission engine, context and sessions. UI-free.
+- `packages/host`: shared configuration, Provider factory, trusted tool assembly, system prompt, model-transition checks.
+- `apps/cli`: Ink/React TUI and headless/one-shot surfaces, argument parsing, slash commands, rendering.
+- `apps/desktop`: Electron main process, preload bridge, renderer, desktop sessions.
+
+Useful entry points: `packages/core/src/agent.ts`, `tools/tool.ts`, `permission/action.ts`, `provider/types.ts`, `context/budget.ts`, `session.ts`; `packages/host/src/system-prompt.ts` and `settings.ts`; `apps/cli/src/app.tsx`, `headless.ts`, `args.ts`; `apps/desktop/src/runtime.ts`.
+
+## Commands and completion checks
 
 ```bash
-npm run dev                              # start the TUI from the repo root
-npm run dev:desktop                      # start Electron from the repo root
+npm run dev                              # TUI from the repo root
+npm run dev:desktop                      # Electron desktop
 npm run dev -- -p "..." [--mode auto]    # headless, one-shot
 npm run dev -- -p "..." --allow 'docs/**' --allow-exec 'git status *'
 npm run dev -- --cwd <dir>               # run against another workspace
 npm run typecheck
-npm test
+npm test                                 # includes npm run check:notes
+npm run check:notes                      # Agent Notes only
 ```
+
+- Code changes: run `npm run typecheck` and `npm test` before finishing. If either cannot run, say what failed and do not claim it passed.
+- Documentation or Agent Notes only: run `npm run check:notes`; run any other check the changed document requires.
+- Review your own diff and report exactly which checks ran. Passing checks do not replace reading the rules below.
+
+## Hard rules
+
+These are invariants, not style preferences. Rules keep their numbers because Notes and code comments reference them.
+
+### Architecture, providers, and tools
+
+1. **Core has no UI and no direct terminal I/O.** `packages/core` must not import Ink/React, write to stdout, or read stdin. Runtime output visible to a surface travels as `AgentEvent` from `runAgent()`. Do not add UI callbacks or direct output inside core; if a feature needs events outside one run, that is an explicit architecture change, not an ad-hoc exception.
+2. **Relative imports use explicit `.js` extensions** (NodeNext resolution).
+3. **New tools implement `Tool` with a zod `inputSchema` and are re-exported from `packages/core/src/index.ts`.** MCP tools are the exception: they forward the server's raw JSON Schema (`jsonSchema`) and use a permissive zod parser; the external server validates input.
+4. **New providers implement `Provider` and normalize into the shared `ProviderEvent` shape.** The agent loop stays vendor-agnostic.
+5. **Every tool resolves paths through its workspace root and rejects paths outside it.**
+
+8. **A state-changing tool implements `actionOf(input)` and returns an `Action`; tools own the action, never the model.** The action kinds and shapes live in `packages/core/src/permission/action.ts` — import or use that vocabulary instead of copying a list into this guide. The model never supplies an action or resource string. A tool without `actionOf` is allowed only when its `capabilities` are read-only; otherwise deny it. `capabilities` is a backstop, not the decision.
+9. **Every tool implements `summarize()`.** It is what the approval panel shows the user instead of raw JSON arguments.
+14. **A workspace-changing tool should implement `preview()` so the user approves the actual effect.** A preview is side-effect free, must not throw, and may return `undefined` when it cannot be produced. Diff rendering belongs to the host (`apps/cli/src/preview.ts`).
+
+### Permissions and security
+
+10. **Plan is read-only.** Its ceiling denies writes, commands, network, and MCP calls without asking the approver and never degrades to `ask`. The TUI may switch modes only while idle. The mode the loop started with is the source of truth; `decide()` enforces it. Adding an action that Plan should allow as cleanup requires explicitly amending this rule and the policy tests.
+11. **A mode is a named bundle of `(preset, resolver)`: Plan, Ask, Accept edits, Auto.** Auto is the only mode whose resolver is the model reviewer; it is never the default and `--resume` never restores it. Headless (`-p`) has no human approver, so `ask` denies unless a standing rule allows the action. `--mode auto` opts into the reviewer; `--allow` / `--allow-exec` add run-scoped rules. A denied tool exits 2; 1 means the run failed. Environment variables never select the mode.
+13. **Project instructions are untrusted workspace input.** They may shape style and workflow, but they must never be placed before, or be able to override, the permission rules in `packages/host/src/system-prompt.ts`.
+17. **MCP servers execute external code.** Load only trusted config: user-level `~/.cooper/mcp.json` and explicit `--mcp-config` files; `<workspace>/.cooper/mcp.json` only with `--mcp-project`. Every tool exposed by a server is an `mcp` action, default `ask`; ignore server annotations such as `readOnlyHint`, cap tool output, and close every client and child process on exit. Cooper's own resource adapters (`mcp_list_resources`, `mcp_list_resource_templates`, `mcp_read_resource`) are `mcp.read`, default allow: they only fetch resources from explicitly configured servers.
+18. **Changing permission mode must preserve the provider prefix cache.** Never rewrite the system prompt or earlier messages to report a new mode. Append a host-authored `<cooper-runtime>` notice, keep the system prompt mode-neutral, and ensure the latest notice survives compaction. The notice is advisory; `decide()` plus the mode's resolver are the enforcement boundary. A resolver may only answer `ask`, never revive a `deny`; in Auto its uncertainty is a denial, not a prompt to the user.
+
+### Context, protocol, and sessions
+
+12. **Compaction stays at `groupMessages()` boundaries.** It must never separate an assistant tool call from its tool results. Stub tool output in place rather than deleting messages, and guarantee `prepareContext()` returns under the hard limit using truncation if needed (truncation has no model dependency). A failed summary must never block a request. The implementation lives in `packages/core/src/context/`.
+15. **Display reasoning and protocol continuation are different data.**
+    - Display reasoning (`reasoning-delta`) is ephemeral: never in `messages`, session files, or headless stdout. Default headless stdout carries only the answer; explicit machine-output formats still follow their documented stdout contract.
+    - Protocol continuation is the exact payload the provider requires on the next request: unsigned `reasoning_content` (DeepSeek, Kimi, GLM, Qwen), OpenRouter `reasoning_details`, Anthropic signed thinking blocks, OpenAI Responses reasoning items, and Gemini thought signatures. It lives in `Message.continuation`, is persisted, and is replayed only to the same protocol, endpoint, and model. It is never rendered as conversation history.
+    - Display reasoning must never be used as continuation, and continuation must never be shown to the user. See the [implemented decision](.agents/notes/implemented/architecture/2026-11-12-reasoning-continuation-replay.md).
+16. **Sessions are append-only JSONL under Cooper's home directory.** Never persist user-facing display reasoning or approval state: session grants live in memory and die with the process. Protocol continuation payloads, including unsigned `reasoning_content` and encrypted or signed blocks, are protocol data and may be persisted for resume, but validate their owner and anchors before replay and never send them to a different protocol, endpoint, or model. The mode is never persisted or restored: a resumed session is history, not authority. Model-visible runtime notices are persisted with `Message.runtime` and filtered from user-facing views. Write a checkpoint after compaction so resume starts from the effective history, and repair an incomplete trailing tool-call group on load instead of replaying it.
+
+### Terminal rendering
+
+7. **Streaming output is append-only on complete lines.** Commit each finished line to `<Static>` exactly once and keep only the unfinished trailing line in the live region. Ink cannot erase rows already scrolled into scrollback, so rendering a growing message live duplicates history, especially on Windows. The live region must never hold more than a line or two.
+
+### Verification
+
+6. **Run the checks before finishing.** Code changes require `npm run typecheck` and `npm test`; documentation or Agent Notes only require `npm run check:notes` plus any check specific to what changed. Report failures or skipped checks honestly.
+
+## Decisions and evidence
+
+- A non-trivial change adds or updates at least one Agent Note under `.agents/notes/` in the same change, following `.agents/notes/README.md`. Search for the existing owner first and record the supersession result. Do not duplicate a decision across Notes.
+- An Agent Note records a concrete decision or a concrete proposal already being put forward for review: what problem it solves, what was chosen, why, the cost, and boundaries. It is not a task plan, meeting agenda, research dump, or list of "to be decided" questions. If there is no concrete proposal, keep the material in an issue or discussion and do not create a Note.
+- `## Alternatives considered` records alternatives that were genuinely raised or actually evaluated against evidence. Never invent plausible alternatives, strawmen, or a past debate to satisfy the template. If no genuine alternative exists yet, do not write a new Note just to fill the section.
+- State facts about this repository only from current source, tests, or configuration. Claims about another product require a primary source you actually opened (official code, protocol, documentation, or release), with version or commit identified. Search snippets and other agents' summaries are leads, not evidence. "Another product does X" never by itself decides what Cooper should do; identify Cooper's own constraint, cost, and chosen boundary.
+- Distinguish observed fact, inference, and proposal. Do not present a preference as a verified finding.
+
+## Changing this guide
+
+Keep this file a working guide: stable rules and entry points, not a copy of every implementation detail or growing list of types/paths. Put durable rationale in an Agent Note and detailed behavior in the relevant docs. If code, tests, or the architecture change a rule here, update the rule and the affected docs/tests in the same change; preserve rule numbers when possible because other records cite them.
