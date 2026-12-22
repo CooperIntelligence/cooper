@@ -245,6 +245,20 @@ function StartupHeader({ item }: { item: Extract<UiItem, { kind: "header" }> }) 
   );
 }
 
+/**
+ * Status dot for a tool still running: the default terminal foreground color
+ * (so it inverts with light/dark backgrounds), blinking like a cursor. Only
+ * ever rendered in the live region — finished rows commit their final dot once.
+ */
+function BlinkDot() {
+  const [on, setOn] = useState(true);
+  useEffect(() => {
+    const timer = setInterval(() => setOn((visible) => !visible), 500);
+    return () => clearInterval(timer);
+  }, []);
+  return <Text>{on ? "●" : " "}</Text>;
+}
+
 function ItemRow({ item, live = false }: { item: UiItem; live?: boolean }) {
   if (item.kind === "header") {
     return <StartupHeader item={item} />;
@@ -294,15 +308,17 @@ function ItemRow({ item, live = false }: { item: UiItem; live?: boolean }) {
     );
   }
 
+  // Dots, not glyphs: green = finished normally, red = ended abnormally,
+  // blinking default-color = still running. Denied keeps its own mark.
   const icon =
     item.status === "running" ? (
-      <Spinner type="dots" />
+      <BlinkDot />
     ) : item.status === "denied" ? (
       <Text color="yellow">⊘</Text>
     ) : item.status === "error" ? (
-      <Text color="red">✗</Text>
+      <Text color="red">●</Text>
     ) : (
-      <Text color="green">✓</Text>
+      <Text color="green">●</Text>
     );
 
   const headline = item.summary.split(/\r?\n/)[0] ?? item.summary;
