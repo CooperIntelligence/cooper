@@ -247,6 +247,71 @@ describe("net and mcp", () => {
   });
 });
 
+describe("background jobs", () => {
+  const execBackground = (command: string, segments: string[], analyzable = true): Action => ({
+    kind: "exec.background",
+    command,
+    cwd: root,
+    analyzable,
+    segments,
+  });
+  const jobRead = (job?: string): Action => ({ kind: "job.read", ...(job === undefined ? {} : { job }) });
+  const jobKill = (job: string): Action => ({ kind: "job.kill", job });
+
+  it("denies background launches in plan before any rule is consulted", () => {
+    const allow: Rule = rule("exec.background", "**", "allow");
+    expect(decide(execBackground("npm test", ["npm test"]), PRESETS.plan, [allow])).toEqual({
+      effect: "deny",
+      by: "ceiling",
+    });
+  });
+
+  it("keeps foreground and background command rules separate", () => {
+    // An allow for the foreground command must not authorize the same
+    // command as a long-running background job.
+    const allowForeground: Rule = rule("exec", "npm test*", "allow");
+    expect(decide(execBackground("npm test", ["npm test"]), PRESETS.manual, [allowForeground]).effect)
+      .toBe("ask");
+    const allowBackground: Rule = rule("exec.background", "npm test*", "allow");
+    expect(decide(execBackground("npm test", ["npm test"]), PRESETS.manual, [allowBackground]).effect)
+      .toBe("allow");
+  });
+
+  it("asks for a background launch in manual and acceptEdits, denies in dontAsk", () => {
+    expect(decide(execBackground("npm test", ["npm test"]), PRESETS.manual, []).effect).toBe("ask");
+    expect(decide(execBackground("npm test", ["npm test"]), PRESETS.acceptEdits, []).effect).toBe("ask");
+    expect(decide(execBackground("npm test", ["npm test"]), PRESETS.dontAsk, []).effect).toBe("deny");
+  });
+
+  it("never lets a rule grant an unanalyzable background command", () => {
+    const allow = rule("exec.background", "node -e*", "allow");
+    expect(decide(execBackground('node -e "x"', [], false), PRESETS.manual, [allow]).effect).toBe("ask");
+    const deny = rule("exec.background", "node -e*", "deny");
+    expect(decide(execBackground('node -e "x"', [], false), PRESETS.manual, [deny]).effect).toBe("deny");
+  });
+
+  it("allows reading and listing own jobs in every preset, including plan", () => {
+    for (const preset of Object.values(PRESETS)) {
+      expect(decide(jobRead(), preset, [])).toEqual({ effect: "allow", by: "fallback" });
+      expect(decide(jobRead("job-x"), preset, [])).toEqual({ effect: "allow", by: "fallback" });
+    }
+  });
+
+  it("allows stopping own jobs in plan — the one ceiling exception", () => {
+    // Rule 10: plan is read-only, with job.kill as the narrow cleanup
+    // exception. A deny rule can still tighten it.
+    expect(decide(jobKill("job-x"), PRESETS.plan, [])).toEqual({ effect: "allow", by: "fallback" });
+    const deny = rule("job.kill", "*", "deny");
+    expect(decide(jobKill("job-x"), PRESETS.plan, [deny]).effect).toBe("deny");
+  });
+
+  it("matches job rules on the job id", () => {
+    const deny = rule("job.kill", "job-x", "deny");
+    expect(decide(jobKill("job-x"), PRESETS.manual, [deny]).effect).toBe("deny");
+    expect(decide(jobKill("job-y"), PRESETS.manual, [deny]).effect).toBe("allow");
+  });
+});
+
 describe("git", () => {
   const gitRead = (operation: string): Action => ({ kind: "git.read", operation });
   const gitWrite = (operation: string): Action => ({ kind: "git.write", operation });

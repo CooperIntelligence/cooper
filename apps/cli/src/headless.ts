@@ -1,6 +1,8 @@
 import {
   createBuiltinTools,
   createAutoReviewer,
+  JobService,
+  jobScope,
   loadPermissionRules,
   MODES,
   permissionModeNotice,
@@ -107,6 +109,10 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
     modeNotice,
   } = options;
   const tools = [...(options.tools ?? createBuiltinTools(config.shell)), ...skillTools(skills)];
+  // One job scope for this run; the run's owner id keeps the jobs isolated,
+  // and the process cleans them up when the run ends.
+  const jobs = new JobService();
+  const jobOwner = randomUUID();
   let resolved: Awaited<ReturnType<typeof resolveSkillPrompt>>;
   try {
     resolved = await resolveSkillPrompt(prompt, skills);
@@ -394,7 +400,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
       model: config.model,
       tools,
       messages,
-      context: { root },
+      context: { root, jobs: jobScope(jobs, jobOwner) },
       mode,
       rules,
       resolveAsk: mode === "auto"
@@ -518,6 +524,10 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
     }
   } finally {
     signal?.removeEventListener("abort", onStop);
+    // The run is over: a headless process does not leave jobs behind. The
+    // model is expected to job_output(..., wait: true) before finishing if
+    // it needs a result in the final answer.
+    await jobs.shutdown(jobOwner);
   }
 
   if (outcome === "completed") {

@@ -5,12 +5,14 @@ import { Box, Static, Text, useApp, useInput, useWindowSize, type RenderOptions 
 import TextInput from "ink-text-input";
 import Spinner from "ink-spinner";
 import {
+  JobService,
   SessionGrants,
   SessionWriter,
   createRunCommandTool,
   createAutoReviewer,
   contextInputBudget,
   estimateContextTokens,
+  jobScope,
   listSessions,
   loadPermissionRules,
   loadSession,
@@ -399,6 +401,10 @@ export function App({
   // is fixed at mount (--no-session never starts saving on clear either).
   const [sessionWriter, setSessionWriter] = useState(session);
   useEffect(() => () => sessionWriter?.close(), [sessionWriter]);
+  // Normal exit terminates the process tree of every job this TUI owns.
+  useEffect(() => () => {
+    void jobsRef.current.shutdown();
+  }, []);
   const sessionsEnabled = useRef(session !== null).current;
   const history = useRef<Message[]>([
     {
@@ -420,6 +426,10 @@ export function App({
   const permissionRules = useRef<readonly Rule[]>([]);
   // Approvals for this conversation only; cleared on /clear and /resume.
   const grants = useRef(new SessionGrants());
+  // Background jobs live in this TUI process; the owner id binds them to the
+  // current conversation so a cleared conversation cannot see or stop them.
+  const jobsRef = useRef(new JobService());
+  const jobOwnerRef = useRef(randomUUID());
   const preserveFittingHistory = useRef(false);
   const modelConfirmationRef = useRef<ModelConfirmation | null>(null);
   const [modelConfirmation, setModelConfirmation] = useState<ModelConfirmation | null>(null);
@@ -773,6 +783,10 @@ export function App({
     }
     // A fresh chat has its own startup model choice and no inherited grants.
     grants.current.clear();
+    // Background jobs belong to the old conversation: stop them rather than
+    // leaving processes the new conversation can neither see nor own.
+    void jobsRef.current.shutdown(jobOwnerRef.current);
+    jobOwnerRef.current = randomUUID();
     activateConfig(next);
     preserveFittingHistory.current = false;
     setSessionWriter(writer);
@@ -873,6 +887,9 @@ export function App({
     }
     // A resumed conversation never restores approvals from the old process.
     grants.current.clear();
+    // Same for background jobs: the new conversation does not inherit them.
+    void jobsRef.current.shutdown(jobOwnerRef.current);
+    jobOwnerRef.current = randomUUID();
     activateConfig(next);
     preserveFittingHistory.current = needsResumeBudgetCheck(next.config, loaded.modelSelection);
     setSessionWriter(writer);
@@ -1414,7 +1431,7 @@ export function App({
         model: config.model,
         tools,
         messages: history.current,
-        context: { root },
+        context: { root, jobs: jobScope(jobsRef.current, jobOwnerRef.current) },
         mode: modeRef.current,
         rules: permissionRules.current,
         grants: grants.current,

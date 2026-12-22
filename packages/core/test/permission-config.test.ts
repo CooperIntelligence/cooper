@@ -20,6 +20,19 @@ describe("parseRuleFile", () => {
     expect(parseRuleFile("{}", "user")).toEqual({ rules: [], warnings: [] });
   });
 
+  it("parses background job action kinds", () => {
+    const parsed = parseRuleFile(file([
+      { action: "exec.background", resource: "npm test *", effect: "allow" },
+      { action: "job.read", resource: "*", effect: "allow" },
+      { action: "job.kill", resource: "job-x", effect: "deny" },
+    ]), "user");
+    expect(parsed.rules).toEqual([
+      { action: "exec.background", resource: "npm test *", effect: "allow", source: "user" },
+      { action: "job.read", resource: "*", effect: "allow", source: "user" },
+      { action: "job.kill", resource: "job-x", effect: "deny", source: "user" },
+    ]);
+  });
+
   it("rejects invalid JSON", () => {
     expect(() => parseRuleFile("{", "user")).toThrow(RuleConfigError);
   });

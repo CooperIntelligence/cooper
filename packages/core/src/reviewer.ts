@@ -47,14 +47,18 @@ function describeAction(input: AskResolverInput): Record<string, unknown> {
   const { action } = input;
   switch (action.kind) {
     case "exec":
+    case "exec.background":
       return {
-        kind: "exec",
+        kind: action.kind,
         command: cap(action.command),
         cwd: action.cwd,
         analyzable: action.analyzable,
         segments: action.segments.slice(0, 8).map((segment) => cap(segment, 400)),
         ...(input.preview?.kind === "command" ? { shell: input.preview.shell } : {}),
       };
+    case "job.read":
+    case "job.kill":
+      return { kind: action.kind, job: action.job ?? "*" };
     case "net":
       return { kind: "net", url: action.url, host: action.host };
     case "mcp":

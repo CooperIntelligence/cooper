@@ -44,7 +44,8 @@ describe("prepareTools", () => {
     });
     try {
       expect(prepared.tools.map((tool) => tool.name)).toEqual([
-        "list_dir", "read", "grep", "write", "edit", "git", "shell", "web_fetch", "web_search",
+        "list_dir", "read", "grep", "write", "edit", "git", "shell",
+        "job_list", "job_output", "job_kill", "web_fetch", "web_search",
       ]);
       expect(prepared.mcp.statuses).toEqual([]);
       expect(prepared.mcp.warnings).toEqual([]);

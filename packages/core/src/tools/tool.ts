@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { JobOwnerScope } from "../jobs.js";
 import type { ToolAction } from "../permission/action.js";
 import type { ToolSpec } from "../types.js";
 
@@ -18,6 +19,11 @@ export type ToolContext = {
   readDecision?: (relativePath: string) => Promise<"allow" | "ask" | "deny">;
   /** Aborts in-flight work when the user interrupts or the host shuts down. */
   signal?: AbortSignal;
+  /**
+   * Owner-scoped background job access. The host passes a scope bound to the
+   * current conversation; tools never derive ownership from model input.
+   */
+  jobs?: JobOwnerScope;
 };
 
 export type ToolResult = {
@@ -47,6 +53,11 @@ export type ToolPreview =
       cwd: string;
       command: string;
       description: string;
+      /**
+       * Extra consequence the user must see before approving, e.g. that an
+       * over-limit command keeps running as a background job.
+       */
+      note?: string;
       outbound?: boolean;
       /** Checks that the working directory still resolves to the previewed path. */
       revalidate?: () => Promise<boolean>;

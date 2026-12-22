@@ -313,7 +313,21 @@ const runCommandSchema = z.object({
     .min(1000)
     .max(600_000)
     .optional()
-    .describe("Timeout in milliseconds. Defaults to 120000."),
+    .describe("How long to wait for the command in milliseconds. Defaults to 120000. " +
+      "When the limit is reached the command keeps running as a background job instead of being killed."),
+  run_in_background: z
+    .boolean()
+    .optional()
+    .describe("Start the command and return a job id immediately without waiting; " +
+      "read its output later with job_output and stop it with job_kill."),
+  job_timeout_ms: z
+    .number()
+    .int()
+    .min(1000)
+    .max(86_400_000)
+    .optional()
+    .describe("Total lifetime of the job in milliseconds from launch; when it expires the job is killed. " +
+      "Optional; a job without one runs until it exits or is stopped."),
 });
 
 export function createRunCommandTool(shell: CommandShell): Tool<typeof runCommandSchema> {
@@ -333,30 +347,41 @@ export function createRunCommandTool(shell: CommandShell): Tool<typeof runComman
     aliases: ["run_command"],
     description:
       `Run a command in the workspace using ${shellName} on ${process.platform}. ` +
-      "Use this shell's syntax. Returns combined output and the exit code. Commands require user approval.",
+      "Use this shell's syntax. Returns combined output and the exit code. Commands require user approval. " +
+      "Set run_in_background to start it as a job you can read and stop later.",
     inputSchema: runCommandSchema,
     capabilities: ["execute"],
     actionOf(input) {
       return {
-        kind: "exec",
+        kind: input.run_in_background ? "exec.background" : "exec",
         command: input.command,
         analysis: analyzeShell(input.command, flavor),
         ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
       };
     },
     summarize(input) {
-      return `${input.description} · [${shellName} · cwd: ${input.cwd ?? "."}]\n$ ${input.command}`;
+      const background = input.run_in_background ? " · background" : "";
+      return `${input.description} · [${shellName} · cwd: ${input.cwd ?? "."}]${background}\n$ ${input.command}`;
     },
     async preview(input, ctx) {
       if (powerShell && blocksPowerShellHome(input.command)) {
         return { kind: "invalid", reason: HOME_VARIABLE_BLOCKED };
       }
+      if (input.run_in_background && ctx.jobs === undefined) {
+        return { kind: "invalid", reason: "Background jobs are unavailable in this session." };
+      }
       try {
         const relativeCwd = input.cwd ?? ".";
         const cwd = await resolveCwd(ctx.root, relativeCwd);
+        const note = input.run_in_background
+          ? "Runs in the background: returns a job id immediately and keeps running until it exits, is stopped, or reaches job_timeout_ms."
+          : ctx.jobs !== undefined
+            ? "If the command does not finish within the wait limit, it keeps running as a background job instead of being killed."
+            : undefined;
         return {
           kind: "command", shell: shellName, executable: shell.executable,
           cwd, command: input.command, description: input.description,
+          ...(note === undefined ? {} : { note }),
           async revalidate() {
             const current = await resolveCwd(ctx.root, relativeCwd).catch(() => null);
             return current === cwd;
@@ -376,7 +401,83 @@ export function createRunCommandTool(shell: CommandShell): Tool<typeof runComman
       }
       ctx.signal?.throwIfAborted();
       const timeoutMs = input.timeout_ms ?? 120_000;
-      return runProcess(shell, input.command, cwd, timeoutMs, ctx.signal);
+
+      if (input.run_in_background && ctx.jobs === undefined) {
+        return {
+          content: "Background jobs are unavailable in this session, so the command was not started.",
+          isError: true,
+        };
+      }
+      // Hosts without a job scope keep the legacy wait-then-kill behavior.
+      if (ctx.jobs === undefined) {
+        return runProcess(shell, input.command, cwd, timeoutMs, ctx.signal);
+      }
+
+      const isCmd = shell.kind === "cmd";
+      const started = ctx.jobs.start({
+        command: input.command,
+        cwd,
+        executable: isCmd ? input.command : shell.executable,
+        args: isCmd ? [] : shellArgs(shell.kind, input.command),
+        ...(isCmd ? { spawnOptions: { shell: shell.executable } } : {}),
+        ...(input.job_timeout_ms === undefined ? {} : { deadlineMs: input.job_timeout_ms }),
+      });
+      if (!started.started) {
+        return { content: `Error: ${started.reason}`, isError: true };
+      }
+      const jobId = started.job.id;
+
+      if (input.run_in_background) {
+        return {
+          content: [
+            `Started background job ${jobId}: ${input.command}`,
+            `Read its output with job_output(job_id: "${jobId}"), stop it with job_kill(job_id: "${jobId}").`,
+          ].join("\n"),
+        };
+      }
+
+      // Foreground: wait up to the limit. The process keeps running past it,
+      // so the wait limit is no longer a lifetime; abort still stops this call.
+      let onAbort: (() => void) | undefined;
+      const abortRace = new Promise<"abort">((resolve) => {
+        if (ctx.signal === undefined) return;
+        if (ctx.signal.aborted) {
+          resolve("abort");
+          return;
+        }
+        onAbort = () => resolve("abort");
+        ctx.signal.addEventListener("abort", onAbort, { once: true });
+      });
+      let outcome: { exited: boolean } | "abort";
+      try {
+        outcome = await Promise.race([ctx.jobs.wait(jobId, timeoutMs), abortRace]);
+      } finally {
+        if (onAbort !== undefined && ctx.signal !== undefined) {
+          ctx.signal.removeEventListener("abort", onAbort);
+        }
+      }
+
+      if (outcome === "abort") {
+        await ctx.jobs.kill(jobId);
+        const chunk = await ctx.jobs.read(jobId);
+        const status = chunk.status === "killed" ? "Command cancelled." : undefined;
+        return commandResult(chunk.exitCode ?? null, chunk.stdout, chunk.stderr, status, chunk.signal ?? null);
+      }
+
+      const chunk = await ctx.jobs.read(jobId);
+      if (chunk.status !== "running") {
+        return commandResult(chunk.exitCode ?? null, chunk.stdout, chunk.stderr, undefined, chunk.signal ?? null);
+      }
+
+      const sections = [
+        `Command is still running after ${timeoutMs}ms. It continues as background job ${jobId}.`,
+        `Read its output with job_output(job_id: "${jobId}"), stop it with job_kill(job_id: "${jobId}").`,
+      ];
+      if (chunk.truncated) sections.push("[… older output dropped …]");
+      if (chunk.stdout.trim()) sections.push(chunk.stdout.trimEnd());
+      if (chunk.stderr.trim()) sections.push(`[stderr]\n${chunk.stderr.trimEnd()}`);
+      if (!chunk.stdout.trim() && !chunk.stderr.trim()) sections.push("(no output yet)");
+      return { content: truncateOutput(sections.join("\n\n")) };
     },
   };
 }

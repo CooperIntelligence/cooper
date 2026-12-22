@@ -6,6 +6,9 @@ export type ActionKind =
   | "fs.read"
   | "fs.write"
   | "exec"
+  | "exec.background"
+  | "job.read"
+  | "job.kill"
   | "net"
   | "mcp"
   | "skill.read"
@@ -23,12 +26,15 @@ export type FileAction = {
 };
 
 export type ExecAction = {
-  kind: "exec";
+  kind: "exec" | "exec.background";
   command: string;
   cwd: string;
   analyzable: boolean;
   segments: readonly string[];
 };
+
+/** Access to a background job the current conversation owns; `job` is the id, `*` when listing. */
+export type JobAction = { kind: "job.read" | "job.kill"; job?: string };
 
 export type NetAction = { kind: "net"; url: string; host: string };
 export type McpAction = { kind: "mcp"; server: string; tool: string };
@@ -44,6 +50,7 @@ export type GitAction = {
 export type Action =
   | FileAction
   | ExecAction
+  | JobAction
   | NetAction
   | McpAction
   | SkillAction
@@ -52,7 +59,8 @@ export type Action =
 
 export type ToolAction =
   | { kind: "fs.read" | "fs.write"; path: string }
-  | { kind: "exec"; command: string; cwd?: string; analysis?: ShellAnalysis }
+  | { kind: "exec" | "exec.background"; command: string; cwd?: string; analysis?: ShellAnalysis }
+  | JobAction
   | { kind: "net"; url: string }
   | { kind: "mcp"; server: string; tool: string }
   | SkillAction
@@ -61,7 +69,7 @@ export type ToolAction =
 
 export function isReadOnlyAction(kind: ActionKind): boolean {
   return kind === "fs.read" || kind === "skill.read" || kind === "mcp.read" ||
-    kind === "git.read";
+    kind === "git.read" || kind === "job.read";
 }
 
 /** Actions that must be answered by a human, never the Auto reviewer. */
@@ -107,8 +115,19 @@ export async function resolveAction(input: ToolAction, roots: CanonicalRoots): P
     case "fs.write":
       return fileAction(input.kind, await contain(roots, input.path));
     case "exec":
-      return execAction(input.command, input.cwd ?? roots.workspace,
-        input.analysis ?? { analyzable: false, segments: [] });
+    case "exec.background":
+      return {
+        kind: input.kind,
+        command: input.command,
+        cwd: input.cwd ?? roots.workspace,
+        analyzable: input.analysis?.analyzable ?? false,
+        segments: input.analysis && "segments" in input.analysis
+          ? [...input.analysis.segments]
+          : [],
+      };
+    case "job.read":
+    case "job.kill":
+      return input;
     case "net":
       return netAction(input.url);
     case "mcp":

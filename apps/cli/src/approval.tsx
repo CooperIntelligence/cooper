@@ -29,6 +29,7 @@ function describePreview(request: ApprovalRequest) {
       target: `${preview.shell} · cwd: ${preview.cwd}${preview.outbound ? " · outbound network enabled" : ""}`,
       rows: [
         { text: `Purpose: ${preview.description}`, tone: "context" },
+        ...(preview.note ? [{ text: `Note: ${preview.note}`, tone: "context" as const }] : []),
         ...(request.reviewReason ? [{ text: `Review: ${request.reviewReason}`, tone: "context" as const }] : []),
         { text: `Shell executable: ${preview.executable}`, tone: "context" },
         { text: preview.command, tone: "hunk" },

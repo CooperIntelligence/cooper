@@ -50,6 +50,7 @@ export function parseRuleList(value: unknown, source: RuleSource): RuleFile {
 
     const { action, resource, effect } = entry;
     if (action !== "fs.read" && action !== "fs.write" && action !== "exec" &&
+      action !== "exec.background" && action !== "job.read" && action !== "job.kill" &&
       action !== "net" && action !== "mcp" && action !== "skill.read" && action !== "mcp.read") {
       throw new RuleConfigError(`${path}.action: Expected a known action kind`);
     }

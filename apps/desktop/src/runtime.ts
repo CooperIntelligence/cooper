@@ -3,8 +3,8 @@ import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
-  SessionGrants, SessionWriter, createRunCommandTool, createAutoReviewer, createSkillTool, diffText, discoverSkills,
-  hasSessionLocks, isRuntimeNotice, latestRuntimeNotice, listSessions, loadPermissionRules, loadProjectInstructions, loadSession, newSessionId, permissionModeNotice,
+  JobService, SessionGrants, SessionWriter, createRunCommandTool, createAutoReviewer, createSkillTool, diffText, discoverSkills,
+  hasSessionLocks, isRuntimeNotice, jobScope, latestRuntimeNotice, listSessions, loadPermissionRules, loadProjectInstructions, loadSession, newSessionId, permissionModeNotice,
   resumeSession, runAgent, sessionWriterBusy, sessionsDir, workspaceKey,
   type ApprovalOutcome, type ApprovalRequest, type LoadedSession, type Message,
   type ModeName, type Provider, type RunPhase, type SkillCatalog, type StopCause, type Tool, type ToolCall,
@@ -33,6 +33,8 @@ type Chat = {
   provider: Provider;
   mode: DesktopMode;
   grants: SessionGrants;
+  /** Owner id for this conversation's background jobs; never persisted. */
+  jobOwner: string;
   messages: Message[];
   writer: SessionWriter | null;
   sessionId: string | null;
@@ -73,7 +75,9 @@ function describeApproval({ preview, summary, reviewReason }: ApprovalRequest): 
   if (preview?.kind === "command") {
     return {
       title: "Run command",
-      preview: [`Purpose: ${preview.description}`, ...(reviewReason ? [`Review: ${reviewReason}`] : []),
+      preview: [`Purpose: ${preview.description}`,
+        ...(preview.note ? [`Note: ${preview.note}`] : []),
+        ...(reviewReason ? [`Review: ${reviewReason}`] : []),
         `${preview.shell} · ${preview.cwd}${preview.outbound ? " · outbound network enabled" : ""}`, preview.command].join("\n\n"),
     };
   }
@@ -87,6 +91,9 @@ function describeApproval({ preview, summary, reviewReason }: ApprovalRequest): 
 export class DesktopRuntime {
   private workspace?: Workspace;
   private chat?: Chat;
+  // Background jobs live in the Electron main process; each Chat owns its
+  // scope so a new conversation never inherits another one's jobs.
+  private readonly jobs = new JobService();
   private opening?: Promise<DesktopState>;
   private running?: Promise<DesktopState>;
   private controller?: AbortController;
@@ -190,6 +197,8 @@ export class DesktopRuntime {
       } catch { /* The regular draft view reports an unreadable draft or receipt. */ }
       const state = this.snapshot(workspace, chat);
       if (warning) state.draft.warning = warning;
+      // The old workspace's conversation jobs stop with its chat.
+      if (this.chat) void this.jobs.shutdown(this.chat.jobOwner);
       await this.workspace?.prepared.close();
       this.workspace = workspace;
       this.chat = chat;
@@ -219,6 +228,7 @@ export class DesktopRuntime {
     return {
       messages, config, provider, mode, notice, preserveFittingHistory,
       grants: new SessionGrants(),
+      jobOwner: randomUUID(),
       writer: saved?.header.version === 1 ? SessionWriter.from(saved) : null,
       sessionId: saved?.header.id ?? null,
       saved,
@@ -229,6 +239,9 @@ export class DesktopRuntime {
     this.requireIdle();
     const { workspace, chat: previous } = this.current();
     this.drafts.flush(this.draftKey(workspace, previous));
+    // Jobs belong to the conversation that started them; a new chat stops
+    // the previous owner's jobs instead of orphaning them.
+    void this.jobs.shutdown(previous.jobOwner);
     const saved = id === undefined ? undefined : resumeSession({ cwd: workspace.root, home: this.home, id });
     const chat = this.createChat(workspace, saved);
     const state = this.snapshot(workspace, chat);
@@ -492,7 +505,9 @@ export class DesktopRuntime {
       });
       for await (const event of runAgent({
         provider: chat.provider, model: chat.config.model, tools: workspace.tools,
-        messages: chat.messages, context: { root: workspace.root }, mode: chat.mode,
+        messages: chat.messages,
+        context: { root: workspace.root, jobs: jobScope(this.jobs, chat.jobOwner) },
+        mode: chat.mode,
         rules: permissionRules.rules,
         grants: chat.grants,
         resolveAsk: chat.mode === "auto"
@@ -627,6 +642,8 @@ export class DesktopRuntime {
     await this.running?.catch(() => {});
     await this.opening?.catch(() => {});
     try {
+      // Normal exit terminates every job tree this process still owns.
+      await this.jobs.shutdown();
       this.drafts.close();
     } finally {
       await this.workspace?.prepared.close();
