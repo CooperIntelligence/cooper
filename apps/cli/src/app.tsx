@@ -173,6 +173,8 @@ function previewLines(text: string, maxLines = 6): string[] {
 }
 
 function ReplyLine({ line, live }: { line: MarkdownLine; live: boolean }) {
+  // Markdown accent (headings, inline code): orange instead of the old cyan.
+  const accent = "#ff8c00";
   if (line.kind === "code-label") {
     return <Text dimColor wrap="truncate-end">{line.text}</Text>;
   }
@@ -183,7 +185,7 @@ function ReplyLine({ line, live }: { line: MarkdownLine; live: boolean }) {
   const text = (
     <Text
       bold={line.kind === "heading"}
-      color={line.kind === "heading" ? "cyan" : undefined}
+      color={line.kind === "heading" ? accent : undefined}
       wrap={live ? "truncate-end" : "wrap"}
     >
       {line.spans.length === 0
@@ -193,7 +195,7 @@ function ReplyLine({ line, live }: { line: MarkdownLine; live: boolean }) {
               key={index}
               bold={span.bold}
               italic={span.italic}
-              color={span.code ? "cyan" : undefined}
+              color={span.code ? accent : undefined}
             >
               {span.text}
             </Text>
