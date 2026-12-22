@@ -309,12 +309,12 @@ function ItemRow({ item, live = false }: { item: UiItem; live?: boolean }) {
   }
 
   // Dots, not glyphs: green = finished normally, red = ended abnormally,
-  // blinking default-color = still running. Denied keeps its own mark.
+  // yellow = denied, blinking default-color = still running.
   const icon =
     item.status === "running" ? (
       <BlinkDot />
     ) : item.status === "denied" ? (
-      <Text color="yellow">⊘</Text>
+      <Text color="yellow">●</Text>
     ) : item.status === "error" ? (
       <Text color="red">●</Text>
     ) : (
