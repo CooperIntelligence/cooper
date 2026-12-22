@@ -1,16 +1,16 @@
-# 使用参考
+# USAGE
 
 面向使用者的完整参考：命令行参数、交互命令、配置文件、权限模式与扩展接入。实现方式与设计约束见 [源码与设计](docs/README.md)，产品介绍见 [README](README.md)。
 
 ## 运行
 
-### Windows x64 原生试装
+### Windows x64 Setup
 
 运行对应版本的 `CooperSetup-<版本>-windows-x64.exe`。安装使用当前 Windows 账户。完成后打开新的终端，用 `cooper --version` 检查版本，再运行 `cooper`。
 
 重跑安装包可以修复安装文件和用户 `PATH`。如果 Cooper CLI 正在运行，先退出相应实例。卸载入口在 Windows「已安装的应用」里的 **Cooper CLI**，重装后仍可使用 `~/.cooper` 下的配置和会话。
 
-### Linux 原生安装
+### Linux Native Setup
 
 Linux x64 / arm64 上一行安装（安装脚本、运行时 tarball、launcher 与 `SHA256SUMS` 随每个 GitHub Release 发布）：
 
@@ -22,9 +22,13 @@ curl -fsSL https://github.com/CooperIntelligence/cooper/releases/latest/download
 
 重跑安装脚本会修复安装文件，`--version <版本>` 可安装并激活指定版本；如果 Cooper CLI 正在运行，安装会因运行锁立即报占用，先退出再重试。`cooper rollback` 回滚到上一个本地版本。卸载删除安装根与 `~/.local/bin/cooper` 软链即可，配置和会话仍在 `~/.cooper`。
 
-### npm 与源码运行
+### macOS Native Setup (not prepared)
 
-需要 Node.js 22.12.0 或更高版本。
+Loading... or you can send us a MacBook :)
+
+### npm
+
+Node.js >= 22.12.0
 
 ```bash
 npm install
