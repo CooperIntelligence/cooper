@@ -10,17 +10,9 @@
 
 重跑安装包可以修复安装文件和用户 `PATH`。如果 Cooper CLI 正在运行，先退出相应实例。卸载入口在 Windows「已安装的应用」里的 **Cooper CLI**，重装后仍可使用 `~/.cooper` 下的配置和会话。
 
-### Linux Native Setup
+### Linux x64 预览包
 
-Linux x64 / arm64 上一行安装（安装脚本、运行时 tarball、launcher 与 `SHA256SUMS` 随每个 GitHub Release 发布）：
-
-```bash
-curl -fsSL https://github.com/CooperIntelligence/cooper/releases/latest/download/install.sh | sh
-```
-
-安装到 `~/.local/share/cooper`（`--install-root` 可覆盖），并在 `~/.local/bin/cooper` 放软链，打开新终端后 `cooper --version` 即可用。脚本需要 `curl`（或 `wget`）、`tar`、`sha256sum` 与 `flock`（util-linux）；下载后对照同一 Release 的 `SHA256SUMS` 校验，资产缺失或校验不匹配会拒绝安装，不留半装状态。
-
-重跑安装脚本会修复安装文件，`--version <版本>` 可安装并激活指定版本；如果 Cooper CLI 正在运行，安装会因运行锁立即报占用，先退出再重试。`cooper rollback` 回滚到上一个本地版本。卸载删除安装根与 `~/.local/bin/cooper` 软链即可，配置和会话仍在 `~/.cooper`。
+alpha/rc 预览期暂不提供 Linux 一行安装命令，也不提供自动升级与回滚入口。Linux x64 的运行时包随 GitHub Release 提供：下载 `cooper-<版本>-linux-x64.tar.gz`，解压后运行 `bin/cooper`。稳定版发布后再启用原生安装脚本。当前只发布 x64，不发布未经验证的 arm64 包。
 
 ### macOS Native Setup (not prepared)
 

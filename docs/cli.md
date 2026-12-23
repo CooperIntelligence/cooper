@@ -55,7 +55,7 @@ npm run package && npm run package:linux     # SEA + 运行时 tarball
 
 首装走同卷暂存、暂存冒烟与原子改名；升级/修复持 `run.lock` 独占（`flock -n`，已有会话运行时立即报占用）后经 `--launcher-setup` 提交状态。遇到没有 `current.json` 的目录（解包过的 bundle）会拒绝覆盖。CI 的 `linux-runtime` job 构建并测试 launcher、shellcheck 安装脚本、并以 `--from dist` 走完整安装冒烟。
 
-发布时向 Release 追加的资产：`cooper-<版本>-linux-<arch>.tar.gz`、`cooper-launcher-<版本>-linux-<arch>`、`install.sh`（内容即 `scripts/install-native-cli.sh`）与 `SHA256SUMS`：
+alpha/rc 预览期不对外提供 Linux 一行安装入口，也不发布 arm64：公开 Release 只带 Linux x64 的运行时 tarball，用户解压后运行 `bin/cooper`。launcher 与安装脚本仍由 CI 构建和测试，等稳定版再随 Release 发布 `cooper-<版本>-linux-x64.tar.gz`、`cooper-launcher-<版本>-linux-x64`、`install.sh`（内容即 `scripts/install-native-cli.sh`）与 `SHA256SUMS`：
 
 ```bash
 (cd dist && sha256sum cooper-*-linux-*.tar.gz cooper-launcher-* > SHA256SUMS)
