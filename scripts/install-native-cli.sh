@@ -25,7 +25,7 @@ usage() {
   cat <<'EOF'
 Usage: install-native-cli.sh [options]
 
-  --version <v>        release version to install (default: latest release)
+  --version <v>        release version to install (alpha/rc must pass --version)
   --install-root <dir> installation root (default: ~/.local/share/cooper)
   --from <dir>         take tarball + launcher from <dir> instead of downloading
   --skip-path          do not create the ~/.local/bin/cooper symlink
@@ -157,7 +157,7 @@ else
   if [ -z "$version" ]; then
     download "$API_URL/releases/latest" "$assets/latest.json"
     tag=$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "$assets/latest.json" | head -n 1)
-    [ -n "$tag" ] || fail "could not resolve the latest release"
+    [ -n "$tag" ] || fail "could not resolve the latest stable release; pass --version for an alpha or rc release"
     version=${tag#v}
   fi
   version=${version#v}

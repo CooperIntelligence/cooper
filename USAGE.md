@@ -10,9 +10,15 @@
 
 重跑安装包可以修复安装文件和用户 `PATH`。如果 Cooper CLI 正在运行，先退出相应实例。卸载入口在 Windows「已安装的应用」里的 **Cooper CLI**，重装后仍可使用 `~/.cooper` 下的配置和会话。
 
-### Linux x64 预览包
+### Linux x64 原生安装
 
-alpha/rc 预览期暂不提供 Linux 一行安装命令，也不提供自动升级与回滚入口。Linux x64 的运行时包随 GitHub Release 提供：下载 `cooper-<版本>-linux-x64.tar.gz`，解压后运行 `bin/cooper`。稳定版发布后再启用原生安装脚本。当前只发布 x64，不发布未经验证的 arm64 包。
+alpha.4 起，Linux x64 提供原生启动器（launcher）：安装根是 `~/.local/share/cooper`（`--install-root` 可覆盖），`~/.local/bin/cooper` 指向 `<安装根>/bin/cooper`，已安装版本与回滚记录由 `current.json` 管理。预览期请显式指定版本，GitHub 的 `releases/latest` 不解析 pre-release：
+
+```bash
+curl -fsSL https://github.com/CooperIntelligence/cooper/releases/download/v0.2.0-alpha.4/install.sh | sh -s -- --version 0.2.0-alpha.4
+```
+
+脚本需要 `curl`（或 `wget`）、`tar`、`sha256sum` 与 `flock`（util-linux）；下载该版本的运行时 tarball 和 launcher，对照同版本 Release 的 `SHA256SUMS` 校验，资产缺失或校验不匹配会拒绝安装，不留半装状态。重跑安装脚本会修复安装文件，`--version <版本>` 可安装并激活指定版本；安装与运行中的 CLI 通过 `run.lock` 互斥，有会话运行时安装会立即报占用。`cooper rollback` 回滚到上一个已安装版本；`cooper update` 当前不可用。卸载删除安装根与 `~/.local/bin/cooper` 软链即可，配置和会话仍在 `~/.cooper`。目前只发布并测试 x64，不发布 arm64；后续预览版请替换命令中的版本号。
 
 ### macOS Native Setup (not prepared)
 
