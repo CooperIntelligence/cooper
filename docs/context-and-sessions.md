@@ -72,5 +72,6 @@ limit     = floor(budget * 0.92)
 - 恢复视图过滤运行时通知、压缩占位与续传数据，只呈现可见内容；展示推理与进程内授权只存在于运行中。
 - `--resume` 不恢复权限模式：一律从 `--mode`、`config.json` 的 `mode` 或默认 `ask` 开始；Auto 也不会隐式恢复，需要显式选择。
 - 恢复后若档位变化导致预算不足：无头模式报告原因并以退出码 1 结束（不发请求、不改会话文件），TUI 弹确认、压缩成功后才提交切换。
+- 打开或继续 v2/v3 会话时，CLI 在持锁的写入器上调用 `prepareCliSession()`：前一进程留下的未闭合运行或需要修复的工具组先由 `writer.recover()` 写入恢复检查点与 `interrupted` 终态。没有待核对证据即可继续；有 `needsReview` 时，TUI 的下一条消息先触发只读核对（`reviewOnly`、`recoveryReadOnly`，用户输入留在输入框），核对完成后再次发送才以 `reviewConfirmed` 确认并继续。日志损坏时会话被拒绝继续；headless 只接受已就绪会话并提示改用交互式 CLI。
 
 相关测试：[估算](../packages/core/test/estimator.test.ts)、[分组](../packages/core/test/groups.test.ts)、[压缩与预算](../packages/core/test/context.test.ts)、[会话与恢复](../packages/core/test/session.test.ts)、[图片附件与工具图片](../packages/core/test/images.test.ts)、[恢复视图](../apps/cli/test/session-view.test.ts)、[启动模式](../apps/cli/test/args.test.ts)、[无头存档往返](../apps/cli/test/headless.test.ts)。
