@@ -67,7 +67,7 @@ import { ConfigEditor, configFieldIndex } from "./config-editor.js";
 import type { McpReport } from "@cooper/host";
 import { configureWebSearchTool, createProvider } from "@cooper/host";
 import { buildResumeView } from "./session-view.js";
-import { CliSessionRun, reloadReadySession, requireReadySession } from "./session-run.js";
+import { CliSessionRun, prepareCliSession, recoveryStateOf, type CliRecoveryState } from "./session-run.js";
 import { formatSkills, resolveSkillPrompt, skillTools } from "./skills.js";
 import { parseSettings, readSettingsDocument, writeSettingsDocument, type SettingsDocument } from "@cooper/host";
 import { splitCompletedLines, splitContent } from "./stream-lines.js";
@@ -83,6 +83,11 @@ export const tuiRenderOptions = {
 } satisfies RenderOptions;
 
 type ModelConfirmation = { text: string; resolve: (confirmed: boolean) => void };
+
+const RECOVERY_REVIEW_PROMPT =
+  "The user asked to review an interrupted run. Check current state with read-only tools and report any uncertain effects.";
+const RECOVERY_REVIEW_FINISHED =
+  "Read-only recovery review finished. Review the findings above, then send your message again to continue.";
 
 function ModelConfirmationPanel({ confirmation }: { confirmation: ModelConfirmation }) {
   const { columns, rows } = useWindowSize();
@@ -594,6 +599,13 @@ export function App({
   const notice = (text: string, tone: "info" | "error" = "info") => {
     pushCommitted({ id: nextId.current++, kind: "notice", tone, text });
   };
+  const announceRecovery = (state: CliRecoveryState) => {
+    if (state === "review") {
+      notice("This session has an interrupted turn with unverified tool outcomes. Send a message to start a read-only review; that message is held until the review finishes.");
+    } else if (state === "reviewed") {
+      notice("The read-only recovery review is complete. Send your next message to confirm and continue.");
+    }
+  };
 
   const prepareConfig = (config: Config) => {
     const current = active.current;
@@ -877,11 +889,15 @@ export function App({
     let next: ReturnType<typeof prepareConfig>;
     let changed: boolean;
     let compacted: boolean;
+    let recovery: CliRecoveryState = "ready";
     const modeMessage = permissionModeNotice(modeState);
     try {
       if (isDurableSessionVersion(loaded.header.version)) {
         writer = SessionWriter.from(loaded, { writeV2: true });
-        loaded = reloadReadySession(writer);
+        const prepared = prepareCliSession(writer);
+        if (prepared.state === "blocked") throw new Error(prepared.message ?? "This session cannot be continued.");
+        recovery = prepared.state;
+        loaded = prepared.session;
       }
       next = prepareConfig(selectModelTier(active.current.config,
         loaded.modelSelection ? loaded.modelSelection.tier : undefined));
@@ -932,6 +948,7 @@ export function App({
     setStaticKey((key) => key + 1);
     if (changed) notice(`Saved model settings changed. Using ${visiblePreviewText(describeModel(next.config))}.`);
     if (compacted) notice("Context compacted for the selected model.");
+    announceRecovery(recovery);
   };
 
   const compactNow = async () => {
@@ -1147,6 +1164,7 @@ export function App({
           notice(`Saved model settings changed. Using ${visiblePreviewText(describeModel(config))}.`);
         }
         if (effective !== original) notice("Context compacted for the selected model.");
+        if (resumed) announceRecovery(recoveryStateOf(resumed));
       } catch (error) {
         exit(error instanceof Error ? error : new Error(String(error)));
       }
@@ -1221,7 +1239,7 @@ export function App({
       }
       if (sessionWriter && !sessionWriter.hasWriteAccess && parsed.kind === "command" &&
           !["resume", "clear", "exit", "help", "status", "sessions", "tools", "mcp", "skills"].includes(parsed.name)) {
-        notice("Recover the last turn in Cooper Desktop or use /clear to start a new conversation.", "info");
+        notice("This session is not writable. Use /resume or /clear to start a new conversation.", "info");
         return;
       }
       await handleCommand(parsed);
@@ -1232,10 +1250,21 @@ export function App({
     if (!text || busyRef.current) return;
     const durable = sessionWriter !== null && sessionWriter !== undefined &&
       isDurableSessionVersion(sessionWriter.header.version);
+    let recovery: "review" | "confirm" | undefined;
+    let reviewTurnId: string | undefined;
     if (durable) {
       try {
-        if (!sessionWriter!.hasWriteAccess) throw new Error("Recover the last turn in Cooper Desktop, then use /resume.");
-        reloadReadySession(sessionWriter!);
+        if (!sessionWriter!.hasWriteAccess) {
+          throw new Error("This session is not writable. Use /resume or /clear to start a new conversation.");
+        }
+        const prepared = prepareCliSession(sessionWriter!);
+        if (prepared.state === "blocked") throw new Error(prepared.message ?? "This session cannot be continued.");
+        if (prepared.state === "review") {
+          recovery = "review";
+          reviewTurnId = prepared.reviewTurnId;
+        } else if (prepared.state === "reviewed") {
+          recovery = "confirm";
+        }
       } catch (error) {
         notice(visiblePreviewText(error instanceof Error ? error.message : String(error)), "error");
         return;
@@ -1251,7 +1280,9 @@ export function App({
 
     let prompt: Awaited<ReturnType<typeof resolveSkillPrompt>>;
     try {
-      prompt = await resolveSkillPrompt(text, skills);
+      prompt = recovery === "review"
+        ? { user: { role: "user", content: RECOVERY_REVIEW_PROMPT, runtime: "recovery" } }
+        : await resolveSkillPrompt(text, skills);
     } catch (error) {
       notice(visiblePreviewText(error instanceof Error ? error.message : String(error)), "error");
       busyRef.current = false;
@@ -1436,13 +1467,25 @@ export function App({
     const onStop = () => warnSession(run?.requestStop() ?? null);
     try {
       if (durable) {
+        const runMessages = recovery === "review"
+          ? [prompt.user]
+          : prompt.activation ? [prompt.activation, prompt.user] : [prompt.user];
         run = new CliSessionRun(
           sessionWriter!,
-          prompt.activation ? [prompt.activation, prompt.user] : [prompt.user],
-          runId,
+          runMessages,
+          recovery === "review"
+            ? { runId, ...(reviewTurnId === undefined ? {} : { turnId: reviewTurnId }), reviewOnly: true }
+            : { runId, ...(recovery === "confirm" ? { reviewConfirmed: true } : {}) },
         );
         controller.signal.addEventListener("abort", onStop, { once: true });
-        push({ id: nextId.current++, kind: "user", text });
+        if (recovery === "review") {
+          push({
+            id: nextId.current++, kind: "notice", tone: "info",
+            text: "Checking the interrupted run in read-only mode. Your message is held until the review finishes.",
+          });
+        } else {
+          push({ id: nextId.current++, kind: "user", text });
+        }
       }
       const preserve = preserveFittingHistory.current;
       preserveFittingHistory.current = false;
@@ -1472,6 +1515,7 @@ export function App({
         signal: controller.signal,
         beforeTool: run?.beforeTool,
         requireCompleteResponse: durable,
+        recoveryReadOnly: recovery === "review",
         approve: (request) =>
           new Promise<ApprovalOutcome>((resolve) => {
             run?.awaitingApproval();
@@ -1653,9 +1697,14 @@ export function App({
       controller.signal.removeEventListener("abort", onStop);
       if (durable) {
         try {
-          const current = loadSession(sessionWriter!.file);
-          history.current = [history.current[0]!, ...current.messages];
-          requireReadySession(current);
+          const prepared = prepareCliSession(sessionWriter!);
+          history.current = [history.current[0]!, ...prepared.session.messages];
+          if (prepared.state === "blocked") {
+            notice(prepared.message ?? "This session cannot be continued.", "error");
+            sessionWriter!.close();
+          } else if (recovery !== "review" && prepared.state !== "ready") {
+            announceRecovery(prepared.state);
+          }
         } catch {
           sessionWriter!.close();
         }
@@ -1665,6 +1714,10 @@ export function App({
       setBusy(false);
       setReasoningHint(null);
       setLiveReasoning(null);
+    }
+    if (recovery === "review") {
+      setInput(text);
+      if (outcome === "completed") notice(RECOVERY_REVIEW_FINISHED);
     }
   };
 

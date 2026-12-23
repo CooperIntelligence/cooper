@@ -58,7 +58,7 @@ CLI 要求单次请求显式使用 `-p` 或 `--print`。`update [--check]` 和 `
 
 安装脚本解决的是「装」，一键安装解决的是「怎么拿到脚本和产物」。两条平台对等的入口都以 GitHub Release 资产为唯一来源，不从仓库 raw 地址或构建产物目录拉取：
 
-- **Linux**：`install.sh` 随 Release 发布，`curl -fsSL https://github.com/CooperIntelligence/cooper/releases/latest/download/install.sh | sh` 完成安装。脚本职责严格限定为：按 `uname -m` 映射到 Release 资产名、下载运行时 tarball 与 launcher、对照 `SHA256SUMS` 校验、走「Linux 安装与 PATH」一节的暂存流程、放 `~/.local/bin` 软链、冒烟 `--version`。脚本不实现版本状态机：激活与回滚始终由 launcher 的 `current.json` 契约负责，脚本只是搬运与首装。
+- **Linux**：alpha.4 起 Linux x64 native launcher 进入公开预览，`install.sh` 随 Release 发布；预览期一行安装必须显式传 `--version`，因为 GitHub 的 `releases/latest` 不解析 Pre-release（[Preview Release Channels](../../implemented/process/2026-12-23-preview-release-channels.md)）。脚本职责严格限定为：按 `uname -m` 映射到 Release 资产名、下载运行时 tarball 与 launcher、对照 `SHA256SUMS` 校验、走「Linux 安装与 PATH」一节的暂存流程、放 `~/.local/bin` 软链、冒烟 `--version`。脚本不实现版本状态机：激活与回滚始终由 launcher 的 `current.json` 契约负责，脚本只是搬运与首装。
 - **Windows**：CooperSetup 仍是主路径；对等的一行入口是 `install.ps1 | iex` 引导，下载同一份 Setup 并以 `/VERYSILENT` 静默运行。引导只负责取回与启动，不复制任何安装逻辑。
 
 Release 资产清单在现有 `cooper-<版本>-linux-<arch>.tar.gz` 与 `CooperSetup-<版本>-windows-x64.exe` 之外增加 `install.sh`、`install.ps1` 和 `SHA256SUMS`（覆盖全部二进制资产）。校验规则挂入[发布策略](../../implemented/process/2026-11-10-release-strategy.md)与[标签纪律](../../implemented/process/2026-11-10-tag-discipline.md)：安装脚本只信与资产同 Release 发布的 `SHA256SUMS`，校验失败即拒绝安装，不做「警告后继续」。脚本按 `uname -m` 解析架构，没有对应资产的平台（含 macOS）明确报不支持并以非零码退出。

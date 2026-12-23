@@ -734,7 +734,7 @@ export class SessionWriter {
   static from(session: LoadedSession, options: { writeV2?: boolean } = {}): SessionWriter {
     const writer = new SessionWriter(session.header, session.file);
     if (supportsDurableRuns(session.header.version)) {
-      if (!options.writeV2) throw new Error("Continue this v2 conversation in Cooper Desktop.");
+      if (!options.writeV2) throw new Error("Continue this durable conversation with write access.");
       writer.release = acquireSessionLock(session.file);
     }
     try {

@@ -65,7 +65,7 @@ it.skipIf(!hasSessionLocks())("stops a v2 headless run when it cannot durably di
     const saved = loadSession(writer.file);
     expect(saved.runs[0]?.end).toMatchObject({ status: "failed", reason: "storage-error", phase: "storage" });
     expect([...saved.toolUi.values()][0]?.recovery).toBe("unconfirmed");
-    expect(() => requireReadySession(saved)).toThrow("Cooper Desktop");
+    expect(() => requireReadySession(saved)).toThrow("Cooper CLI");
     expect(await readFile(writer.file, "utf8")).not.toContain('"type":"tool-dispatched"');
   } finally {
     writer.close();

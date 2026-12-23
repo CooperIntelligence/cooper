@@ -10,17 +10,15 @@
 
 重跑安装包可以修复安装文件和用户 `PATH`。如果 Cooper CLI 正在运行，先退出相应实例。卸载入口在 Windows「已安装的应用」里的 **Cooper CLI**，重装后仍可使用 `~/.cooper` 下的配置和会话。
 
-### Linux Native Setup
+### Linux x64 原生安装
 
-Linux x64 / arm64 上一行安装（安装脚本、运行时 tarball、launcher 与 `SHA256SUMS` 随每个 GitHub Release 发布）：
+alpha.4 起，Linux x64 提供原生启动器（launcher）：安装根是 `~/.local/share/cooper`（`--install-root` 可覆盖），`~/.local/bin/cooper` 指向 `<安装根>/bin/cooper`，已安装版本与回滚记录由 `current.json` 管理。预览期请显式指定版本，GitHub 的 `releases/latest` 不解析 pre-release：
 
 ```bash
-curl -fsSL https://github.com/CooperIntelligence/cooper/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/CooperIntelligence/cooper/releases/download/v0.2.0-alpha.4/install.sh | sh -s -- --version 0.2.0-alpha.4
 ```
 
-安装到 `~/.local/share/cooper`（`--install-root` 可覆盖），并在 `~/.local/bin/cooper` 放软链，打开新终端后 `cooper --version` 即可用。脚本需要 `curl`（或 `wget`）、`tar`、`sha256sum` 与 `flock`（util-linux）；下载后对照同一 Release 的 `SHA256SUMS` 校验，资产缺失或校验不匹配会拒绝安装，不留半装状态。
-
-重跑安装脚本会修复安装文件，`--version <版本>` 可安装并激活指定版本；如果 Cooper CLI 正在运行，安装会因运行锁立即报占用，先退出再重试。`cooper rollback` 回滚到上一个本地版本。卸载删除安装根与 `~/.local/bin/cooper` 软链即可，配置和会话仍在 `~/.cooper`。
+脚本需要 `curl`（或 `wget`）、`tar`、`sha256sum` 与 `flock`（util-linux）；下载该版本的运行时 tarball 和 launcher，对照同版本 Release 的 `SHA256SUMS` 校验，资产缺失或校验不匹配会拒绝安装，不留半装状态。重跑安装脚本会修复安装文件，`--version <版本>` 可安装并激活指定版本；安装与运行中的 CLI 通过 `run.lock` 互斥，有会话运行时安装会立即报占用。`cooper rollback` 回滚到上一个已安装版本；`cooper update` 当前不可用。卸载删除安装根与 `~/.local/bin/cooper` 软链即可，配置和会话仍在 `~/.cooper`。目前只发布并测试 x64，不发布 arm64；后续预览版请替换命令中的版本号。
 
 ### macOS Native Setup (not prepared)
 
@@ -227,8 +225,8 @@ echo "列出行数最多的文件" | npm run dev -- -p
 ### Desktop 草稿与回合恢复
 
 - Desktop 按工作区和会话保存草稿，用户消息写入会话后才清空输入框。重开时如有发送状态待确认的草稿，先检查会话记录，再选择继续编辑。
-- Desktop 新建的 v2 会话会记录回合终态。重开时，Cooper 会核对未确认的提交，并在找到原记录后打开对应会话。被停止或中断的回合可点 **Continue**。如果有副作用的工具结果未知，先点 **Review interrupted tools** 做只读核对，再确认继续。
-- TUI 和 headless 可以恢复已完成的 v2 会话，待恢复的回合在 Desktop 处理。已有 v1 会话继续使用原格式。
+- Desktop 新建的 v2/v3 会话会记录回合终态。重开时，Cooper 会核对未确认的提交，并在找到原记录后打开对应会话。被停止或中断的回合可点 **Continue**。如果有副作用的工具结果未知，先点 **Review interrupted tools** 做只读核对，再确认继续。
+- 新建会话写 v3，与 v2 共用持久运行日志。TUI 和 headless 可在持有锁时继续已经观察到终态（完成、用户停止、轮次上限或运行失败）且没有待核对工具结果的 v2/v3 会话。CLI 会自行收尾崩溃留下的运行：有不确定的工具结果时，TUI 中的下一条消息先触发一次只读核对，核对完成后再次按 Enter 确认继续；headless 对需要交互核对的会话提示改用交互式 CLI。会话日志损坏时 CLI 报告错误，建议 `/clear` 或换一个会话。已有 v1 会话继续使用原格式。
 
 ## 工具
 
