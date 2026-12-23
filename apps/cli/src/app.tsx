@@ -5,12 +5,15 @@ import { Box, Static, Text, useApp, useInput, useWindowSize, type RenderOptions 
 import TextInput from "ink-text-input";
 import Spinner from "ink-spinner";
 import {
+  JobService,
   SessionGrants,
   SessionWriter,
   createRunCommandTool,
   createAutoReviewer,
   contextInputBudget,
   estimateContextTokens,
+  isDurableSessionVersion,
+  jobScope,
   listSessions,
   loadPermissionRules,
   loadSession,
@@ -171,6 +174,8 @@ function previewLines(text: string, maxLines = 6): string[] {
 }
 
 function ReplyLine({ line, live }: { line: MarkdownLine; live: boolean }) {
+  // Markdown accent (headings, inline code): orange instead of the old cyan.
+  const accent = "#ff8c00";
   if (line.kind === "code-label") {
     return <Text dimColor wrap="truncate-end">{line.text}</Text>;
   }
@@ -181,7 +186,7 @@ function ReplyLine({ line, live }: { line: MarkdownLine; live: boolean }) {
   const text = (
     <Text
       bold={line.kind === "heading"}
-      color={line.kind === "heading" ? "cyan" : undefined}
+      color={line.kind === "heading" ? accent : undefined}
       wrap={live ? "truncate-end" : "wrap"}
     >
       {line.spans.length === 0
@@ -191,7 +196,7 @@ function ReplyLine({ line, live }: { line: MarkdownLine; live: boolean }) {
               key={index}
               bold={span.bold}
               italic={span.italic}
-              color={span.code ? "cyan" : undefined}
+              color={span.code ? accent : undefined}
             >
               {span.text}
             </Text>
@@ -239,6 +244,20 @@ function StartupHeader({ item }: { item: Extract<UiItem, { kind: "header" }> }) 
       </Box>
     </Box>
   );
+}
+
+/**
+ * Status dot for a tool still running: the default terminal foreground color
+ * (so it inverts with light/dark backgrounds), blinking like a cursor. Only
+ * ever rendered in the live region — finished rows commit their final dot once.
+ */
+function BlinkDot() {
+  const [on, setOn] = useState(true);
+  useEffect(() => {
+    const timer = setInterval(() => setOn((visible) => !visible), 500);
+    return () => clearInterval(timer);
+  }, []);
+  return <Text>{on ? "●" : " "}</Text>;
 }
 
 function ItemRow({ item, live = false }: { item: UiItem; live?: boolean }) {
@@ -290,15 +309,17 @@ function ItemRow({ item, live = false }: { item: UiItem; live?: boolean }) {
     );
   }
 
+  // Dots, not glyphs: green = finished normally, red = ended abnormally,
+  // yellow = denied, blinking default-color = still running.
   const icon =
     item.status === "running" ? (
-      <Spinner type="dots" />
+      <BlinkDot />
     ) : item.status === "denied" ? (
-      <Text color="yellow">⊘</Text>
+      <Text color="yellow">●</Text>
     ) : item.status === "error" ? (
-      <Text color="red">✗</Text>
+      <Text color="red">●</Text>
     ) : (
-      <Text color="green">✓</Text>
+      <Text color="green">●</Text>
     );
 
   const headline = item.summary.split(/\r?\n/)[0] ?? item.summary;
@@ -399,6 +420,10 @@ export function App({
   // is fixed at mount (--no-session never starts saving on clear either).
   const [sessionWriter, setSessionWriter] = useState(session);
   useEffect(() => () => sessionWriter?.close(), [sessionWriter]);
+  // Normal exit terminates the process tree of every job this TUI owns.
+  useEffect(() => () => {
+    void jobsRef.current.shutdown();
+  }, []);
   const sessionsEnabled = useRef(session !== null).current;
   const history = useRef<Message[]>([
     {
@@ -420,6 +445,10 @@ export function App({
   const permissionRules = useRef<readonly Rule[]>([]);
   // Approvals for this conversation only; cleared on /clear and /resume.
   const grants = useRef(new SessionGrants());
+  // Background jobs live in this TUI process; the owner id binds them to the
+  // current conversation so a cleared conversation cannot see or stop them.
+  const jobsRef = useRef(new JobService());
+  const jobOwnerRef = useRef(randomUUID());
   const preserveFittingHistory = useRef(false);
   const modelConfirmationRef = useRef<ModelConfirmation | null>(null);
   const [modelConfirmation, setModelConfirmation] = useState<ModelConfirmation | null>(null);
@@ -760,7 +789,7 @@ export function App({
     let writer: SessionWriter | null = null;
     if (sessionsEnabled) {
       try {
-        writer = SessionWriter.create({ cwd: root, model: next.config.model });
+        writer = SessionWriter.create({ cwd: root, model: next.config.model, version: 3 });
         saveModelSelection(writer, next.config, [], []);
       } catch (error) {
         notice(
@@ -773,6 +802,10 @@ export function App({
     }
     // A fresh chat has its own startup model choice and no inherited grants.
     grants.current.clear();
+    // Background jobs belong to the old conversation: stop them rather than
+    // leaving processes the new conversation can neither see nor own.
+    void jobsRef.current.shutdown(jobOwnerRef.current);
+    jobOwnerRef.current = randomUUID();
     activateConfig(next);
     preserveFittingHistory.current = false;
     setSessionWriter(writer);
@@ -846,7 +879,7 @@ export function App({
     let compacted: boolean;
     const modeMessage = permissionModeNotice(modeState);
     try {
-      if (loaded.header.version === 2) {
+      if (isDurableSessionVersion(loaded.header.version)) {
         writer = SessionWriter.from(loaded, { writeV2: true });
         loaded = reloadReadySession(writer);
       }
@@ -873,6 +906,9 @@ export function App({
     }
     // A resumed conversation never restores approvals from the old process.
     grants.current.clear();
+    // Same for background jobs: the new conversation does not inherit them.
+    void jobsRef.current.shutdown(jobOwnerRef.current);
+    jobOwnerRef.current = randomUUID();
     activateConfig(next);
     preserveFittingHistory.current = needsResumeBudgetCheck(next.config, loaded.modelSelection);
     setSessionWriter(writer);
@@ -1050,7 +1086,7 @@ export function App({
         // No run in this process yet: fall back to the session's on-disk
         // ledger so a resumed session can still show its last run.
         const ledgerFile =
-          sessionWriter !== null && sessionWriter.header.version === 2
+          sessionWriter !== null && isDurableSessionVersion(sessionWriter.header.version)
             ? sessionMetricsFile(sessionWriter.file)
             : null;
         const fromDisk = ledgerFile !== null ? readLastRunSummary(ledgerFile) : null;
@@ -1194,7 +1230,8 @@ export function App({
 
     const text = value.trim();
     if (!text || busyRef.current) return;
-    const durable = sessionWriter?.header.version === 2;
+    const durable = sessionWriter !== null && sessionWriter !== undefined &&
+      isDurableSessionVersion(sessionWriter.header.version);
     if (durable) {
       try {
         if (!sessionWriter!.hasWriteAccess) throw new Error("Recover the last turn in Cooper Desktop, then use /resume.");
@@ -1414,7 +1451,11 @@ export function App({
         model: config.model,
         tools,
         messages: history.current,
-        context: { root },
+        context: {
+          root,
+          jobs: jobScope(jobsRef.current, jobOwnerRef.current),
+          imageInput: config.modelSelection?.imageInput === true,
+        },
         mode: modeRef.current,
         rules: permissionRules.current,
         grants: grants.current,

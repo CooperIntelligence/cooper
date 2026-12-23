@@ -30,6 +30,21 @@ describe("grantKey", () => {
     expect(grantKey({ kind: "skill.read", ref: "project:review" })).toBe("skill.read:project:review");
     expect(grantKey({ kind: "skill.read" })).toBe("skill.read:*");
   });
+
+  it("keeps foreground and background grants for the same command apart", () => {
+    const background: Action = {
+      kind: "exec.background", command: "npm test", cwd: "/ws", analyzable: true, segments: ["npm test"],
+    };
+    expect(grantKey(background)).toBe("exec.background:npm test");
+    expect(grantKey(exec("npm test"))).toBe("exec:npm test");
+    expect(grantKey(background)).not.toBe(grantKey(exec("npm test")));
+  });
+
+  it("keys job grants by id, with a wildcard for listing", () => {
+    expect(grantKey({ kind: "job.read" })).toBe("job.read:*");
+    expect(grantKey({ kind: "job.read", job: "job-x" })).toBe("job.read:job-x");
+    expect(grantKey({ kind: "job.kill", job: "job-x" })).toBe("job.kill:job-x");
+  });
 });
 
 describe("SessionGrants", () => {

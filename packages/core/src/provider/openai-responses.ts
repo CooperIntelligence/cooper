@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import type {
   FunctionTool,
+  ResponseFunctionCallOutputItemList,
   ResponseFunctionToolCall,
   ResponseInputItem,
   ResponseOutputMessage,
@@ -8,6 +9,7 @@ import type {
 } from "openai/resources/responses/responses";
 import { z } from "zod";
 import type { Message, ToolCall } from "../types.js";
+import { appendImagePlaceholders, imageAttachmentDataUrl } from "../attachments.js";
 import { estimateTextTokens } from "../context/estimator.js";
 import { modelOptionsForRequest } from "./types.js";
 import {
@@ -29,6 +31,13 @@ export type OpenAIResponsesOptions = {
   maxOutputTokens?: number;
   requestReasoningSummary?: boolean;
   modelOptions?: ModelRequestOptions;
+  /** Overrides the Cooper home anchor for image attachments; tests isolate it. */
+  attachmentHome?: string;
+};
+
+type InputItemOptions = {
+  includeImages: boolean;
+  attachmentHome?: string;
 };
 
 type ReplayItem = ResponseOutputMessage | ResponseFunctionToolCall | ResponseReasoningItem;
@@ -81,17 +90,40 @@ function readAssistant(items: ReplayItem[]): { content: string; toolCalls: ToolC
   return { content, toolCalls };
 }
 
-function toInputItems(
+export function toInputItems(
   message: Message,
   owner: ContinuationOwner,
   prefix: string,
+  options: InputItemOptions = { includeImages: true },
 ): ResponseInputItem[] {
   switch (message.role) {
     case "system":
     case "user":
       return [{ type: "message", role: message.role, content: message.content }];
-    case "tool":
-      return [{ type: "function_call_output", call_id: message.toolCallId, output: message.content }];
+    case "tool": {
+      const images = message.images ?? [];
+      if (images.length === 0) {
+        return [{ type: "function_call_output", call_id: message.toolCallId, output: message.content }];
+      }
+      if (!options.includeImages) {
+        return [{
+          type: "function_call_output",
+          call_id: message.toolCallId,
+          output: appendImagePlaceholders(message.content, images, "not sent: estimate only"),
+        }];
+      }
+      const content: ResponseFunctionCallOutputItemList = [];
+      if (message.content.length > 0) content.push({ type: "input_text", text: message.content });
+      for (const image of images) {
+        content.push({
+          type: "input_image",
+          image_url: imageAttachmentDataUrl(image.ref, {
+            ...(options.attachmentHome === undefined ? {} : { home: options.attachmentHome }),
+          }),
+        });
+      }
+      return [{ type: "function_call_output", call_id: message.toolCallId, output: content }];
+    }
     case "assistant": {
       const state = message.continuation;
       if (state && state.scope === "response" && matchesOwner(state, owner) &&
@@ -139,7 +171,7 @@ export class OpenAIResponsesProvider implements Provider {
     this.endpoint = hashString(this.client.baseURL.replace(/\/+$/, ""));
   }
 
-  private wireInput(request: ChatRequest) {
+  private wireInput(request: ChatRequest, includeImages = true) {
     const owner: ContinuationOwner = {
       protocol: "openai-responses", endpoint: this.endpoint, model: request.model,
     };
@@ -152,9 +184,13 @@ export class OpenAIResponsesProvider implements Provider {
       strict: false,
     }));
     const input: ResponseInputItem[] = [];
+    const options: InputItemOptions = {
+      includeImages,
+      ...(this.options.attachmentHome === undefined ? {} : { attachmentHome: this.options.attachmentHome }),
+    };
     let prefix = historySeed(undefined, tools);
     for (const message of request.messages) {
-      for (const item of toInputItems(message, owner, prefix)) {
+      for (const item of toInputItems(message, owner, prefix, options)) {
         input.push(item);
         prefix = extendHistoryHash(prefix, item);
       }
@@ -163,7 +199,7 @@ export class OpenAIResponsesProvider implements Provider {
   }
 
   estimateInputTokens(request: ChatRequest): number {
-    const { input, tools } = this.wireInput(request);
+    const { input, tools } = this.wireInput(request, false);
     return estimateTextTokens(JSON.stringify({ input, tools }));
   }
 

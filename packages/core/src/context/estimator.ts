@@ -1,4 +1,4 @@
-import type { Message, ToolSpec } from "../types.js";
+import type { ImageBlock, Message, ToolSpec } from "../types.js";
 
 /**
  * Token estimation without a vendor tokenizer.
@@ -38,8 +38,28 @@ export function estimateTextTokens(text: string): number {
   return Math.ceil(cjk * CJK_TOKENS_PER_CHAR + latin / LATIN_CHARS_PER_TOKEN);
 }
 
+const IMAGE_TOKENS_PER_PIXEL = 1 / 750;
+const IMAGE_TOKEN_FLOOR = 256;
+const IMAGE_TOKEN_CEILING = 8192;
+
+/**
+ * Conservative per-image estimate from the header dimensions. Providers bill
+ * images by their own geometry rules; this bound avoids both the base64 length
+ * (which wildly overstates) and ignoring images entirely.
+ */
+export function estimateImageTokens(image: ImageBlock): number {
+  const { width, height } = image.ref;
+  return Math.min(
+    IMAGE_TOKEN_CEILING,
+    Math.max(IMAGE_TOKEN_FLOOR, Math.ceil((width * height) * IMAGE_TOKENS_PER_PIXEL)),
+  );
+}
+
 export function estimateMessageTokens(message: Message): number {
   let tokens = MESSAGE_OVERHEAD + estimateTextTokens(message.content);
+  if (message.role === "tool" && message.images !== undefined) {
+    for (const image of message.images) tokens += estimateImageTokens(image);
+  }
   if (message.role === "assistant" && message.toolCalls) {
     for (const call of message.toolCalls) {
       tokens +=

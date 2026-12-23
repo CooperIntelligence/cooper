@@ -7,6 +7,7 @@ import cliPackage from "../package.json" with { type: "json" };
 import {
   SessionWriter,
   discoverSkills,
+  isDurableSessionVersion,
   listSessions,
   loadProjectInstructions,
   resumeSession,
@@ -231,7 +232,7 @@ async function main(): Promise<void> {
 
     if (args.resume !== null) {
       resumed = resumeSession({ cwd: root, id: args.resume });
-      if (resumed.header.version === 2) {
+      if (isDurableSessionVersion(resumed.header.version)) {
         if (!args.session) throw new Error("Resuming a v2 conversation requires session writes.");
         session = SessionWriter.from(resumed, { writeV2: true });
         resumed = reloadReadySession(session);
@@ -251,7 +252,7 @@ async function main(): Promise<void> {
     if (args.resume !== null && resumed !== null) {
       session ??= args.session ? SessionWriter.from(resumed) : null;
     } else if (args.session) {
-      session = SessionWriter.create({ cwd: root, model: config.model });
+      session = SessionWriter.create({ cwd: root, model: config.model, version: 3 });
     }
   } catch (error) {
     fail(error);

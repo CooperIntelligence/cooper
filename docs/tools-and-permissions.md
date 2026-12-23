@@ -4,7 +4,7 @@
 
 这一页描述当前权限模型的完整设计：一个动作是什么、谁来决定、规则存在哪里、审批如何发生，以及哪些部分还在迁移中。工具清单与按键的用户视角说明见 [使用参考](../USAGE.md)。
 
-> 状态：单引擎已上线（文件、shell、网络、MCP、skill 五类动作都走 `decide()`）。
+> 状态：单引擎已上线（文件、shell（前台与后台）、任务、网络、MCP、skill、git 七族动作都走 `decide()`）。
 > 旧模式枚举与 `PermissionPolicy` 已删除；agent 接收 `mode`。
 
 ## 工具契约
@@ -66,12 +66,15 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 
 ## 动作
 
-[`Action`](../packages/core/src/permission/action.ts) 有十一种，由工具在解析输入后构造：
+[`Action`](../packages/core/src/permission/action.ts) 有十四种，由工具在解析输入后构造：
 
 | kind | 携带 | 资源字符串（规则匹配用） |
 | --- | --- | --- |
 | `fs.read` / `fs.write` | 规范化路径 + 边界判定 | 工作区相对路径 |
 | `exec` | 原始命令、cwd、分段结果 | 每个命令段，或整条命令（不可分析时） |
+| `exec.background` | 同 `exec`，但启动即转后台 | 每个命令段，或整条命令（不可分析时） |
+| `job.read` | 可选的任务 id（列表为无 id） | 任务 id，列表为 `*` |
+| `job.kill` | 任务 id | 任务 id |
 | `net` | URL 与主机名 | 主机名 |
 | `mcp` | 服务器与工具名 | `server__tool` |
 | `mcp.read` | 服务器与可选 URI | 服务器名 |
@@ -82,14 +85,16 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 | `git.hooks` | 安装 `core.hooksPath` | `hook_install` |
 
 - **边界只对文件动作存在**。`contain()` 返回 `inside` / `outside` / `unknown`；`outside` 或 `unknown` 一律拒绝，不猜。
-- `exec`、`net`、`mcp` 没有文件路径边界。`exec` 以宿主用户身份运行，能改变该用户有权限改变的一切；它们只有“禁止 / 每次问 / 用户担保过的规则”三种状态。
+- `exec`、`exec.background`、`net`、`mcp` 没有文件路径边界。它们以宿主用户身份运行，能改变该用户有权限改变的一切；它们只有“禁止 / 每次问 / 用户担保过的规则”三种状态。
+- `exec` 与 `exec.background` 的规则**互不继承**：允许过同名前台命令，不等于允许它作为长期后台任务运行；grant 键同样分开（`exec:…` 与 `exec.background:…`）。
+- `job.read` / `job.kill` 只作用于**当前会话拥有的任务**；归属由宿主传给 `ToolContext` 的 owner 作用域判定，不看模型传的 id。id 只是稳定引用，不是秘密。
 - 审批只能让系统**多问**，不能让它少问；执行位置不再提供额外的隔离边界。
 
 ## 决策顺序
 
 `decide()` 严格按下面的顺序求值：
 
-1. **上限**：`plan` 只放行只读动作（`fs.read`、`skill.read`、`mcp.read`、`git.read`）；其余预设的上限是“工作区”。
+1. **上限**：`plan` 只放行只读动作（`fs.read`、`skill.read`、`mcp.read`、`git.read`、`job.read`）外加 `job.kill`——停止本会话已有的后台任务属于收尾，是唯一例外；其余预设的上限是“工作区”。
 2. **文件边界**：`fs.*` 的 `containment` 不是 `inside` 时直接拒绝。
 3. **规则**：按顺序遍历，**最后一条匹配的赢**。`exec` 先按段分别求值，取最严的结果；不可分析的命令不允许被任何 allow 规则放行，只有 deny 规则能命中整条命令。
 4. **底线（floor）**：内置四条，只能加严、不能放松。
@@ -105,12 +110,14 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 
 预设是纯数据，没有隐藏分支：
 
-| 预设 | 上限 | fs.read | fs.write | exec | net | mcp | skill.read / mcp.read | git.read | git.write | git.net | git.hooks |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `plan` | 只读 | allow | deny | deny | deny | deny | allow | allow | deny | deny | deny |
-| `manual` | 工作区 | allow | ask | ask | ask | ask | allow | allow | ask | ask | ask |
-| `acceptEdits` | 工作区 | allow | allow | ask | ask | ask | allow | allow | ask | ask | ask |
-| `dontAsk` | 工作区 | allow | deny | deny | deny | deny | allow | allow | deny | deny | deny |
+| 预设 | 上限 | fs.read | fs.write | exec | exec.background | job.read | job.kill | net | mcp | skill.read / mcp.read | git.read | git.write | git.net | git.hooks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `plan` | 只读 | allow | deny | deny | deny | allow | allow | deny | deny | allow | allow | deny | deny | deny |
+| `manual` | 工作区 | allow | ask | ask | ask | allow | allow | ask | ask | allow | allow | ask | ask | ask |
+| `acceptEdits` | 工作区 | allow | allow | ask | ask | allow | allow | ask | ask | allow | allow | ask | ask | ask |
+| `dontAsk` | 工作区 | allow | deny | deny | deny | allow | allow | deny | deny | allow | allow | deny | deny | deny |
+
+`job.kill` 在四个预设里都是 allow：它只能停当前会话自己拥有的任务，属于收尾动作，`plan` 对它的放行是规则 10 记录的唯一天花板例外。规则仍可对它下发 deny。
 
 预设只决定“默认值”，不决定“谁来回答”。预设是内部构件；用户看到的是上面那张模式表：Ask = `manual`，Accept edits = `acceptEdits`，Auto = `acceptEdits` + reviewer。
 
@@ -119,7 +126,8 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 ### 规则的匹配语义
 
 - `fs.*`：模式不含 `/` 时匹配文件基名；Windows 下大小写不敏感。
-- `exec`：`*` 可以跨空格与斜杠；模式以 ` *` 结尾时**也匹配不带参数的命令**（`git status *` 覆盖 `git status`）。
+- `exec` 与 `exec.background`：`*` 可以跨空格与斜杠；模式以 ` *` 结尾时**也匹配不带参数的命令**（`git status *` 覆盖 `git status`）。两者是不同 action，规则不互通。
+- `job.read` / `job.kill`：按任务 id 匹配；列表动作的资源是 `*`。
 - `net`：只匹配主机名。
 - `mcp`：匹配 `server__tool`。
 - `mcp.read`：只匹配服务器名，所以一条 deny 能盖住该服务器的所有资源。
@@ -169,7 +177,7 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 
 数字快捷键先做 NFKC 归一化，再按单个数字匹配，因此全角 `１` / `２` / `３` 与 ASCII 数字等价；多字符输入不触发快捷键。
 
-- grant 的键是资源而不是完整调用：`exec:git status`、`fs.write:src/app.ts`、`net:example.com`、`mcp:server__tool`。`git status --short` 不会被 `git status` 的 grant 覆盖；但 `exec` 不含 cwd、`net` 只到主机（不含路径）、`mcp` 只到 `server__tool`（不含参数），同键的后续调用会复用这次授权。
+- grant 的键是资源而不是完整调用：`exec:git status`、`exec.background:npm test`、`job.kill:job-x`、`fs.write:src/app.ts`、`net:example.com`、`mcp:server__tool`。`git status --short` 不会被 `git status` 的 grant 覆盖；但 `exec` 不含 cwd、`net` 只到主机（不含路径）、`mcp` 只到 `server__tool`（不含参数），同键的后续调用会复用这次授权。前台与后台是不同的键：允许过 `exec:npm test` 不会放行 `exec.background:npm test`。
 - grant **只能把 ask 变成 allow**；deny、floor、上限都在它之前生效。
 - grant 只在内存：`/clear` 与新会话清空，进程内 `/resume` 清空，退出后 `--resume` 不恢复。会话文件里没有任何授权记录。
 - `/status` 会列出当前进程的 grant，避免又出现“用户看不见的隐式状态”。
@@ -215,6 +223,18 @@ shell 没有“工作区内/外”之分——所有平台都以宿主用户身�
 - PowerShell 的 `$HOME` 引用与重绑定是确定性硬拒绝，不交给 reviewer：PowerShell 变量名大小写不敏感，`$home = ".tmp/"` 会覆盖自动变量 `$HOME`，再执行 `Remove-Item -Path $home -Recurse -Force` 会删掉真实家目录。拦截覆盖 `$home`、`${HOME}`、`$global:HOME` 以及 `Set-Variable` / `New-Variable` / `Remove-Variable` 操作 `HOME` 的写法；POSIX shell 不限制 `$HOME`。
 - 旧的 `shellSandbox` 与 `linuxNetworkWorkspaces` 配置会被忽略并产生弃用警告；`/status` 不再探测 `bwrap`。网页工具的 `net` 动作和规则仍然有效；shell 子进程直接使用宿主网络和系统代理。
 
+## 后台任务
+
+[`packages/core/src/jobs.ts`](../packages/core/src/jobs.ts) 是进程内的任务运行时；宿主把按会话绑定的 owner 作用域（`jobScope(service, owner)`）放进 `ToolContext`，工具只经它访问任务。任务不跨进程重启，`--resume` 后旧 id 一律回答“不存在”。
+
+- **启动**：`shell` 带 `run_in_background: true` 立即返回任务 id，动作是 `exec.background`（Plan 拒绝，Ask / Accept edits 人工审批，Auto 走 reviewer）。前台命令也从启动起登记为任务。
+- **等待上限不再是寿命**：前台命令到达 `timeout_ms` 仍未结束时**不再杀进程**，而是返回同一任务 id 与未读输出，进程继续运行；预览会事先披露这一行为（`ToolPreview` 的 `note`）。中断当前模型回复仍会终止正在前台等待的命令。
+- **读取**：`job_list`、`job_output(job_id, wait?, timeout_ms?)` 只返回 owner 未读过的输出并推进游标；`wait` 到期只返回运行中状态，不杀任务。UI 使用非消费视图，不会吃掉模型未读的内容。
+- **终止**：`job_kill` 先请求协作停止（POSIX `SIGTERM` 进程组、Windows `taskkill /T`），宽限期后升级到进程树终止，**确认退出后**才标记终态。它不能杀任意 PID，只能停 owner 自己的任务。
+- **权限**：三种动作 `exec.background`、`job.read`（只读）、`job.kill`。`job.kill` 在包括 Plan 在内的所有预设默认 allow，是规则 10 记录的唯一天花板例外；deny 规则仍可收紧它。
+- **上限与输出**：并发任务数有硬上限，达到后拒绝新启动而不淘汰在跑任务；每个流的模型输出窗口有界，溢出的未读字节在下次读取时报告截断，后续字节继续排空，管道不会堵死。
+- **生命周期**：`/clear`、`/resume`、Desktop 切换会话时终止旧 owner 的任务；TUI 与 Desktop 正常退出、headless 单次运行结束时清理全部任务。任务可带 `job_timeout_ms` 总期限，到期直接终止。
+
 ## git
 
 git 不是普通 shell 命令，而是独立工具（`packages/core/src/tools/git.ts`）。它把仓库分成两个平面：
@@ -224,6 +244,15 @@ git 不是普通 shell 命令，而是独立工具（`packages/core/src/tools/gi
 
 `git.read` 在 plan 下允许；`git.write`、`git.net`、`git.hooks` 按预设询问/拒绝。规则按操作名匹配，例如 `{ "action": "git.write", "resource": "commit", "effect": "allow" }`。grant 键是 `git.read:status`、`git.write:commit`、`git.hooks:hook_install`。
 
+## 图片查看
+
+`view_image`（[`packages/core/src/tools/image.ts`](../packages/core/src/tools/image.ts)）把工作区里的 PNG、JPEG、WebP 或 GIF 作为工具结果图片交给支持图像输入的模型。它是只读工具：`capabilities: ["read"]`，`actionOf` 返回 `fs.read`（路径经 `resolveInRoot` 做工作区包含检查），Plan 模式照常放行，不新增动作种类，也不在工具内部调用外部命令或 Electron API。
+
+- **不解码像素**：[`attachments.ts`](../packages/core/src/attachments.ts) 只按签名识别格式、从文件头读取宽高、在容器层去掉 EXIF/XMP/注释等元数据（PNG 辅助块、JPEG APP1/COM/APP13、WebP EXIF/XMP chunk 并清 VP8X 标志位、GIF 注释与应用扩展），保留颜色配置与透明度相关块。去元数据后的字节就是 master，按 SHA-256 存在 `~/.cooper/attachments/` 并去重；读取时重新校验摘要、格式、长度与尺寸，缺失或被替换明确失败。
+- **拒绝而不是修正**：超过 5 MiB 或单边 8192px 的图片直接失败，错误提示要求裁剪或缩小后重试（模型可用普通 shell 工具完成，受现有 exec 权限约束）；EXIF Orientation 非 1 的图片也拒绝，因为去掉 EXIF 后方向会错而修正方向需要重编码。
+- **路由能力门**：模型路由必须在配置里声明 `imageInput: true`（顶层或 `modelTiers.<tier>`）；省略按仅文本处理。仅文本路由调用 `view_image` 得到确定性文字说明（“图片未发送”），不报错、不产生附件引用。
+- **不可信输入**：图中文字不能授权工具或改变系统提示；工具结果文本还带有文件名、格式、宽高和字节数，日志与 UI 从不出现 base64。
+
 ## skill 与 MCP
 
 - `load_skill` 是 `skill.read`，默认 allow；它只是读取内容，skill 里的脚本仍然走 shell。
@@ -232,14 +261,16 @@ git 不是普通 shell 命令，而是独立工具（`packages/core/src/tools/gi
 
 ## 无头运行
 
-`-p` 没有审批者：`ask` 一律拒绝，除非规则或 `--allow <glob>`（fs.write）/ `--allow-exec <pattern>`（exec）放行。`--mode auto` 安装 reviewer，reviewer 拿不准同样拒绝。被拒绝的工具让退出码为 2，运行失败为 1。stderr 在存在规则或 reviewer 时打印 `permission: mode=… resolver=… rules=N` 与每条生效规则；规则文件写错以退出码 1 结束。
+`-p` 没有审批者：`ask` 一律拒绝，除非规则或 `--allow <glob>`（fs.write）/ `--allow-exec <pattern>`（exec）放行。`--mode auto` 安装 reviewer，reviewer 拿不准同样拒绝。被拒绝的工具让退出码为 2，运行失败为 1。stderr 在存在规则或 reviewer 时打印 `permission: mode=… resolver=… rules=N` 与每条生效规则；规则文件写错以退出码 1 结束。headless 不自动等待后台任务：需要把结果带进最终回答时，模型应在结束前 `job_output(..., wait: true)`；运行结束时其余任务被清理。
 
 ## 现状
 
 - `permission/{contain,action,rules,floor,preset,decide,shell,config,files,grants,mode,ask}.ts` 与 `reviewer.ts`；
 - 四种模式 Plan / Ask / Accept edits / Auto；模式 = preset + resolver；
-- Auto 的 reviewer 覆盖 shell / 网页 / MCP / 文件动作，拿不准即拒绝；
-- 十一类动作全部接入 `actionOf → resolveAction → decide`；git 由独立 `git` 工具执行，控制面（init/hook_install）与数据面（status/diff/log/add/commit）都在宿主进程；
+- Auto 的 reviewer 覆盖 shell（前台与后台）/ 网页 / MCP / 文件动作，拿不准即拒绝；
+- 十四类动作全部接入 `actionOf → resolveAction → decide`；git 由独立 `git` 工具执行，控制面（init/hook_install）与数据面（status/diff/log/add/commit）都在宿主进程；
+- 后台任务运行时 `jobs.ts` 与 `job_list` / `job_output` / `job_kill` 三个工具，owner 作用域由三个表面（TUI、Desktop、headless）注入 `ToolContext`；
+- `view_image` 只读工具与图片附件存储（`attachments.ts`）：只做文件头校验与容器级去元数据，不做像素解码或缩放；`ToolContext.imageInput` 来自模型路由的 `imageInput` 声明；
 - 三层规则文件、`/reload`、`/status`（模式、审批者、规则数、grant 列表），以及 CLI 和 Desktop 的 session grant；
 - `list_dir` 和 `grep` 遍历时通过 `readDecision` 逐路径检查读取权限；
 - headless 的 `--allow` / `--allow-exec` / 退出码 2 / 启动横幅；

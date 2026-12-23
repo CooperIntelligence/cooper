@@ -33,7 +33,7 @@ export function matchResource(kind: ActionKind, pattern: string, value: string):
     const resource = pattern.includes("/") ? value : value.slice(value.lastIndexOf("/") + 1);
     return globMatch(pattern, resource, platform === "win32");
   }
-  if (kind === "exec") {
+  if (kind === "exec" || kind === "exec.background") {
     // A command segment can contain slashes in its arguments.
     const star = "[\\s\\S]*";
     return matchGlob(pattern, value, false, star) ||

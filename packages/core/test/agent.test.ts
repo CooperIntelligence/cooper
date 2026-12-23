@@ -155,6 +155,99 @@ describe("runAgent", () => {
     expect(messages).toEqual([{ role: "user", content: "go" }]);
   });
 
+  it("closes a tool-call group interrupted between parallel calls", async () => {
+    const controller = new AbortController();
+    const twoCalls = z.object({ text: z.string() });
+    const aborting: Tool<typeof twoCalls> = {
+      name: "echo",
+      description: "Aborts the run while answering.",
+      inputSchema: twoCalls,
+      capabilities: ["read"],
+      async execute(input) {
+        controller.abort();
+        return { content: `echo: ${input.text}`, isError: true };
+      },
+    };
+    const provider: Provider = {
+      async *stream() {
+        yield {
+          type: "done",
+          finishReason: "tool_calls",
+          message: {
+            content: "",
+            toolCalls: [
+              { id: "call_a", name: "echo", arguments: '{"text":"one"}' },
+              { id: "call_b", name: "echo", arguments: '{"text":"two"}' },
+            ],
+          },
+        };
+      },
+    };
+    const messages: Message[] = [{ role: "user", content: "go" }];
+    const events: AgentEvent[] = [];
+
+    async function run() {
+      for await (const event of runAgent({
+        provider, model: "test-model", tools: [aborting], messages,
+        context: { root: process.cwd() }, mode: "ask", signal: controller.signal,
+      })) {
+        events.push(event);
+      }
+    }
+
+    await expect(run()).rejects.toThrow();
+    // Every call of the assistant message has a result, so the history stays
+    // replayable on the next turn instead of failing the provider request.
+    expect(messages.map((message) => message.role)).toEqual(["user", "assistant", "tool", "tool"]);
+    const assistant = messages[1];
+    expect(assistant?.role === "assistant" ? assistant.toolCalls?.map(({ id }) => id) : []).toEqual(["call_a", "call_b"]);
+    const results = messages.slice(2);
+    expect(results.map((message) => message.role === "tool" ? message.toolCallId : "")).toEqual(["call_a", "call_b"]);
+    expect(results[1]?.role === "tool" ? results[1].isError : false).toBe(true);
+    const ends = events.filter((event) => event.type === "tool-end");
+    expect(ends.map((event) => event.type === "tool-end" ? event.call.id : "")).toEqual(["call_a", "call_b"]);
+  });
+
+  it("closes the tool group when the run fails before a call starts", async () => {
+    const provider: Provider = {
+      async *stream() {
+        yield {
+          type: "done",
+          finishReason: "tool_calls",
+          message: {
+            content: "",
+            toolCalls: [
+              { id: "call_a", name: "echo", arguments: '{"text":"one"}' },
+              { id: "call_b", name: "echo", arguments: '{"text":"two"}' },
+            ],
+          },
+        };
+      },
+    };
+    const messages: Message[] = [{ role: "user", content: "go" }];
+    const events: AgentEvent[] = [];
+
+    async function run() {
+      for await (const event of runAgent({
+        provider, model: "test-model", tools: [echoTool], messages,
+        context: { root: process.cwd() }, mode: "ask",
+        beforeTool: () => {
+          throw new Error("Dispatch unavailable");
+        },
+      })) {
+        events.push(event);
+      }
+    }
+
+    await expect(run()).rejects.toThrow("Dispatch unavailable");
+    const results = messages.slice(2);
+    expect(results.map((message) => message.role === "tool" ? message.toolCallId : ""))
+      .toEqual(["call_a", "call_b"]);
+    expect(results[0]?.role === "tool" ? results[0].content : "").toContain("run failed");
+    // A failed run records no tool result: recovery review stays with the session layer.
+    expect(events.filter((event) => event.type === "tool-end")).toEqual([]);
+  });
+
   it("executes tool calls and feeds results back to the model", async () => {
     const messages: Message[] = [
       { role: "system", content: "test" },

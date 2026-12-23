@@ -1,5 +1,5 @@
 import type { Message } from "../types.js";
-import { estimateTextTokens } from "./estimator.js";
+import { estimateMessageTokens } from "./estimator.js";
 import { toolCallIndex } from "./groups.js";
 
 export type PruneOptions = {
@@ -51,21 +51,31 @@ export function pruneToolOutputs(
     if (index === undefined) continue;
     const message = messages[index];
     if (message === undefined || message.role !== "tool") continue;
-    if (message.content.length <= minChars) continue;
+    const imageCount = message.images?.length ?? 0;
+    if (message.content.length <= minChars && imageCount === 0) continue;
 
     const call = calls.get(message.toolCallId);
     const label = call
       ? describeCall(call.name, call.arguments)
       : message.toolCallId;
 
-    const before = estimateTextTokens(message.content);
+    const before = estimateMessageTokens(message);
+    const images = imageCount === 0
+      ? ""
+      : ` and ${imageCount} image${imageCount === 1 ? "" : "s"} (omitted)`;
     const stub =
       `[Tool result elided to save context: ${label} returned ` +
-      `${message.content.length} chars (~${before} tokens). ` +
+      `${message.content.length} chars${images} (~${before} tokens). ` +
       `Re-run the tool if you need the details.]`;
-    const reclaimed = before - estimateTextTokens(stub);
+    const stubbed: Message = {
+      role: "tool",
+      toolCallId: message.toolCallId,
+      content: stub,
+      ...(message.isError === true ? { isError: true } : {}),
+    };
+    const reclaimed = before - estimateMessageTokens(stubbed);
     if (reclaimed <= 0) continue;
-    messages[index] = { ...message, content: stub };
+    messages[index] = stubbed;
 
     pruned += 1;
     reclaimedTokens += reclaimed;

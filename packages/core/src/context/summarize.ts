@@ -1,4 +1,5 @@
 import type { Message, ToolCall } from "../types.js";
+import { imagePlaceholder } from "../attachments.js";
 import type { Provider, ProviderCost, TokenUsage } from "../provider/types.js";
 import { estimateMessageTokens } from "./estimator.js";
 import { groupMessages, toolCallIndex } from "./groups.js";
@@ -61,7 +62,9 @@ function renderMessage(message: Message, calls: Map<string, ToolCall>): string {
     case "tool": {
       const name = calls.get(message.toolCallId)?.name;
       const label = name ? `TOOL RESULT (${name})` : "TOOL RESULT";
-      return `${label}: ${truncate(message.content, MAX_MESSAGE_CHARS)}`;
+      const images = (message.images ?? []).map((image) => imagePlaceholder(image));
+      const note = images.length === 0 ? "" : ` ${images.join(" ")}`;
+      return `${label}: ${truncate(message.content, MAX_MESSAGE_CHARS)}${note}`;
     }
   }
 }

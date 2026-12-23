@@ -29,11 +29,16 @@ function decideResource(kind: ActionKind, resource: string, fallback: Effect, ru
   return decision;
 }
 
-function decideExec(action: ExecAction, fallback: Effect, rules: readonly Rule[]): Decision {
+function decideExec(
+  kind: "exec" | "exec.background",
+  action: ExecAction,
+  fallback: Effect,
+  rules: readonly Rule[],
+): Decision {
   if (action.analyzable) {
     let strictest: Decision | undefined;
     for (const segment of action.segments) {
-      const decision = decideResource("exec", segment, fallback, rules);
+      const decision = decideResource(kind, segment, fallback, rules);
       if (!strictest || severity[decision.effect] > severity[strictest.effect]) {
         strictest = decision;
       }
@@ -42,7 +47,7 @@ function decideExec(action: ExecAction, fallback: Effect, rules: readonly Rule[]
   }
 
   const matchesDeny = (rule: Rule) =>
-    rule.action === "exec" && rule.effect === "deny" && matchResource("exec", rule.resource, action.command);
+    rule.action === kind && rule.effect === "deny" && matchResource(kind, rule.resource, action.command);
   const floor = FLOOR.find(matchesDeny);
   if (floor) return { effect: "deny", by: "floor", rule: floor };
   const rule = rules.findLast(matchesDeny);
@@ -52,7 +57,9 @@ function decideExec(action: ExecAction, fallback: Effect, rules: readonly Rule[]
 
 export function decide(action: Action, preset: Preset, rules: readonly Rule[]): Decision {
   const kind = action.kind;
-  if (!isReadOnlyAction(kind) && preset.ceiling !== "workspace") {
+  // job.kill is the one deliberate exception: stopping a job this conversation
+  // already owns is cleanup, allowed even under the read-only plan ceiling.
+  if (!isReadOnlyAction(kind) && kind !== "job.kill" && preset.ceiling !== "workspace") {
     return { effect: "deny", by: "ceiling" };
   }
 
@@ -63,7 +70,11 @@ export function decide(action: Action, preset: Preset, rules: readonly Rule[]): 
       if (action.containment.verdict !== "inside") return { effect: "deny", by: "ceiling" };
       return decideResource(kind, action.path, fallback, rules);
     case "exec":
-      return decideExec(action, fallback, rules);
+    case "exec.background":
+      return decideExec(kind, action, fallback, rules);
+    case "job.read":
+    case "job.kill":
+      return decideResource(kind, action.job ?? "*", fallback, rules);
     case "net":
       return decideResource(kind, action.host, fallback, rules);
     case "mcp":

@@ -211,7 +211,8 @@ echo "列出行数最多的文件" | npm run dev -- -p
 }
 ```
 
-- 每档字段：`model`（必填）、`displayName`、`reasoningEffort`、`contextWindow`、`maxOutputTokens`。
+- 每档字段：`model`（必填）、`displayName`、`reasoningEffort`、`contextWindow`、`maxOutputTokens`、`imageInput`。
+- `imageInput: true` 声明该模型接受图片输入（可写在顶层或 `modelTiers.<tier>`）；省略按仅文本处理。模型可通过 `view_image` 读取工作区内的 PNG/JPEG/WebP/GIF，仅文本路由只会收到“图片未发送”的文字说明。
 - 配置了档位时，每档与兜底模型的有效窗口至少 256,000 tokens，`maxOutputTokens` 必须小于窗口。传入 `--tier` 即使没有配置任何档位也会启用同一套校验（此时用顶层模型充当该档位），窗口不足会直接启动失败。
 - 启动按 `--tier`、会话保存的档位、`defaultTier` 选择；配置了档位而未指定时默认 `cher`。
 - TUI 切换时先按目标模型估算输入，预算不足会显示估算与上限，确认并压缩成功后才提交；无头恢复遇到预算不足会报告原因并退出。
@@ -237,7 +238,9 @@ echo "列出行数最多的文件" | npm run dev -- -p
 | `load_skill`、`mcp_list_resources`、`mcp_list_resource_templates`、`mcp_read_resource` | `read` |
 | `write`、`edit` | `write` |
 | `git` | `execute`（`git.read` / `git.write` / `git.net` / `git.hooks`） |
-| `shell` | `execute` |
+| `shell` | `execute`（前台 `exec`，`run_in_background` 为 `exec.background`） |
+| `job_list`、`job_output` | `read`（`job.read`） |
+| `job_kill` | `execute`（`job.kill`） |
 | MCP 服务器暴露的工具（`mcp__<server>__<tool>`） | `execute` |
 | `web_fetch`、`web_search` | `network` |
 
@@ -246,6 +249,12 @@ echo "列出行数最多的文件" | npm run dev -- -p
 `git` 工具使用结构化操作，不经过 shell：`status`、`diff`、`log` 是 `git.read`；`add`、`commit`、`init` 是 `git.write`；`hook_install` 是 `git.hooks`。安装 hook 时把仓库里的 `.githooks/pre-commit` 通过 `core.hooksPath` 注册，不写 `.git/hooks`；这个动作必须人工批准。
 
 `shell` 的每次调用都需要 `description`。模型用一句话说明命令的目的和主要影响，复合命令应概括重要步骤。审批面板同时显示这句说明和实际命令。
+
+### 后台任务
+
+`shell` 带 `run_in_background: true` 会立即返回任务 id，命令在后台继续运行；前台命令到达 `timeout_ms` 等待上限时同样不再被杀掉，而是转为后台任务并返回 id（审批预览会写明这一点）。之后用 `job_list` 查看状态、`job_output` 读取未读输出（`wait: true` 可等待结束或超时）、`job_kill` 停止任务。
+
+任务属于当前对话：`/clear`、`/resume`、Desktop 新建或切换对话会停止旧对话的任务，退出进程会清理全部任务，`--resume` 不会恢复运行中的任务。`job_kill` 只能停本对话自己的任务，在 Plan 模式下也允许（属于收尾动作）。并发任务数有上限，单个任务的输出窗口有界，超出的旧输出会被截断并标记。
 
 ## Skills
 

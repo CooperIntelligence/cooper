@@ -51,7 +51,7 @@ limit     = floor(budget * 0.92)
 | 记录 | 作用 |
 | --- | --- |
 | `session` | 头部：版本、id、绝对工作区路径、初始模型、创建时间 |
-| `message` | 用户、assistant、工具消息与宿主运行时通知；工具消息附带展示元数据 |
+| `message` | 用户、assistant、工具消息与宿主运行时通知；工具消息附带展示元数据与图片引用（v3） |
 | `checkpoint` | 压缩或模型切换后的有效历史快照（不含 system） |
 | `model-selection` | 生效的模型选择 |
 
@@ -61,13 +61,16 @@ limit     = floor(budget * 0.92)
 - 事件只有 `assistant-done`、`tool-end`、`context-compacted` 三类落盘；展示推理与文本增量不落盘。用户消息与模式通知由宿主在对应时机单独追加。权限模式没有可恢复的记录：会话只保存模型可见的 `<cooper-runtime>` 通知文本，加载时不据此选择模式；旧版的 `policy` 记录被忽略。checkpoint 在每次压缩之后写入，模型切换改写历史时写 `model-switch` checkpoint。
 - 加载从**最后一个 checkpoint** 起算，其后的消息再逐条回放；更早的记录只作审计。
 - 写入失败只报告一次 `session not saved`，不中断对话；例外是模型切换的 checkpoint 写失败会中止该次切换。
+- **会话版本 3**：新会话（CLI TUI/headless 与 Desktop）写 `version: 3`，语义与 v2 的持久运行日志一致，并允许工具消息带 `images` 引用。v1/v2 会话仍可读；v2 及更早的文件里出现 `images` 字段视为非法消息并计数，旧版 Cooper 遇到 version 3 会以「Unsupported session version」拒绝整个会话，而不是静默丢图。
+- **图片附件**：工具消息只保存附件引用（id、媒体类型、字节数、宽高、名称）。master 按 SHA-256 存在 `~/.cooper/attachments/`，不可变、去重、不自动回收；上下文淘汰和压缩不会删除 master。图片估算按文件头宽高计入（每像素 1/750，下限 256、上限 8192 tokens），不按 base64 长度；`pruneToolOutputs` 把图片块替换为固定占位，`summarizeMessages` 只渲染 `[image: …]` 占位并保留纯文本检查点。恢复后生成请求时重新校验 master 摘要/格式/尺寸，缺失或不符明确报错。
 
 恢复规则：
 
 - 坏 JSON 行、未知记录类型、非法 `model-selection` 或旧 `policy` 记录一律跳过并计数；**缺头部或版本不符是硬错误**，绝不静默恢复垃圾。
 - [`repairEntries()`](../packages/core/src/session.ts) 修复尾部不完整组：进程可能死在「记录 assistant 调用」与「记录结果」之间，缺结果的调用组与孤立的工具结果会被整段丢弃，否则回放会让后续所有请求失败。
+- 工具轮次无论怎样退出都不留半截工具组：[`runAgent()`](../packages/core/src/agent.ts) 为未作答的调用补写「未执行」结果，进程内历史因此始终可回放。被中断的运行还会发出 `tool-end` 事件（`recovery: "not-started"`）落盘；其他失败只补历史，恢复判定仍归会话层（见 [未答完的工具组](../.agents/notes/implemented/bug-fix/2026-12-22-close-interrupted-tool-group.md)）。
 - 恢复视图过滤运行时通知、压缩占位与续传数据，只呈现可见内容；展示推理与进程内授权只存在于运行中。
 - `--resume` 不恢复权限模式：一律从 `--mode`、`config.json` 的 `mode` 或默认 `ask` 开始；Auto 也不会隐式恢复，需要显式选择。
 - 恢复后若档位变化导致预算不足：无头模式报告原因并以退出码 1 结束（不发请求、不改会话文件），TUI 弹确认、压缩成功后才提交切换。
 
-相关测试：[估算](../packages/core/test/estimator.test.ts)、[分组](../packages/core/test/groups.test.ts)、[压缩与预算](../packages/core/test/context.test.ts)、[会话与恢复](../packages/core/test/session.test.ts)、[恢复视图](../apps/cli/test/session-view.test.ts)、[启动模式](../apps/cli/test/args.test.ts)、[无头存档往返](../apps/cli/test/headless.test.ts)。
+相关测试：[估算](../packages/core/test/estimator.test.ts)、[分组](../packages/core/test/groups.test.ts)、[压缩与预算](../packages/core/test/context.test.ts)、[会话与恢复](../packages/core/test/session.test.ts)、[图片附件与工具图片](../packages/core/test/images.test.ts)、[恢复视图](../apps/cli/test/session-view.test.ts)、[启动模式](../apps/cli/test/args.test.ts)、[无头存档往返](../apps/cli/test/headless.test.ts)。

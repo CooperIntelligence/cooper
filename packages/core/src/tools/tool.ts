@@ -1,6 +1,7 @@
 import { z } from "zod";
+import type { JobOwnerScope } from "../jobs.js";
 import type { ToolAction } from "../permission/action.js";
-import type { ToolSpec } from "../types.js";
+import type { ImageBlock, ToolSpec } from "../types.js";
 
 /** What a tool is capable of; a backstop, not the permission decision. */
 export type ToolCapability = "read" | "write" | "execute" | "network";
@@ -18,10 +19,24 @@ export type ToolContext = {
   readDecision?: (relativePath: string) => Promise<"allow" | "ask" | "deny">;
   /** Aborts in-flight work when the user interrupts or the host shuts down. */
   signal?: AbortSignal;
+  /**
+   * Owner-scoped background job access. The host passes a scope bound to the
+   * current conversation; tools never derive ownership from model input.
+   */
+  jobs?: JobOwnerScope;
+  /**
+   * Whether the current model route accepts image input. Tools that return
+   * images must fall back to a deterministic text result when false.
+   */
+  imageInput?: boolean;
+  /** Overrides the Cooper home anchor for the attachment store; tests isolate it. */
+  attachmentHome?: string;
 };
 
 export type ToolResult = {
   content: string;
+  /** Image blocks shown to the model after the text, when the route allows it. */
+  images?: ImageBlock[];
   isError?: boolean;
 };
 
@@ -47,6 +62,11 @@ export type ToolPreview =
       cwd: string;
       command: string;
       description: string;
+      /**
+       * Extra consequence the user must see before approving, e.g. that an
+       * over-limit command keeps running as a background job.
+       */
+      note?: string;
       outbound?: boolean;
       /** Checks that the working directory still resolves to the previewed path. */
       revalidate?: () => Promise<boolean>;

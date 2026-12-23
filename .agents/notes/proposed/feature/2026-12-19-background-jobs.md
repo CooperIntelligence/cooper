@@ -45,6 +45,13 @@ Cooper 增加会话所有的后台任务：模型启动非交互 shell 命令后
 - 终止先请求协作停止，再升级到进程树终止，确认退出后才标记终态。POSIX 用独立进程组；Windows 必须覆盖孙进程，不能只对已退出的父进程执行 `taskkill /T`。正常退出与显式取消要清干净；宿主被强杀或崩溃后的绝对无孤儿不属于首版保证。
 - 后台进程可能与文件工具和其他命令并发修改工作区；预览的 revalidate 只在执行前有效，不能承诺运行期间文件不变。
 
+## 实现进度
+
+截至 2026-12-19，本提案的核心路径已落地（`feat/background-jobs` 分支），边界以代码与测试为准：
+
+- **已实现**：[`packages/core/src/jobs.ts`](../../../../packages/core/src/jobs.ts) 进程内运行时（每流有界内存输出窗口与截断标记、并发任务硬上限、协作停止后升级到进程树终止并确认退出、`job_timeout_ms` 总期限、owner 作用域与跨会话隔离）；`shell` 的 `run_in_background` 与前台等待上限转后台（预览 `note` 披露）；`job_list` / `job_output` / `job_kill`；`exec.background` / `job.read` / `job.kill` 三种动作接入规则、grant 与 reviewer，规则 10 修订出 `job.kill` 的 Plan 例外并有策略测试钉住；TUI、Desktop、headless 注入作用域，`/clear`、`/resume`、切换会话与退出路径清理任务；`docs/tools-and-permissions.md`、`USAGE.md`、`AGENTS.md` 同步。
+- **未实现**：任务完成通知与有额度的空闲唤醒；受大小限制的临时追加日志文件（当前只有内存窗口，未读溢出直接截断并标记）；UI 的独立非消费实时任务视图与“停止全部任务”入口；headless 结束前的等待引导文案。这些部分仍按上文 Proposal 实现后再转入 implemented。
+
 ## Alternatives considered
 
 **保持同步 shell，命令使用 `&`、`nohup` 一类语法。** 这样缺少统一任务编号、输出读取、结束状态和终止入口；模型拿不到完整结果，进程也可能随 shell 退出而死或难以清理。它是“不增加能力”的对照，不能解决构建、测试和服务器三类问题。

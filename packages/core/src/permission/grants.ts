@@ -11,6 +11,12 @@ export function grantKey(action: Action): string {
       return `${action.kind}:${action.path}`;
     case "exec":
       return `exec:${action.command}`;
+    case "exec.background":
+      return `exec.background:${action.command}`;
+    case "job.read":
+      return `job.read:${action.job ?? "*"}`;
+    case "job.kill":
+      return `job.kill:${action.job ?? "*"}`;
     case "net":
       return `net:${action.host}`;
     case "mcp":

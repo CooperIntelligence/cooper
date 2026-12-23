@@ -24,6 +24,28 @@ export type ProviderData = Record<string, unknown>;
  */
 export type RuntimeNoticeKind = "permission-mode" | "skill" | "recovery";
 
+export type ImageMediaType = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+
+/**
+ * A reference to an immutable image attachment. Image bytes never live in a
+ * message or session record; adapters resolve the ref when building a request.
+ */
+export type ImageAttachmentRef = {
+  /** SHA-256 of the stored bytes; the address in the attachment store. */
+  id: string;
+  mediaType: ImageMediaType;
+  bytes: number;
+  width: number;
+  height: number;
+};
+
+/** Model-visible image content block. Only tool results carry these today. */
+export type ImageBlock = {
+  type: "image";
+  ref: ImageAttachmentRef;
+  name?: string;
+};
+
 export type Message =
   | { role: "system"; content: string }
   | { role: "user"; content: string; runtime?: RuntimeNoticeKind }
@@ -36,7 +58,14 @@ export type Message =
       /** Legacy continuation data read from older sessions. */
       providerData?: ProviderData;
     }
-  | { role: "tool"; toolCallId: string; content: string; isError?: boolean };
+  | {
+      role: "tool";
+      toolCallId: string;
+      content: string;
+      /** Image blocks attached to the tool result, ordered after the text. */
+      images?: ImageBlock[];
+      isError?: boolean;
+    };
 
 export type ToolSpec = {
   name: string;

@@ -111,6 +111,8 @@ export type AgentEvent =
       approvalWaitMs?: number;
       approval?: "user-denied" | "process-grant";
       requiresReview?: boolean;
+      /** The run stopped before the tool produced a result of its own. */
+      recovery?: "not-started";
     }
   | {
       type: "context-compacted";
@@ -179,6 +181,14 @@ const USER_DENIED_MESSAGE =
 
 const NO_APPROVER_MESSAGE =
   `Permission denied: this run has no interactive approver, so the tool was not executed. ${NO_RETRY}`;
+
+/** Result recorded for a call the run was stopped before it could answer. */
+const INTERRUPTED_TOOL_MESSAGE =
+  "Tool was not executed because the run was interrupted. Check the user's intent before proposing it again.";
+
+/** Result recorded for a call the run failed before it could answer. */
+const FAILED_TOOL_MESSAGE =
+  "Tool was not executed because the run failed before it started. Check the user's intent before proposing it again.";
 
 /** Map a user-facing mode to the preset that carries its ceiling and defaults. */
 function actionPreset(mode: ModeName): Preset {
@@ -319,6 +329,70 @@ async function requestToolApproval(
   }
 }
 
+function indexTools(tools: readonly Tool[]): Map<string, Tool> {
+  const byName = new Map(tools.map((tool) => [tool.name, tool]));
+  for (const tool of tools) {
+    for (const alias of tool.aliases ?? []) {
+      if (!byName.has(alias)) byName.set(alias, tool);
+    }
+  }
+  return byName;
+}
+
+/**
+ * Closes a tool-call group the run never finished answering. A tool round
+ * pushes the assistant message and then one result per call, so any exit in
+ * between — a stop, a failed dispatch, a consumer that stops reading — leaves
+ * a history the chat protocol rejects on every later request of this process.
+ * The caller owns `messages` across turns, so the missing results are recorded
+ * as not executed instead of dropping the visible assistant turn.
+ *
+ * Only an interrupted run reports events for the abandoned calls. A failed run
+ * writes no journal rows: the session layer owns that recovery decision, and a
+ * dispatch barrier that failed must stay unconfirmed.
+ */
+function closeToolCallGroup(options: RunAgentOptions, interrupted: boolean): AgentEvent[] {
+  const { messages } = options;
+  const lastAssistant = messages.findLastIndex((message) => message.role === "assistant");
+  if (lastAssistant < 0) return [];
+  const assistant = messages[lastAssistant];
+  if (assistant?.role !== "assistant" || (assistant.toolCalls?.length ?? 0) === 0) return [];
+  const answered = new Set<string>();
+  for (let index = lastAssistant + 1; index < messages.length; index += 1) {
+    const message = messages[index];
+    if (message?.role !== "tool") return [];
+    answered.add(message.toolCallId);
+  }
+  const events: AgentEvent[] = [];
+  const toolsByName = indexTools(options.tools);
+  for (const call of assistant.toolCalls ?? []) {
+    if (answered.has(call.id)) continue;
+    const result: ToolResult = {
+      content: interrupted ? INTERRUPTED_TOOL_MESSAGE : FAILED_TOOL_MESSAGE,
+      isError: true,
+    };
+    messages.push({
+      role: "tool",
+      toolCallId: call.id,
+      content: result.content,
+      isError: true,
+    });
+    if (!interrupted) continue;
+    events.push({
+      type: "tool-end",
+      call,
+      summary: `${call.name}: not-started`,
+      result,
+      isError: true,
+      denied: false,
+      durationMs: 0,
+      mutable: toolHasEffects(toolsByName.get(call.name)?.capabilities),
+      recovery: "not-started",
+    });
+  }
+  return events;
+}
+
 /**
  * The UI-independent agent loop: stream a model response, execute any tool
  * calls, feed results back, repeat until the model answers without tools.
@@ -327,6 +401,22 @@ async function requestToolApproval(
  * server) can render it independently.
  */
 export async function* runAgent(
+  options: RunAgentOptions,
+): AsyncGenerator<AgentEvent, void, void> {
+  const interrupted = () => options.signal?.aborted === true;
+  try {
+    yield* runAgentLoop(options);
+  } catch (error) {
+    for (const event of closeToolCallGroup(options, interrupted())) yield event;
+    throw error;
+  } finally {
+    // A consumer that stops reading mid-round closes this generator with a
+    // return rather than an error; the group still has to be replayable.
+    closeToolCallGroup(options, interrupted());
+  }
+}
+
+async function* runAgentLoop(
   options: RunAgentOptions,
 ): AsyncGenerator<AgentEvent, void, void> {
   const { provider, model, tools, messages, context } = options;
@@ -338,12 +428,7 @@ export async function* runAgent(
   };
   const maxTurns = options.maxTurns ?? 25;
   const specs = tools.map(toToolSpec);
-  const toolsByName = new Map(tools.map((tool) => [tool.name, tool]));
-  for (const tool of tools) {
-    for (const alias of tool.aliases ?? []) {
-      if (!toolsByName.has(alias)) toolsByName.set(alias, tool);
-    }
-  }
+  const toolsByName = indexTools(tools);
 
   // Containment needs canonical roots once per run. If they cannot be
   // resolved, tools that describe an action fall back to the legacy policy.
@@ -738,6 +823,7 @@ export async function* runAgent(
         role: "tool",
         toolCallId: call.id,
         content: result.content,
+        ...(result.images !== undefined && result.images.length > 0 ? { images: result.images } : {}),
         ...(result.isError === true ? { isError: true } : {}),
       });
       yield {
