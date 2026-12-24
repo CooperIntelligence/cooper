@@ -46,6 +46,7 @@ export function createProvider(
       apiKey: config.apiKey,
       baseURL: config.baseURL,
       modelOptions: modelOptions ?? (config.context.maxOutputTokens ? config.modelSelection : undefined),
+      imageInput: config.modelSelection?.imageInput === true,
     });
   } finally {
     for (const [name, value] of sdkEnvironment) {

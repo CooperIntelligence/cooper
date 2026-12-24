@@ -37,7 +37,7 @@ Cooper 之前只能把文字发给模型。[`Message`](../../../../packages/core
 ### 模型路由和请求
 
 - 模型路由通过配置声明图片输入能力：顶层或 `modelTiers.<tier>` 的 `imageInput: true`，随 `ModelSelection.imageInput` 传到各表面并进入 `ToolContext.imageInput`；省略或未知按仅文本处理。仅文本路由遇到历史中的图片时适配器保持原引用，工具结果文本已带“未发送”说明。
-- Anthropic `tool_result` 内容为文本块 + `image` base64 块；Responses `function_call_output.output` 为 `input_text` + `input_image`（data URL）数组；Chat Completions 的 tool 消息只能装文本，适配器追加确定性占位行（`[image: 名称 类型 宽×高] — not sent: …`）。
+- Anthropic `tool_result` 内容为文本块 + `image` base64 块；Responses `function_call_output.output` 为 `input_text` + `input_image`（data URL）数组；Chat Completions 的 tool 消息只能装文本，`imageInput: true` 的路由在整组工具结果后通过投影里的合成 user 消息发送图片（仅线上请求，不改历史），仅文本路由追加确定性占位行（`[image: 名称 类型 宽×高] — not sent: …`），见 [Chat Completions Tool Result Images via a Follow-up User Message](2026-12-22-chat-tool-result-images.md)。
 - 图片 token 由 `estimateImageTokens()` 按文件头宽高估算（每像素 1/750，下限 256、上限 8192），不按 base64 字符数；进入上下文预算与压缩。三个适配器的 `estimateInputTokens()` 都以不含图片数据的请求形状估算。
 - 上下文预算投影沿用现有压缩：超过阈值时 `pruneToolOutputs` 把带图片的旧工具结果替换为文本占位并移除图片块；`summarizeMessages` 只渲染 `[image: …]` 占位，不把图片送进摘要请求，检查点仍是纯文本。
 - 图片块改变可见前缀，沿用 continuation owner/history hash 规则；前缀变化后不重放旧续传数据。
@@ -52,13 +52,12 @@ Cooper 之前只能把文字发给模型。[`Message`](../../../../packages/core
 
 ## Testing
 
-[`packages/core/test/images.test.ts`](../../../../packages/core/test/images.test.ts) 覆盖四种格式的头部与尺寸读取、容器级去元数据、超限与方向拒绝、附件去重与摘要复核、`view_image` 的路径包含/动作/文本路由回落、agent 工具消息与事件携带图片、Anthropic/Responses 图片块与 Chat 占位映射、估算与剪枝/摘要占位、会话 v3 往返以及 v2 拒绝图片字段。CLI 工具清单测试更新为包含 `view_image`。
+[`packages/core/test/images.test.ts`](../../../../packages/core/test/images.test.ts) 覆盖四种格式的头部与尺寸读取、容器级去元数据、超限与方向拒绝、附件去重与摘要复核、`view_image` 的路径包含/动作/文本路由回落、agent 工具消息与事件携带图片、Anthropic/Responses 图片块映射与 Chat 的占位/合成 user 消息投影、估算与剪枝/摘要占位、会话 v3 往返以及 v2 拒绝图片字段。CLI 工具清单测试更新为包含 `view_image`；`apps/cli/test/chat-images.test.ts` 覆盖 `createProvider` 的 Chat 图片请求透传。
 
 ## Deferred
 
 - 用户消息附图（Desktop/TUI 文件选择、拖拽、剪贴板、草稿、IPC）。
 - MCP 图片与独立读图/截图工具。
-- Chat Completions 在工具结果后追加 `image_url` user 消息的路径：见 [Chat Completions Tool Result Images via a Follow-up User Message](../../proposed/feature/2026-12-22-chat-tool-result-images.md)。
 - 视觉摘要路由接收图片副本。
 - 像素解码、缩放、方向修正、ICC/HDR 转换与按路由请求版本：见第二阶段的 [Image Normalization and Per-Route Request Versions](../../proposed/feature/2026-12-22-image-normalization-and-request-versions.md)。
 - 附件回收。
@@ -86,7 +85,7 @@ Cooper 之前只能把文字发给模型。[`Message`](../../../../packages/core
 - **不解码的代价。** 不校验像素完整性，坏图要等 Provider 拒绝；不做 ICC/HDR 到 sRGB 的转换，宽色域图片颜色可能偏移；EXIF Orientation 非 1 只能拒绝；不能自动缩放到 Provider 尺寸限制，大图需要模型多一轮裁剪，可能影响体验和成功率。
 - **容器级去元数据的覆盖面。** 每种格式维护删除/保留块清单；漏删一类元数据就违反隐私保证，误删颜色或透明度相关块会改变图片外观；GIF 注释位和 WebP 扩展 chunk 由测试钉住。
 - **跨层改动。** 工具结果、消息类型、估算、剪枝、摘要、三个适配器、会话版本和三个表面的 `ToolContext` 都已迁移；会话格式升级使旧版 Cooper 拒绝新会话（无法只对新会话静默兼容）。
-- **Chat Completions 路由看不到图片。** 只用 OpenAI-compatible 网关且未声明 `imageInput` 的用户只得到占位；接管这条路径需要一个改变历史形状的单独决定。
+- **Chat Completions 图片依赖合成 user 消息投影。** 未声明 `imageInput` 的路由仍只得到占位；声明了 `imageInput` 的路由通过只读投影发送图片（[对应决定](2026-12-22-chat-tool-result-images.md)），历史本身保持协议无关。
 - **token 估算有误差。** 不同模型视觉编码不同，小图、细字体和截图未必符合简单公式；用下限/上限保守处理并依赖真实 usage 校准。
 - **自动省略改变历史和缓存。** 模型可能突然看不到早先的截图；剪枝占位明确写出省略的图片数量，master 保留。
 - **隐私与磁盘增长。** 图片字节会离开本机交给模型服务，本地长期保留也会增长；当前没有回收策略。

@@ -210,7 +210,7 @@ echo "列出行数最多的文件" | npm run dev -- -p
 ```
 
 - 每档字段：`model`（必填）、`displayName`、`reasoningEffort`、`contextWindow`、`maxOutputTokens`、`imageInput`。
-- `imageInput: true` 声明该模型接受图片输入（可写在顶层或 `modelTiers.<tier>`）；省略按仅文本处理。模型可通过 `view_image` 读取工作区内的 PNG/JPEG/WebP/GIF，仅文本路由只会收到“图片未发送”的文字说明。
+- `imageInput: true` 声明该模型接受图片输入（可写在顶层或 `modelTiers.<tier>`）；省略按仅文本处理。模型可通过 `view_image` 读取工作区内的 PNG/JPEG/WebP/GIF，仅文本路由只会收到“图片未发送”的文字说明。Anthropic 与 Responses 路由在工具结果块里原生携带图片；`openai-chat` 路由在 `imageInput: true` 时由适配器在整组工具结果后追加一条只存在于线上请求的合成 user 消息发送图片（不写回历史或会话），且要求对应网关支持 user 消息 `image_url`。
 - 配置了档位时，每档与兜底模型的有效窗口至少 256,000 tokens，`maxOutputTokens` 必须小于窗口。传入 `--tier` 即使没有配置任何档位也会启用同一套校验（此时用顶层模型充当该档位），窗口不足会直接启动失败。
 - 启动按 `--tier`、会话保存的档位、`defaultTier` 选择；配置了档位而未指定时默认 `cher`。
 - TUI 切换时先按目标模型估算输入，预算不足会显示估算与上限，确认并压缩成功后才提交；无头恢复遇到预算不足会报告原因并退出。
