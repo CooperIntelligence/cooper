@@ -224,28 +224,18 @@ async function runPreflight() {
 async function spawnPublish(info, otp) {
   const extra = otp ? ["--otp", otp] : [];
   const { command, args } = npmArgs(["publish", "--tag", info.npmTag, "--access", "public", ...extra]);
+  // npm's interactive 2FA handler requires both stdin and stdout to be TTYs.
   const child = spawn(command, args, {
     cwd: cliDir,
     env: { ...process.env, AUTHORIZED: "true" },
-    stdio: ["inherit", "pipe", "pipe"],
+    stdio: "inherit",
     shell: false,
-  });
-  let captured = "";
-  child.stdout.setEncoding("utf8");
-  child.stderr.setEncoding("utf8");
-  child.stdout.on("data", (chunk) => {
-    captured += chunk;
-    process.stdout.write(chunk);
-  });
-  child.stderr.on("data", (chunk) => {
-    captured += chunk;
-    process.stderr.write(chunk);
   });
   const status = await new Promise((resolve, reject) => {
     child.on("error", reject);
     child.on("close", (code) => resolve(code ?? 1));
   });
-  return { status, output: captured };
+  return { status };
 }
 
 function versionOnRegistry(version) {
@@ -302,9 +292,9 @@ async function main() {
       );
       process.exit(2);
     }
-    if (/EOTP|one-time password|otp|authUrl/i.test(published.output)) {
-      console.error("Publishing requires 2FA verification. Retry with: npm run release -- publish --otp <6-digit-code>");
-    }
+    console.error(
+      "If npm reported EOTP, make sure you ran this in an interactive terminal (or pass --otp <6-digit-code>) and that your npm login session is under 2 hours old.",
+    );
     throw new Error(`npm publish failed with exit code ${published.status}.`);
   }
 
