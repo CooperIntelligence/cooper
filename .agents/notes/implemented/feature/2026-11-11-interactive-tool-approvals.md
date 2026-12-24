@@ -20,7 +20,7 @@ Status: implemented
 
 ### 明确授权范围和生效时机
 
-审批面板使用数字菜单与上下选择：单次允许、本会话允许（需要二次确认）、拒绝；`Enter` 确认当前选择，`Esc` 返回上一级或拒绝。选项以数字键选择，避免单键快捷键在输入法和终端下的冲突。
+审批面板使用数字菜单与上下选择：单次允许、本会话允许（需要二次确认）、拒绝；`Enter` 确认当前选择，`Esc` 返回上一级或拒绝。选项以数字键选择，避免单键快捷键在输入法和终端下的冲突。TUI 根级常驻的 `usePaste` 接管 bracketed paste，审批面板不注册粘贴目标，因此 bracketed 粘贴的单个数字也不会触发快捷键（见 [TUI prompt input editing and paste](../bug-fix/2026-12-24-tui-prompt-input-editing-and-paste.md)）。
 
 “本会话允许”只授权同一个精确动作资源键（`exec:命令`、`fs.write:路径`、`net:主机`、`mcp:server__tool`、`mcp.read:server`、`skill.read:ref`），不包含 cwd、MCP 参数或 URL 路径；键不同仍需重新批准。授权只存在进程内存中，在同一进程切换模式时保留，`/clear`、`/resume` 或进程退出后清空。`decide()` 执行权限规则，`plan` 和无交互的 `ask` 拒绝受管控工具。见 [Permission Action Model](../architecture/2026-11-26-permission-action-model.md) · [运行时权限模式](2026-11-09-runtime-permission-modes.md) · [配置重载](2026-11-12-reload-user-config.md)。
 
