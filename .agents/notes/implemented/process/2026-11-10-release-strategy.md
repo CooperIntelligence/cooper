@@ -65,10 +65,14 @@ Claude Code 的实际做法（拆包核对过 0.2.x、1.0.x、2.1.322 三个阶�
 ### 发布流程
 
 - npm 发布包由 Linux x64 构建任务生成，产物只有 SEA 入口 `dist/cooper.mjs`。CI 安装该包验证 Linux CLI，再用同一个包验证 Windows CLI。发布时使用这个 `package-npm` 产物。
-- **首发手动**：`npm login`（发布账号）→ `npm pack --dry-run` 检查内容 →
-  `AUTHORIZED=true npm publish --access public`（tag 按纪律显式指定）→
-  全局安装冒烟。先验证整条链路。
-- 跑通后接 CI（tag 触发、`AUTHORIZED` 护栏、`--provenance`）。
+- **本地脚本发布（现行）**：发布者 `npm login`（2 小时会话内有效）→ 在干净
+  commit 打 annotated tag → `npm run release -- check`（预检 + 完整测试 +
+  `npm pack` 四文件检查，不发布）→ `npm run release -- publish`（脚本内部以
+  跨平台环境变量传 `AUTHORIZED=true` 并显式带 `--tag`，发布后自动对账 registry）。
+  各指针与 tag 顺序纪律见 [Release Tag Discipline](2026-11-10-tag-discipline.md)。
+- 未来 CI 自动化：优先考虑 npm 官方推荐的 OIDC trusted publishing（可带
+  `--provenance`），不再默认依赖长期 `NPM_TOKEN`（npm 已宣布 2027-01 起弃用
+  granular token 直接发布，见上篇纪律 Note 引用的官方来源与日期）。
 - 标签体系与指针纪律（GitHub tag 命名、npm `latest`→rc / `alpha`→alpha
   分配、发布与校验规则）见
   [Release Tag Discipline](2026-11-10-tag-discipline.md)，本 Note 不重复。
@@ -111,7 +115,8 @@ Claude Code 的实际做法（拆包核对过 0.2.x、1.0.x、2.1.322 三个阶�
 
 ## Testing
 
-- `npm run typecheck` 与 `npm test` 通过（core 470 + CLI 158 + Desktop 32，2 个平台相关跳过）。
+- 发布脚本规则测试：`apps/cli/test/release-lib.test.mjs`（版本→tag 推导与正式版拒绝、npm pack 四文件断言、R7/R4 指针与未动线快照校验、npm 12 `dist-tags` 数组输出归一化、混合 stdout 的 JSON 提取），只读 `npm run release -- audit` 已对真实 registry 跑通。
+- 早期首发验证记录：`npm run typecheck` 与 `npm test` 通过（core 470 + CLI 158 + Desktop 32，2 个平台相关跳过）。
 - `npm pack` 内容恰为 4 文件（bundle + `package.json` + `README` +
   `LICENSE`），无源码、`.env`、blob、exe。
 - 本地 tarball `npm i -g` 后 `cooper --help` 冒烟通过。

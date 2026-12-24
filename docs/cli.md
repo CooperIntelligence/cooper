@@ -61,6 +61,22 @@ alpha.4 起，预览版也随 Release 发布原生启动器所需资产：`coope
 (cd dist && sha256sum cooper-*-linux-*.tar.gz cooper-launcher-* > SHA256SUMS)
 ```
 
+## 发版执行（维护者）
+
+npm 发布通过根脚本 `scripts/publish-release.mjs`（纯规则在 `scripts/release-lib.mjs`）执行，禁止在 `apps/cli` 手动裸跑 `npm publish`。脚本目前只支持 alpha 和 rc 预览版本；正式版发布前须先按 Tag Discipline 重审指针规则并修改脚本。完整顺序为：
+
+1. **bump PR**：在临时分支把 `apps/cli/package.json` 和 `package-lock.json` 版本改为目标版本（如 `0.2.0-rc.1`），同步更新 `README.md` / `USAGE.md` 的预览安装命令（rc 线 npm 用默认 `latest` 安装说明，alpha 线用 `@alpha`），PR 合入 `main`。
+2. **本地打 tag（先不推远端）**：本地 `git checkout main && git pull --ff-only origin main`，确认 `git status` 干净后打 annotated tag：`git tag -a v0.2.0-rc.1 -m "v0.2.0-rc.1"`。
+3. **确认登录在 2 小时有效期内**：npm 自 2025-12-09 起把 `npm login` 改为 **2 小时会话 token** 且发布强制 2FA（详见 [Tag Discipline](../.agents/notes/implemented/process/2026-11-10-tag-discipline.md)）。超时就重新 `npm login` 发布账号。
+4. **预检**：`npm run release -- check`。检查工作区干净、tag 指向 HEAD、官方 registry、登录身份为包 maintainer、目标版本尚未在 npm 发布，并自动运行完整 `npm run typecheck`、`npm test` 和 `npm pack --dry-run` 四文件核对。此命令不会发布或推送任何内容。
+5. **发布与对账**：`npm run release -- publish`（内部会再跑一遍完整预检）。脚本自动按版本后缀选择 `--tag latest`（rc）或 `--tag alpha`（alpha），跨平台注入 `AUTHORIZED=true` 执行 `npm publish --access public`。如果发布需要 OTP，按终端提示输入，或运行 `npm run release -- publish --otp <6位验证码>`。
+6. **推送 tag 与建 Release**：脚本对账通过后，加 `--push` 时自动 `git push origin refs/tags/v...`，否则按打印的命令手动推送 tag，并确认 bump commit 已在远端 `main` 上。然后在 GitHub 建 Release（**勾选 Pre-release**），从同一 tag commit 的 CI 构建产物上传 5 个 CLI 资产（不上传 `CooperDesktopSetup`）：
+   - `CooperSetup-<版本>-windows-x64.exe`（`scripts/build-native-setup.ps1` 产出）
+   - `cooper-<版本>-linux-x64.tar.gz`、`cooper-launcher-<版本>-linux-x64`、`install.sh`
+   - `SHA256SUMS`（生成方式见上文 Linux 原生安装构建一节）
+
+发布后单独核对指针可随时运行 `npm run release -- audit`。若脚本提示 npm 已收录版本但对账/推送未完成，**切勿重跑 `publish`**（版本号不可复用），按提示用 `audit` 核对后补推 tag 即可。
+
 ## Linux shell
 
 Linux 的 shell 与 Windows、macOS 一样以当前用户直接在宿主执行，不需要单独构建助手或安装 `bubblewrap`。源码运行只需要 Node.js，发布产物只包含 SEA 入口。命令的影响范围就是用户权限范围，见[运行条件](../USAGE.md#shell-执行)。

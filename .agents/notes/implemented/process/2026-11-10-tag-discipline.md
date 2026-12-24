@@ -62,18 +62,24 @@ alpha  → 最新 alpha 版本     实验线，仅显式 @alpha 获得
   独立 commit。
 - **R2** 每个发布版本一个 `v{version}` git tag，与 npm 版本一一对应
   （含每个 alpha/rc）。
-- **R3** 禁止裸 `npm publish`：发布必须经脚本，tag 参数必须显式
-  （alpha 线 `--tag alpha`，rc 线 `--tag latest`）。
+- **R3** 禁止裸 `npm publish`：发布必须经 `scripts/publish-release.mjs`，tag
+  参数由脚本按版本线显式传给 `npm publish`（alpha 线 `--tag alpha`，rc 线
+  `--tag latest`），拒绝调用者手传 `--tag`。
 - **R4** alpha 线与 `latest` 指针操作物理分离（见上）。
 - **R5** 不可变纪律：版本号不复用；已推送的 tag 不移动、不删除；已发布
   版本不删除。回滚 = `npm dist-tag add` 把指针拨回旧版本，不删任何东西。
-- **R6** 发布顺序：手动期 = 干净工作区 → bump commit → publish →
-  推送 commit 与 tag（先发后推）；CI 期（开源后）= 推 `v*` tag → CI
-  校验 version == tag 名 → publish（tag 先行，因 CI 由 tag 触发）。
-- **R7** 校验：发布前断言（工作区干净、当前 commit 带 `v{version}`、
-  tag 参数显式）；发布后 audit —— npm 每个版本 ↔ git 同名 tag 一一
-  对应；`latest` 目标必须带 `-rc.` 后缀；`alpha` 目标必须带
-  `-alpha.` 后缀；两指针目标 ∈ 已发布版本。
+- **R6** 发布顺序：当前本地手动期 = 干净工作区 → bump commit → **本地打
+  annotated tag** → `check` / `publish`（publish → registry audit）→ **向远端
+  推送 commit 与 tag**（“先发后推”指远端推送在 publish 之后；本地 tag 先打
+  是 R7 预检的前提）。未来若启用 CI 期自动发布，须先按 R8 修订本节 = 推 `v*`
+  tag → CI 校验 version == tag 名 → publish。
+- **R7** 校验：发布前断言（工作区干净、`v{version}` 为 annotated tag 且
+  `tag^{}` == HEAD、registry 指向官方源、`npm whoami` 为包 maintainer、目标
+  版本尚未在 npm 发布、完整 `npm run typecheck` 与 `npm test`、`npm pack`
+  恰含 4 个预期文件，由脚本预检执行）；发布后 audit（`verifyRegistryAudit`）——
+  目标版本 ∈ npm `versions`；`latest` 目标必须带 `-rc.` 后缀；`alpha` 目标
+  必须带 `-alpha.` 后缀；两指针目标 ∈ 已发布版本；`publish` 内还会对比发布
+  前快照，断言另一条线的指针未被改动。
 - **R8** 纪律变更先改本 Note、再改脚本：指针分配、命名、顺序的任何
   改动以本 Note 为准，脚本永远是纪律的执行器而非事实源。
 
@@ -124,10 +130,24 @@ alpha  → 最新 alpha 版本     实验线，仅显式 @alpha 获得
 
 ## Consequences
 
-- **R3/R7 的强制脚本尚未落地**：当前由发布者按本 Note 人工执行，
-  audit 人工比对；脚本化（发布脚本强制显式 tag + 断言、audit 脚本）
-  是纪律从"自觉"变"强制"的关键路径。脚本实现后仍以本 Note 为事实源
-  （R8）。
+- **R3/R7 本地强制脚本已落地**：`scripts/publish-release.mjs`（纯规则在
+  `scripts/release-lib.mjs`），根 `package.json` 暴露 `npm run release`。
+  `check` 只跑预检不发任何东西；`publish` 先完整重跑预检再发布并自动重试
+  registry audit；`audit` 只做当前 registry 对账（无发布前快照时不比对另一
+  线未动，仅校验指针格式、已发布归属与本线指针指向）。正式版（无 `-alpha.` /
+  `-rc.` 后缀）会被脚本拒绝——首个正式版前重审指针规则的重审触发条件保持
+  不变。`publish` 内部 npm 命令已发出但 audit 或后续推送失败时，脚本明确报
+  “切勿重发同版本号”并以退出码 2 退出。CI tag 触发自动发布仍未实现。
+- **npm 登录凭证与 CI 外部政策变化（已核实的官方事实，2025-12）**：自
+  2025-12-09 起，`npm login`（含网页登录）签发的是 **2 小时会话 token**，不再
+  是长效 token；会话 token 不出现在网页或旧 `npm token list`（旧接口只返回
+  classic/granular 记录），会话期间发布强制 2FA。来源：[GitHub Changelog
+  2025-12-09](https://github.blog/changelog/2025-12-09-npm-classic-tokens-revoked-session-based-auth-and-cli-token-management-now-available/)
+  及本机 `npm@12.2.3` 的 `npm-profile` `loginWeb` 代码。因此发布者必须在 `npm
+  login` 后 2 小时内执行发布，发布时通过终端交互输入 OTP 或传 `--otp`。另外
+  npm 官方已宣布 2027-01 起弃用 granular token 的直接发布权限、并推荐 CI 采用
+  OIDC trusted publishing（[npm access tokens 文档](https://docs.npmjs.com/about-access-tokens)）——
+  未来做 CI 自动发布时应优先评估 trusted publishing，而不是长期 `NPM_TOKEN`。
 - **重审触发条件**：任何正式版发布前必须重审本纪律 —— 正式版出现时
   `latest` 是否从 rc 切到正式、rc 线是否需要独立指针，本 Note 只覆盖
   预览期（当前 reality：零正式版）。
