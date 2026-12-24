@@ -42,7 +42,7 @@ Status: proposed
 
 - `view_image` 的工具签名、权限动作（`fs.read`）、`actionOf` 与 Plan 放行不变；变化发生在执行后的规范化与附件写入。
 - `estimateImageTokens` 改为按规范化 master 的尺寸与实际估算规则计算，不再依赖原始宽高；token 估算继续不读 base64。
-- `Chat Completions` 的工具结果图片仍是确定性占位；请求副本只解决“同一附件对不同路由给确定字节”，不改变该协议不能把图片放进 `role: "tool"` 的事实。让这类路由看到工具结果图片的独立方案见 [Chat Completions Tool Result Images via a Follow-up User Message](2026-12-22-chat-tool-result-images.md)。
+- `Chat Completions` 的 `role: "tool"` 仍只装文本，图片由已落地的组后合成 user 消息投影发送（见 [Chat Completions Tool Result Images via a Follow-up User Message](../../implemented/feature/2026-12-22-chat-tool-result-images.md)），仅文本路由给确定性占位；请求副本只解决“同一附件对不同路由给确定字节”，不改变该协议不能把图片放进 `role: "tool"` 的事实。
 - 最终用户消息附图、MCP 图片、视觉摘要路由仍不在此决定范围。
 
 ## Alternatives considered

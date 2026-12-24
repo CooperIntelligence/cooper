@@ -2,11 +2,12 @@ import { createHash } from "node:crypto";
 import OpenAI from "openai";
 import type {
   ChatCompletionAssistantMessageParam,
+  ChatCompletionContentPart,
   ChatCompletionMessageParam,
 } from "openai/resources/chat/completions";
 import type { Message, ToolCall } from "../types.js";
-import { appendImagePlaceholders } from "../attachments.js";
-import { estimateTextTokens, estimateToolSpecTokens } from "../context/estimator.js";
+import { appendImagePlaceholders, imageAttachmentDataUrl, imagePlaceholder } from "../attachments.js";
+import { estimateImageTokens, estimateTextTokens, estimateToolSpecTokens } from "../context/estimator.js";
 import { modelOptionsForRequest } from "./types.js";
 import type {
   ChatRequest,
@@ -28,6 +29,9 @@ export type OpenAICompatibleOptions = {
   baseURL?: string;
   headers?: Record<string, string>;
   modelOptions?: ModelRequestOptions;
+  /** Route declares image input support (`imageInput: true`). */
+  imageInput?: boolean;
+  attachmentHome?: string;
 };
 
 type OpenAIReasoningPayload = {
@@ -40,79 +44,162 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+export type OpenAIMessageOptions = {
+  /** Route declares image input support. Text-only routes keep placeholders. */
+  imageInput?: boolean;
+  /** False during token estimation: omit base64 parts and count image tokens separately. */
+  includeImages?: boolean;
+  attachmentHome?: string;
+};
+
+function toOpenAIAssistant(
+  message: Extract<Message, { role: "assistant" }>,
+  owner?: ContinuationOwner,
+): ChatCompletionAssistantMessageParam {
+  const result: ChatCompletionAssistantMessageParam = {
+    role: "assistant",
+    content: message.content || null,
+  };
+  if (message.toolCalls?.length) {
+    result.tool_calls = message.toolCalls.map((call) => ({
+      id: call.id,
+      type: "function",
+      function: { name: call.name, arguments: call.arguments },
+    }));
+  }
+
+  const continuation = message.continuation;
+  if (
+    owner !== undefined &&
+    continuation !== undefined &&
+    continuation.stale !== true &&
+    continuation.protocol === "openai-chat" &&
+    continuation.endpoint === owner.endpoint &&
+    continuation.model === owner.model &&
+    continuation.messageAnchor ===
+      hashAssistantFields(message.content, message.toolCalls)
+  ) {
+    const payload = isRecord(continuation.payload)
+      ? (continuation.payload as OpenAIReasoningPayload)
+      : undefined;
+    if (typeof payload?.reasoningContent === "string" && payload.reasoningContent.length > 0) {
+      const field =
+        payload.field === "reasoning" ? "reasoning" : "reasoning_content";
+      (result as unknown as Record<string, unknown>)[field] =
+        payload.reasoningContent;
+    }
+    if (
+      Array.isArray(payload?.reasoningDetails) &&
+      payload.reasoningDetails.length > 0
+    ) {
+      (result as unknown as Record<string, unknown>).reasoning_details =
+        payload.reasoningDetails;
+    }
+  }
+  return result;
+}
+
 /**
- * Builds the wire messages. An assistant message replays its continuation only
- * when the protocol, endpoint, model, and visible message still match. This is
- * what keeps a resumed session from sending one endpoint's reasoning to
- * another endpoint.
+ * Builds the wire messages without mutating `messages`. An assistant message
+ * replays its continuation only when the protocol, endpoint, model, and visible
+ * message still match. Tool results stay contiguous after their assistant call;
+ * when `imageInput` is true their images follow the whole tool group in one
+ * synthesized user message instead of `role: "tool"`. During token estimation
+ * (`includeImages: false`) no attachment bytes are read and image tokens come
+ * from `estimateImageTokens`.
  */
 export function toOpenAIMessages(
   messages: Message[],
   owner?: ContinuationOwner,
+  options: OpenAIMessageOptions = {},
 ): ChatCompletionMessageParam[] {
-  return messages.map((message): ChatCompletionMessageParam => {
-    switch (message.role) {
-      case "system":
-        return { role: "system", content: message.content };
-      case "user":
-        return { role: "user", content: message.content };
-      case "assistant": {
-        const result: ChatCompletionAssistantMessageParam = {
-          role: "assistant",
-          content: message.content || null,
-        };
-        if (message.toolCalls?.length) {
-          result.tool_calls = message.toolCalls.map((call) => ({
-            id: call.id,
-            type: "function",
-            function: { name: call.name, arguments: call.arguments },
-          }));
-        }
+  return projectOpenAIMessages(messages, owner, options).wire;
+}
 
-        const continuation = message.continuation;
-        if (
-          owner !== undefined &&
-          continuation !== undefined &&
-          continuation.stale !== true &&
-          continuation.protocol === "openai-chat" &&
-          continuation.endpoint === owner.endpoint &&
-          continuation.model === owner.model &&
-          continuation.messageAnchor ===
-            hashAssistantFields(message.content, message.toolCalls)
-        ) {
-          const payload = isRecord(continuation.payload)
-            ? (continuation.payload as OpenAIReasoningPayload)
-            : undefined;
-          if (typeof payload?.reasoningContent === "string" && payload.reasoningContent.length > 0) {
-            const field =
-              payload.field === "reasoning" ? "reasoning" : "reasoning_content";
-            (result as unknown as Record<string, unknown>)[field] =
-              payload.reasoningContent;
-          }
-          if (
-            Array.isArray(payload?.reasoningDetails) &&
-            payload.reasoningDetails.length > 0
-          ) {
-            (result as unknown as Record<string, unknown>).reasoning_details =
-              payload.reasoningDetails;
-          }
+function projectOpenAIMessages(
+  messages: Message[],
+  owner?: ContinuationOwner,
+  options: OpenAIMessageOptions = {},
+): { wire: ChatCompletionMessageParam[]; imageTokens: number } {
+  const sendImages = options.imageInput === true;
+  const withDataUrls = options.includeImages !== false;
+  const attachmentOptions = {
+    ...(options.attachmentHome === undefined ? {} : { home: options.attachmentHome }),
+  };
+  const wire: ChatCompletionMessageParam[] = [];
+  let imageTokens = 0;
+  let callOrder = new Map<string, number>();
+
+  for (let index = 0; index < messages.length;) {
+    const message = messages[index]!;
+    if (message.role !== "tool") {
+      if (message.role === "system") wire.push({ role: "system", content: message.content });
+      else if (message.role === "user") wire.push({ role: "user", content: message.content });
+      else {
+        if (message.toolCalls?.length) {
+          callOrder = new Map(message.toolCalls.map((call, position) => [call.id, position]));
         }
-        return result;
+        wire.push(toOpenAIAssistant(message, owner));
       }
-      case "tool":
-        // Chat Completions tool messages accept text parts only; images get a
-        // deterministic placeholder instead of being dropped silently.
-        return {
-          role: "tool",
-          tool_call_id: message.toolCallId,
-          content: appendImagePlaceholders(
-            message.content,
-            message.images,
-            "not sent: this protocol cannot attach images to tool results",
-          ),
-        };
+      index += 1;
+      continue;
     }
-  });
+
+    const group: { message: Extract<Message, { role: "tool" }>; position: number }[] = [];
+    while (index < messages.length && messages[index]!.role === "tool") {
+      group.push({ message: messages[index] as Extract<Message, { role: "tool" }>, position: index });
+      index += 1;
+    }
+
+    for (const { message: toolMessage } of group) {
+      wire.push({
+        role: "tool",
+        tool_call_id: toolMessage.toolCallId,
+        content:
+          sendImages || toolMessage.images === undefined
+            ? toolMessage.content
+            : appendImagePlaceholders(
+                toolMessage.content,
+                toolMessage.images,
+                "not sent: this protocol cannot attach images to tool results",
+              ),
+      });
+    }
+
+    if (!sendImages) continue;
+    const withImages = group
+      .filter(({ message }) => (message.images?.length ?? 0) > 0)
+      .sort(
+        (left, right) =>
+          (callOrder.get(left.message.toolCallId) ?? Number.MAX_SAFE_INTEGER) -
+            (callOrder.get(right.message.toolCallId) ?? Number.MAX_SAFE_INTEGER) ||
+          left.position - right.position,
+      );
+    if (withImages.length === 0) continue;
+
+    const content: ChatCompletionContentPart[] = [];
+    for (const { message: toolMessage } of withImages) {
+      const images = toolMessage.images!;
+      content.push({
+        type: "text",
+        text:
+          `Images returned by tool call ${toolMessage.toolCallId}:\n` +
+          images.map((image) => `- ${imagePlaceholder(image)}`).join("\n"),
+      });
+      for (const image of images) {
+        imageTokens += estimateImageTokens(image);
+        if (withDataUrls) {
+          content.push({
+            type: "image_url",
+            image_url: { url: imageAttachmentDataUrl(image.ref, attachmentOptions) },
+          });
+        }
+      }
+    }
+    wire.push({ role: "user", content });
+  }
+
+  return { wire, imageTokens };
 }
 
 /** Some OpenAI-compatible endpoints reject unknown request fields. */
@@ -166,16 +253,29 @@ export class OpenAICompatibleProvider implements Provider {
       .digest("hex");
   }
 
+  private projectMessages(request: ChatRequest, includeImages: boolean) {
+    return projectOpenAIMessages(
+      request.messages,
+      {
+        protocol: "openai-chat",
+        endpoint: this.endpoint,
+        model: request.model,
+      },
+      {
+        imageInput: this.options.imageInput === true,
+        includeImages,
+        ...(this.options.attachmentHome === undefined ? {} : { attachmentHome: this.options.attachmentHome }),
+      },
+    );
+  }
+
   private wireMessages(request: ChatRequest) {
-    return toOpenAIMessages(request.messages, {
-      protocol: "openai-chat",
-      endpoint: this.endpoint,
-      model: request.model,
-    });
+    return this.projectMessages(request, true).wire;
   }
 
   estimateInputTokens(request: ChatRequest): number {
-    return estimateTextTokens(JSON.stringify(this.wireMessages(request))) + estimateToolSpecTokens(request.tools);
+    const { wire, imageTokens } = this.projectMessages(request, false);
+    return estimateTextTokens(JSON.stringify(wire)) + estimateToolSpecTokens(request.tools) + imageTokens;
   }
 
   private create(request: ChatRequest, includeUsage: boolean) {

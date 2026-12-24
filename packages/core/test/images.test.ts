@@ -6,15 +6,16 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   attachmentDir,
   imageAttachmentDataUrl,
+  imagePlaceholder,
   normalizeImage,
   readImageAttachment,
   storeImageAttachment,
 } from "../src/attachments.js";
 import { runAgent } from "../src/agent.js";
-import { estimateImageTokens, estimateMessageTokens } from "../src/context/estimator.js";
+import { estimateImageTokens, estimateMessageTokens, estimateTextTokens, estimateToolSpecTokens } from "../src/context/estimator.js";
 import { pruneToolOutputs } from "../src/context/prune.js";
 import { summarizeMessages } from "../src/context/summarize.js";
-import { toOpenAIMessages } from "../src/provider/openai-compatible.js";
+import { OpenAICompatibleProvider, toOpenAIMessages } from "../src/provider/openai-compatible.js";
 import { toInputItems } from "../src/provider/openai-responses.js";
 import { toAnthropicMessages } from "../src/provider/anthropic.js";
 import type { Provider, ProviderEvent } from "../src/provider/types.js";
@@ -406,5 +407,239 @@ describe("session image persistence", () => {
     const file = path.join(home, "future.jsonl");
     fs.writeFileSync(file, `${JSON.stringify({ type: "session", version: 99, id: "x", cwd: home, model: "m", createdAt: new Date().toISOString() })}\n`);
     expect(() => loadSession(file)).toThrow(/Unsupported session version/);
+  });
+});
+
+// ---- Chat Completions follow-up user message projection ------------------------
+
+function namedImage(bytes: Buffer, name: string, home: string): ImageBlock {
+  return { type: "image", ref: storeImageAttachment(bytes, { home }), name };
+}
+
+describe("Chat Completions tool result images projection", () => {
+  it("appends one user message after the whole tool group ordered by assistant tool_calls", () => {
+    const home = tempDir("cooper-chat-home-");
+    const imgB = namedImage(png(12, 6), "b.png", home);
+    const imgA1 = namedImage(png(20, 10), "a1.png", home);
+    const imgA2 = namedImage(png(30, 15), "a2.png", home);
+    const messages: Message[] = [
+      { role: "user", content: "inspect" },
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [
+          { id: "call_b", name: "view_image", arguments: '{"path":"b.png"}' },
+          { id: "call_a", name: "view_image", arguments: '{"path":"a.png"}' },
+        ],
+      },
+      { role: "tool", toolCallId: "call_a", content: "A text", images: [imgA1, imgA2] },
+      { role: "tool", toolCallId: "call_b", content: "B text", images: [imgB] },
+      { role: "assistant", content: "after group" },
+    ];
+    const snapshot = structuredClone(messages);
+
+    const wire = toOpenAIMessages(messages, undefined, { imageInput: true, attachmentHome: home });
+    expect(wire).toHaveLength(6);
+    expect(wire[0]).toEqual({ role: "user", content: "inspect" });
+    expect(wire[2]).toEqual({ role: "tool", tool_call_id: "call_a", content: "A text" });
+    expect(wire[3]).toEqual({ role: "tool", tool_call_id: "call_b", content: "B text" });
+    expect(wire[5]).toEqual({ role: "assistant", content: "after group" });
+
+    const followUp = wire[4];
+    expect(followUp?.role).toBe("user");
+    const parts = (followUp as { content: { type: string }[] }).content;
+    expect(parts).toEqual([
+      {
+        type: "text",
+        text: `Images returned by tool call call_b:\n- ${imagePlaceholder(imgB)}`,
+      },
+      { type: "image_url", image_url: { url: imageAttachmentDataUrl(imgB.ref, { home }) } },
+      {
+        type: "text",
+        text: `Images returned by tool call call_a:\n- ${imagePlaceholder(imgA1)}\n- ${imagePlaceholder(imgA2)}`,
+      },
+      { type: "image_url", image_url: { url: imageAttachmentDataUrl(imgA1.ref, { home }) } },
+      { type: "image_url", image_url: { url: imageAttachmentDataUrl(imgA2.ref, { home }) } },
+    ]);
+
+    expect(messages).toEqual(snapshot);
+    expect(JSON.stringify(messages)).not.toContain("base64");
+    const again = toOpenAIMessages(messages, undefined, { imageInput: true, attachmentHome: home });
+    expect(JSON.stringify(again)).toBe(JSON.stringify(wire));
+  });
+
+  it("keeps text-only routes and image-free groups byte-identical to the previous projection", () => {
+    const home = tempDir("cooper-chat-text-home-");
+    const image = storedRef(png(20, 10), home);
+    const messages: Message[] = [
+      { role: "user", content: "go" },
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "c1", name: "view_image", arguments: "{}" }],
+      },
+      { role: "tool", toolCallId: "c1", content: "Viewed.", images: [image] },
+    ];
+
+    const defaultWire = toOpenAIMessages(messages);
+    const explicitTextWire = toOpenAIMessages(messages, undefined, { imageInput: false, attachmentHome: home });
+    expect(explicitTextWire).toEqual(defaultWire);
+    expect(explicitTextWire).toHaveLength(messages.length);
+    expect((explicitTextWire[2] as { content: string }).content).toContain(
+      "not sent: this protocol cannot attach images to tool results",
+    );
+
+    const noImages: Message[] = [
+      { role: "user", content: "go" },
+      { role: "assistant", content: "plain answer" },
+    ];
+    expect(toOpenAIMessages(noImages, undefined, { imageInput: true, attachmentHome: home })).toEqual(
+      toOpenAIMessages(noImages),
+    );
+  });
+
+  it("projects separate tool groups and duplicate image references deterministically", () => {
+    const home = tempDir("cooper-chat-groups-home-");
+    const image = storedRef(png(16, 16), home);
+    const messages: Message[] = [
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [
+          { id: "c1", name: "view_image", arguments: "{}" },
+          { id: "c2", name: "shell", arguments: "{}" },
+        ],
+      },
+      { role: "tool", toolCallId: "c1", content: "first", images: [image] },
+      { role: "tool", toolCallId: "c2", content: "no image here" },
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "c3", name: "view_image", arguments: "{}" }],
+      },
+      { role: "tool", toolCallId: "c3", content: "dup", images: [image, image] },
+    ];
+
+    const wire = toOpenAIMessages(messages, undefined, { imageInput: true, attachmentHome: home });
+    expect(wire.map((entry) => entry.role)).toEqual([
+      "assistant", "tool", "tool", "user", "assistant", "tool", "user",
+    ]);
+    const firstFollowUp = wire[3] as { content: { type: string }[] };
+    expect(firstFollowUp.content).toHaveLength(2);
+    const secondFollowUp = wire[6] as { content: { type: string; text?: string }[] };
+    expect(secondFollowUp.content).toHaveLength(3);
+    const imageParts = secondFollowUp.content.filter((part) => part.type === "image_url");
+    expect(imageParts).toHaveLength(2);
+    expect(imageParts[0]).toEqual(imageParts[1]);
+  });
+
+  it("does not alter Anthropic or Responses wire bytes or history hashes", () => {
+    const home = tempDir("cooper-chat-switch-home-");
+    const image = storedRef(png(24, 12), home);
+    const messages: Message[] = [
+      { role: "user", content: "look" },
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "c1", name: "view_image", arguments: "{}" }],
+      },
+      { role: "tool", toolCallId: "c1", content: "Viewed.", images: [image] },
+    ];
+    const owner = { protocol: "anthropic-messages" as const, endpoint: "e", model: "m" };
+    const anthropicBefore = toAnthropicMessages(messages, undefined, [], { home });
+    const responsesBefore = messages.map((message) =>
+      toInputItems(message, { protocol: "openai-responses", endpoint: "e", model: "m" }, "p", {
+        includeImages: true,
+        attachmentHome: home,
+      }));
+
+    toOpenAIMessages(messages, owner, { imageInput: true, attachmentHome: home });
+    toOpenAIMessages(messages, owner, { imageInput: false, attachmentHome: home });
+
+    const anthropicAfter = toAnthropicMessages(messages, undefined, [], { home });
+    const responsesAfter = messages.map((message) =>
+      toInputItems(message, { protocol: "openai-responses", endpoint: "e", model: "m" }, "p", {
+        includeImages: true,
+        attachmentHome: home,
+      }));
+    expect(JSON.stringify(anthropicAfter.messages)).toBe(JSON.stringify(anthropicBefore.messages));
+    expect(anthropicAfter.historyHash).toBe(anthropicBefore.historyHash);
+    expect(JSON.stringify(responsesAfter)).toBe(JSON.stringify(responsesBefore));
+  });
+
+  it("fails explicitly when an attachment is missing or corrupted instead of emitting a placeholder", () => {
+    const home = tempDir("cooper-chat-missing-home-");
+    const image = storedRef(png(24, 12), home);
+    const message: Message = { role: "tool", toolCallId: "c1", content: "Viewed.", images: [image] };
+    const file = path.join(attachmentDir(home), image.ref.id);
+
+    fs.rmSync(file);
+    expect(() => toOpenAIMessages([message], undefined, { imageInput: true, attachmentHome: home })).toThrow(/missing/);
+    expect(toOpenAIMessages([message], undefined, { imageInput: false, attachmentHome: home })).toHaveLength(1);
+
+    storeImageAttachment(png(24, 12), { home });
+    fs.writeFileSync(file, Buffer.from("tampered"));
+    expect(() => toOpenAIMessages([message], undefined, { imageInput: true, attachmentHome: home })).toThrow(/integrity check/);
+  });
+
+  it("counts image geometry tokens in estimates without reading base64 length", () => {
+    const home = tempDir("cooper-chat-est-home-");
+    const image = namedImage(png(2000, 2000), "big.png", home);
+
+    const messages: Message[] = [
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "c1", name: "view_image", arguments: "{}" }],
+      },
+      { role: "tool", toolCallId: "c1", content: "Viewed.", images: [image] },
+    ];
+    const provider = new OpenAICompatibleProvider({ apiKey: "test", imageInput: true, attachmentHome: home });
+
+    const fullWire = toOpenAIMessages(messages, undefined, { imageInput: true, attachmentHome: home });
+    const estimateWire = fullWire.map((entry) => {
+      if (entry.role !== "user" || !Array.isArray(entry.content)) return entry;
+      return {
+        role: "user" as const,
+        content: entry.content.filter((part) => part.type === "text"),
+      };
+    });
+    const expected =
+      estimateTextTokens(JSON.stringify(estimateWire)) +
+      estimateToolSpecTokens([]) +
+      estimateImageTokens(image);
+
+    expect(provider.estimateInputTokens({ model: "m", messages, tools: [] })).toBe(expected);
+
+    const textOnlyProvider = new OpenAICompatibleProvider({ apiKey: "test", imageInput: false, attachmentHome: home });
+    const textOnlyWire = toOpenAIMessages(messages);
+    expect(textOnlyProvider.estimateInputTokens({ model: "m", messages, tools: [] })).toBe(
+      estimateTextTokens(JSON.stringify(textOnlyWire)) + estimateToolSpecTokens([]),
+    );
+  });
+
+  it("keeps session JSONL and resumed history free of the synthesized user message", () => {
+    const home = tempDir("cooper-chat-session-home-");
+    const image = storedRef(png(24, 12), home);
+    const cwd = tempDir("cooper-chat-session-cwd-");
+    const writer = SessionWriter.create({ cwd, home, model: "m", version: 3 });
+    const assistant: Message = {
+      role: "assistant",
+      content: "",
+      toolCalls: [{ id: "c1", name: "view_image", arguments: "{}" }],
+    };
+    const tool: Message = { role: "tool", toolCallId: "c1", content: "Viewed.", images: [image] };
+    writer.appendMessage(assistant);
+    writer.appendMessage(tool);
+    writer.close();
+
+    const raw = fs.readFileSync(writer.file, "utf8");
+    expect(raw).not.toContain("base64");
+    expect(raw).not.toContain("Images returned by tool call");
+
+    const loaded = loadSession(writer.file).messages;
+    expect(loaded).toEqual([assistant, tool]);
+    const wire = toOpenAIMessages(loaded, undefined, { imageInput: true, attachmentHome: home });
+    expect(wire.map((entry) => entry.role)).toEqual(["assistant", "tool", "user"]);
   });
 });
