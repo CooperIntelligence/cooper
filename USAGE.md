@@ -15,16 +15,27 @@
 alpha.4 起，Linux x64 提供原生启动器（launcher）：安装根是 `~/.local/share/cooper`（`--install-root` 可覆盖），`~/.local/bin/cooper` 指向 `<安装根>/bin/cooper`，已安装版本与回滚记录由 `current.json` 管理。预览期请显式指定版本，GitHub 的 `releases/latest` 不解析 pre-release：
 
 ```bash
-curl -fsSL https://github.com/CooperIntelligence/cooper/releases/download/v0.2.0-alpha.4/install.sh | sh -s -- --version 0.2.0-alpha.4
+curl -fsSL https://github.com/CooperIntelligence/cooper/releases/download/v0.2.0-rc.1/install.sh | sh -s -- --version 0.2.0-rc.1
 ```
 
-脚本需要 `curl`（或 `wget`）、`tar`、`sha256sum` 与 `flock`（util-linux）；下载该版本的运行时 tarball 和 launcher，对照同版本 Release 的 `SHA256SUMS` 校验，资产缺失或校验不匹配会拒绝安装，不留半装状态。重跑安装脚本会修复安装文件，`--version <版本>` 可安装并激活指定版本；安装与运行中的 CLI 通过 `run.lock` 互斥，有会话运行时安装会立即报占用。`cooper rollback` 回滚到上一个已安装版本；`cooper update` 当前不可用。卸载删除安装根与 `~/.local/bin/cooper` 软链即可，配置和会话仍在 `~/.cooper`。目前只发布并测试 x64，不发布 arm64；后续预览版请替换命令中的版本号。
+脚本需要 `curl`（或 `wget`）、`tar`、`sha256sum` 与 `flock`（util-linux）；下载该版本的运行时 tarball 和 launcher，对照同版本 Release 的 `SHA256SUMS` 校验，资产缺失或校验不匹配会拒绝安装，不留半装状态。重跑安装脚本会修复安装文件，`--version <版本>` 可安装并激活指定版本；安装与运行中的 CLI 通过 `run.lock` 互斥，有会话运行时安装会立即报占用。`cooper rollback` 回滚到上一个已安装版本（只切换二进制：`0.2.0-alpha.4` 起新会话使用 v3 格式，回滚到 alpha.4 可正常读取，回滚到 alpha.3 或更早版本会拒绝打开这些会话并报 `Unsupported session version`，此时请在旧版中另开新会话）；`cooper update` 当前不可用。卸载删除安装根与 `~/.local/bin/cooper` 软链即可，配置和会话仍在 `~/.cooper`。目前只发布并测试 x64，不发布 arm64；后续预览版请替换命令中的版本号。
 
 ### macOS Native Setup (not prepared)
 
 Loading... or you can send us a MacBook :)
 
 ### npm
+
+需要 Node.js >= 22.12.0。`rc` 候选版通过 npm 默认的 `latest` 指针分发，直接安装即可拿到最新 rc；`alpha` 实验线用 `@alpha`：
+
+```bash
+npm install -g @cooper-intelligence/cooper-code
+cooper --version
+```
+
+切换实验线或指定版本：`npm install -g @cooper-intelligence/cooper-code@alpha` 或 `npm install -g @cooper-intelligence/cooper-code@<版本>`。在线更新尚未接入，升级或降级到另一版本通过重新执行对应版本的 `npm install -g` 完成；使用 npm 包时配置、会话和 `view_image` 附件仍在 `~/.cooper` 下。
+
+### 从源码运行
 
 Node.js >= 22.12.0
 
@@ -56,7 +67,7 @@ PowerShell 命令中出现 `$HOME`（包括 `$home`、`${HOME}`、`$global:HOME`
 | `--json` | `--output-format json` 的简写 |
 | `--metrics-out <文件>` | 把运行账本写成 JSONL（可与任意 stdout 格式同时使用） |
 | `update [--check]` | 更新命令，当前构建会提示在线更新尚未接入 |
-| `rollback` | 通过原生 launcher 激活上一个本地安装版本 |
+| `rollback` | 通过原生 launcher 激活上一个本地安装版本（v3 会话在 alpha.3 及更早版本无法打开） |
 | `-m` / `--mode <模式>` | 启动模式：`plan`、`ask`、`acceptEdits`、`auto` |
 | `-C` / `--cwd <目录>` | 工作区目录，默认启动目录 |
 | `-r` / `--resume <id>` | 继续已保存的会话；接受完整 id 或唯一前缀 |

@@ -19,28 +19,28 @@ Cooper Code 是 AI 编码助手，跑在终端和 Windows 桌面里。你用自�
 | CLI | `CooperSetup-<版本>-windows-x64.exe` | 在新终端运行 `cooper` |
 | Desktop | `CooperDesktopSetup-<版本>-windows-x64.exe` | 从开始菜单打开 **Cooper Desktop** |
 
-两个安装包都不内嵌 PowerShell：Windows 上默认使用系统 Windows PowerShell，`shell` 配置在所有入口生效，可配置 `pwsh`、`cmd`、`git-bash` 等。首次启动时选择 API 协议，填写模型 ID、服务地址和 API 密钥；Desktop 随后会让你选择工作区。安装、修复与卸载见 [使用参考](USAGE.md#windows-x64-原生试装)。
+两个安装包都不内嵌 PowerShell：Windows 上默认使用系统 Windows PowerShell，`shell` 配置在所有入口生效，可配置 `pwsh`、`cmd`、`git-bash` 等。首次启动时选择 API 协议，填写模型 ID、服务地址和 API 密钥；Desktop 随后会让你选择工作区。安装、修复与卸载见 [使用参考](USAGE.md#windows-x64-setup)。
 
 ### Linux x64 原生安装
 
 alpha.4 起提供 Linux x64 原生启动器，支持多版本安装与 `cooper rollback`。预览期请显式指定版本（GitHub 的 `releases/latest` 不解析 pre-release）：
 
 ```bash
-curl -fsSL https://github.com/CooperIntelligence/cooper/releases/download/v0.2.0-alpha.4/install.sh | sh -s -- --version 0.2.0-alpha.4
+curl -fsSL https://github.com/CooperIntelligence/cooper/releases/download/v0.2.0-rc.1/install.sh | sh -s -- --version 0.2.0-rc.1
 ```
 
 脚本安装到 `~/.local/share/cooper`，在 `~/.local/bin/cooper` 建启动软链；目前只支持 x64，需要 `curl`（或 `wget`）、`tar`、`sha256sum` 与 `flock`。后续预览版请替换命令中的版本号。安装、升级、回滚与卸载见 [使用参考](USAGE.md#linux-x64-原生安装)。
 
 ### npm
 
-预览期请显式安装 `@alpha`（`latest` 保留给 rc，裸安装不会拿到 alpha）：
+`rc` 候选版通过 npm 的 `latest` 指针分发，默认安装即可拿到最新 rc；`alpha` 实验线用 `@alpha`：
 
 ```bash
-npm install -g @cooper-intelligence/cooper-code@alpha
-cooper
+npm install -g @cooper-intelligence/cooper-code
+cooper --version
 ```
 
-需要 Node.js 22.12.0 或更高版本。
+需要 Node.js 22.12.0 或更高版本。切换 alpha 线执行 `npm install -g @cooper-intelligence/cooper-code@alpha`；安装指定旧版在包名后加 `@<版本号>`。
 
 ### 从源码运行
 

@@ -23,7 +23,7 @@ cooper --sessions                   # find a saved conversation
 cooper --help
 ```
 
-Interactive `ask` mode lets you review file diffs, commands, web requests, and MCP calls before approving them. `acceptEdits` accepts workspace file edits; `auto` asks an independent reviewer to judge commands, web requests, and MCP calls, and denies anything it cannot decide. Headless runs have no approver: reads are allowed; `plan` rejects writes, commands, web requests, and MCP calls before rules apply; `ask` denies gated actions unless a rule allows them; `--mode auto` enables the reviewer. On Windows, approved commands run as the current Windows user. The native installer includes PowerShell 7; the npm package uses the host shell. All four modes work on every platform.
+Interactive `ask` mode lets you review file diffs, commands, web requests, and MCP calls before approving them. `acceptEdits` accepts workspace file edits; `auto` asks an independent reviewer to judge commands, web requests, and MCP calls, and denies anything it cannot decide. Headless runs have no approver: reads are allowed; `plan` rejects writes, commands, web requests, and MCP calls before rules apply; `ask` denies gated actions unless a rule allows them; `--mode auto` enables the reviewer. On Windows, approved commands run as the current Windows user. Both the native installer and the npm package use the host shell (system Windows PowerShell by default, configurable via `shell`); neither bundles PowerShell 7. All four modes work on every platform.
 
 Use `/help` in the interactive UI to see available commands.
 

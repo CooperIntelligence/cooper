@@ -10,7 +10,7 @@ alpha/rc 预览期已经出现文档与渠道脱节。`0.2.0-alpha.3` 有 git ta
 
 预览期只发布 **x64** CLI 资产，arm64 不进公开 Release，直到有真实测试。Desktop 是独立发布路线，不进 npm，也不列入本次 CLI 发布。alpha.4 起，**Linux native launcher 是一个公开的预览变更点**：每个预览 Release 同时发布 `cooper-<版本>-linux-x64.tar.gz`、`cooper-launcher-<版本>-linux-x64`、`install.sh` 与 `SHA256SUMS`，安装脚本沿用 `--version` 显式选版（launcher 的 setup 会按版本记录 `Channel::Alpha`）。因为 GitHub 的 `releases/latest` 不解析 Pre-release，README/USAGE 的 alpha/rc 一行安装必须显式传版本，例如 `curl -fsSL https://github.com/CooperIntelligence/cooper/releases/download/v0.2.0-alpha.4/install.sh | sh -s -- --version 0.2.0-alpha.4`；每个后续预览版替换命令中的版本号。脚本不自动发现最新 Pre-release，缺 `--version` 时给出明确错误。
 
-npm 的 `0.2.0-alpha.3` 缺版不回填：alpha.3 已经以 git tag 和 GitHub Release 公开，版本号不可复用；补发旧代码只会新增一个过时构建和一次发布风险。下一版直接发 `0.2.0-alpha.4`，发布时显式 `--tag alpha`，把 npm 的 `alpha` 指针从 alpha.2 移到 alpha.4，不动 `latest`。README 的 npm 安装命令在预览期显式使用 `@alpha`，因为 `latest` 指向 rc。发布后必须检查 `npm view @cooper-intelligence/cooper-code versions dist-tags --json` 与 git tag 是否一致；不能再把「打了 tag、建了 Release」当成「npm 已发布」。
+npm 的 `0.2.0-alpha.3` 缺版不回填：alpha.3 已经以 git tag 和 GitHub Release 公开，版本号不可复用；补发旧代码只会新增一个过时构建和一次发布风险。下一版直接发 `0.2.0-alpha.4`，发布时显式 `--tag alpha`，把 npm 的 `alpha` 指针从 alpha.2 移到 alpha.4，不动 `latest`。npm 安装命令按列车分开写：发 alpha 时 README 用 `@alpha`（因为 `latest` 指 rc）；进入 rc 列车（`0.2.0-rc.1`）后，`latest` 已指向最新 rc，README/USAGE 默认安装命令改为裸包名或 `@latest`，`@alpha` 仅保留给 alpha 实验线说明。发布后必须检查 `npm view @cooper-intelligence/cooper-code versions dist-tags --json` 与 git tag 是否一致；不能再把「打了 tag、建了 Release」当成「npm 已发布」。
 
 ## Alternatives considered
 
