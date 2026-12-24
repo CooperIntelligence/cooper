@@ -15,8 +15,8 @@
 在 Windows x64 上准备仓库依赖、MSVC Rust 工具链和 Inno Setup 7。从仓库根目录构建 CLI 或 Desktop。两条命令都可用 `-InnoCompiler` 指定 `ISCC.exe` 的路径。安装产物分别在 `dist/native-setup/` 和 `dist/desktop-setup/`。
 
 ```powershell
-./scripts/build-native-setup.ps1 -Version '0.2.0-alpha.2'
-./scripts/build-desktop-setup.ps1 -Version '0.2.0-alpha.2'
+./scripts/build-native-setup.ps1 -Version '0.2.0-rc.1'
+./scripts/build-desktop-setup.ps1 -Version '0.2.0-rc.1'
 ```
 
 SEA 打包需要 Node 26 或更新版本（ESM `mainFormat`）；npm 包本身仍可在 Node 22.12+ 运行。CI 和发布构建使用 Node 26。
@@ -26,7 +26,7 @@ SEA 打包需要 Node 26 或更新版本（ESM `mainFormat`）；npm 包本身�
 ### Windows 内部构建
 
 ```powershell
-./scripts/build-internal-windows.ps1 -Version '0.2.0-alpha.2' -Experiment 'windows-policy'
+./scripts/build-internal-windows.ps1 -Version '0.2.0-rc.1' -Experiment 'windows-policy'
 ```
 
 不传 `-Version` 时使用 CLI 的 `package.json` 版本。脚本在 `dist/internal/<构建号>/` 生成一对安装包及 `build.json`，构建号格式为 `YYYYMMDD.N`。用 `cooper-internal --version` 查看安装的版本。内部 Desktop 的开始菜单入口是 **Cooper Desktop Internal**。两者的模型设置、MCP 和会话位于 `~/.cooper-internal`。 [内部构建决策](../.agents/notes/implemented/process/2026-11-22-internal-windows-builds.md)
@@ -45,7 +45,7 @@ Linux 上准备 Rust 工具链与 Node 26。launcher 加安装脚本构成 Windo
 ```bash
 version=$(node -p "require('./apps/cli/package.json').version")
 export COOPER_LAUNCHER_BUILD_VERSION=$version
-export COOPER_LAUNCHER_BUILD_CHANNEL=alpha   # 版本含 -alpha. 时用 alpha，否则 latest
+export COOPER_LAUNCHER_BUILD_CHANNEL=alpha   # 与 CI 一致：-alpha. 用 alpha，-rc. 用 rc，其余用 latest
 cargo test --manifest-path apps/cli/launcher/Cargo.toml --locked
 cargo build --manifest-path apps/cli/launcher/Cargo.toml --locked --release
 cp apps/cli/launcher/target/release/cooper "dist/cooper-launcher-$version-linux-$(node -p 'process.arch')"
