@@ -63,7 +63,7 @@ function fixture(callsFor: (prompt: string) => ToolCall[] = () => [], delayMs = 
       session={null}
       resumed={null}
     />,
-    { stdin, stdout, ...tuiRenderOptions, patchConsole: false },
+    { stdin, stdout, interactive: true, ...tuiRenderOptions, patchConsole: false },
   );
 
   const press = async (sequence: string, wait = 50) => {
