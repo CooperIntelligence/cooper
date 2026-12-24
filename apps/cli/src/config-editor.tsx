@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Box, Text, useInput } from "ink";
-import TextInput from "ink-text-input";
+import { PromptInput, type PasteTargetRef } from "./prompt-input.js";
 import { commandShellKinds } from "@cooper/core";
 
 type Values = Record<string, unknown>;
@@ -74,11 +74,12 @@ function editField(values: Values, field: Field, input: string): Values {
   return next;
 }
 
-export function ConfigEditor({ initial, initialIndex, onSave, onCancel }: {
+export function ConfigEditor({ initial, initialIndex, onSave, onCancel, pasteTargetRef }: {
   initial: Values;
   initialIndex: number;
   onSave: (values: Values) => void;
   onCancel: () => void;
+  pasteTargetRef: PasteTargetRef;
 }) {
   const [draft, setDraft] = useState(initial);
   const [index, setIndex] = useState(initialIndex);
@@ -115,7 +116,7 @@ export function ConfigEditor({ initial, initialIndex, onSave, onCancel }: {
       {editing ? (
         <Box height={1} overflow="hidden">
           <Text color="cyan">{field.name}{" > "}</Text>
-          <TextInput
+          <PromptInput
             value={input}
             onChange={setInput}
             placeholder={field.hint ?? (field.kind === "boolean" ? "true or false" : fieldValue(draft, field))}
@@ -125,6 +126,7 @@ export function ConfigEditor({ initial, initialIndex, onSave, onCancel }: {
               setInput("");
               setEditing(false);
             }}
+            pasteTargetRef={pasteTargetRef}
           />
         </Box>
       ) : (

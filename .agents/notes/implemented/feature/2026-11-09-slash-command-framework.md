@@ -80,7 +80,7 @@ Desktop 的命令是现有图形操作的键盘入口。切换会话沿用侧栏
 ## Consequences
 
 - 加命令 = 注册表加一行 + `handleCommand` 加一个 `case`；help 自动更新。别名冲突由「注册表唯一性」测试拦住。
-- **TUI 输入浮层**：`input` 以 `/` 开头时在输入框上方渲染候选（`filterCommands` 前缀匹配 name+aliases，`/` 全量）。`↑`/`↓`/`Tab`/`Esc` 由宿主 `useInput` 处理——`ink-text-input` 明确忽略方向键与 Tab，无键冲突；`Enter` 走 `onSubmit`，浮层可见时执行高亮项的 `completeCommand` 结果（别名归一到规范名、保留已输参数）。`Esc` 只收浮层不清输入；无匹配不显示浮层，未知命令路径不变。Ink 层只做状态与渲染。
+- **TUI 输入浮层**：`input` 以 `/` 开头时在输入框上方渲染候选（`filterCommands` 前缀匹配 name+aliases，`/` 全量）。`↑`/`↓`/`Tab`/`Esc` 由宿主 `useInput` 处理——本地输入组件（`apps/cli/src/prompt-input.tsx`，取代原 `ink-text-input` 路径，见 [TUI prompt input and paste](../bug-fix/2026-12-24-tui-prompt-input-editing-and-paste.md)）同样忽略 `↑`/`↓`/`Tab`/`Esc`，无键冲突；`Enter` 走 `onSubmit`，浮层可见时执行高亮项的 `completeCommand` 结果（别名归一到规范名、保留已输参数）。`Esc` 只收浮层不清输入；无匹配不显示浮层，未知命令路径不变。Ink 层只做状态与渲染。
 - Desktop 的候选菜单用 `Enter`、`Tab` 或点击确认高亮命令。补全只更新输入框，执行仍需要发送，可以避免光标停在权限命令上时误切换模式。无参数命令收到多余文字时提示用法，降低误切换模式的风险。
 - `/clear` 后旧会话仍可 `--resume`，`--sessions` 列表会变长；未提供批量清理，避免误删。
 - 老 conhost 可能不支持 `ESC[3J` 清 scrollback：屏幕可能残留旧内容，但内存与会话状态已重置，不破坏一致性。

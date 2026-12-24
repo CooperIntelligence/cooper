@@ -175,7 +175,7 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 | 会话授权确认页 | `Esc` | 返回主菜单 |
 | 导航 | `↑` / `↓`（`Tab` 循环）、Enter | 移动高亮并确认 |
 
-数字快捷键先做 NFKC 归一化，再按单个数字匹配，因此全角 `１` / `２` / `３` 与 ASCII 数字等价；多字符输入不触发快捷键。
+数字快捷键先做 NFKC 归一化，再按单个数字匹配，因此全角 `１` / `２` / `３` 与 ASCII 数字等价；多字符输入不触发快捷键。TUI 根级的 `usePaste` 常驻接管终端 bracketed paste（审批面板打开时不会关闭 bracketed paste 模式），审批面板上粘贴的文本被忽略，不会作为数字键触发批准；非 bracketed 粘贴或 IME 单字符上屏仍走普通 `useInput` 通道，不做额外过滤。
 
 - grant 的键是资源而不是完整调用：`exec:git status`、`exec.background:npm test`、`job.kill:job-x`、`fs.write:src/app.ts`、`net:example.com`、`mcp:server__tool`。`git status --short` 不会被 `git status` 的 grant 覆盖；但 `exec` 不含 cwd、`net` 只到主机（不含路径）、`mcp` 只到 `server__tool`（不含参数），同键的后续调用会复用这次授权。前台与后台是不同的键：允许过 `exec:npm test` 不会放行 `exec.background:npm test`。
 - grant **只能把 ask 变成 allow**；deny、floor、上限都在它之前生效。

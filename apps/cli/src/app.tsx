@@ -1,8 +1,8 @@
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import React, { useEffect, useRef, useState } from "react";
-import { Box, Static, Text, useApp, useInput, useWindowSize, type RenderOptions } from "ink";
-import TextInput from "ink-text-input";
+import { Box, Static, Text, useApp, useInput, usePaste, useWindowSize, type RenderOptions } from "ink";
+import { PromptInput } from "./prompt-input.js";
 import Spinner from "ink-spinner";
 import {
   JobService,
@@ -536,6 +536,7 @@ export function App({
   const nextId = useRef(initial.nextId);
   const [live, setLive] = useState<UiItem | null>(null);
   const [input, setInput] = useState("");
+  const pasteTargetRef = useRef<((text: string) => void) | null>(null);
   // Slash-command popup: index into `matches` and a one-shot dismiss that
   // resets on the next keystroke (Esc keeps the typed text).
   const [suggestionIndex, setSuggestionIndex] = useState(0);
@@ -1181,6 +1182,10 @@ export function App({
     resolver?.(decision);
   };
 
+  usePaste((pastedText) => {
+    pasteTargetRef.current?.(pastedText);
+  });
+
   useInput((inputChar, key) => {
     if (modelConfirmationRef.current || (configEdit !== null && !busyRef.current) ||
         pendingApproval !== null || approvalResolver.current !== null) return;
@@ -1765,6 +1770,7 @@ export function App({
             initialIndex={configEdit.field}
             onSave={saveConfig}
             onCancel={() => setConfigEdit(null)}
+            pasteTargetRef={pasteTargetRef}
           />
         ) : busy ? (
           <Text>
@@ -1802,7 +1808,7 @@ export function App({
                 <Text color={modePromptColor(modeState)} wrap="truncate-end">{promptPrefix}</Text>
               </Box>
               <Box flexShrink={0} width={inputWidth}>
-                <TextInput
+                <PromptInput
                   value={input}
                   onChange={(value) => {
                     setInput(value);
@@ -1822,6 +1828,8 @@ export function App({
                     void submit(value);
                   }}
                   placeholder="Ask Cooper to inspect or change the project…"
+                  multiline
+                  pasteTargetRef={pasteTargetRef}
                 />
               </Box>
             </Box>
