@@ -124,7 +124,7 @@ Claude Code 的实际做法（拆包核对过 0.2.x、1.0.x、2.1.322 三个阶�
 
 ## Testing
 
-- 发布脚本规则测试：`apps/cli/test/release-lib.test.mjs`（版本→tag 推导与正式版拒绝、`releaseBuildEnv` 固定版本且不修改原环境、npm pack 四文件断言、R7/R4 指针与未动线快照校验、npm 12 `dist-tags` 数组输出归一化、混合 stdout 的 JSON 提取），只读 `npm run release -- audit` 已对真实 registry 跑通；发布后 tarball 冒烟用 `npm pack` 拉到系统临时目录解压，解压时用纯文件名调用 `tar`（避免 GNU tar 把 Windows 盘符冒号当远程主机），结束后清理临时目录。
+- 发布脚本规则测试：`apps/cli/test/release-lib.test.mjs`（版本→tag 推导与正式版拒绝、`releaseBuildEnv` 固定版本且不修改原环境、`verifyAuditTags` 远端/本地 tag 对账与历史版本免指针检查、npm pack 四文件断言、R7/R4 指针与未动线快照校验、npm 12 `dist-tags` 数组输出归一化、混合 stdout 的 JSON 提取），只读 `npm run release -- audit` 已对真实 registry 跑通；发布后 tarball 冒烟用 `npm pack` 拉到系统临时目录解压，解压时用纯文件名调用 `tar`（避免 GNU tar 把 Windows 盘符冒号当远程主机），结束后清理临时目录。
 - 早期首发验证记录：`npm run typecheck` 与 `npm test` 通过（core 470 + CLI 158 + Desktop 32，2 个平台相关跳过）。
 - `npm pack` 内容恰为 4 文件（bundle + `package.json` + `README` +
   `LICENSE`），无源码、`.env`、blob、exe。

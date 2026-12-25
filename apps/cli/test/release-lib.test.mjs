@@ -5,6 +5,7 @@ import {
   parsePackJson,
   releaseBuildEnv,
   releaseInfoFromVersion,
+  verifyAuditTags,
   verifyPackReport,
   verifyRegistryAudit,
 } from "../../../scripts/release-lib.mjs";
@@ -109,5 +110,42 @@ describe("release script pure rules", () => {
       distTags: { ...good.distTags, latest: "0.2.0-rc.1" },
     })).toThrow(/latest pointer/);
     expect(() => verifyRegistryAudit({ ...good, distTags: { ...good.distTags, alpha: "0.2.0-rc.1" } })).toThrow(/-alpha\. version/);
+  });
+
+  it("allows standalone audit of an older published version without pinning the dist-tag tip", () => {
+    const info = releaseInfoFromVersion("0.1.0-rc.1");
+    const params = {
+      info,
+      versions: ["0.1.0-rc.1", "0.2.0-rc.1", "0.2.0-alpha.4"],
+      distTags: { latest: "0.2.0-rc.1", alpha: "0.2.0-alpha.4" },
+    };
+    expect(() => verifyRegistryAudit(params)).toThrow(/R7 violation/);
+    expect(verifyRegistryAudit({ ...params, requireTargetPointer: false }).version).toBe("0.1.0-rc.1");
+    expect(() => verifyRegistryAudit({
+      ...params,
+      requireTargetPointer: false,
+      info: releaseInfoFromVersion("0.1.0-rc.2"),
+    })).toThrow(/does not include/);
+    expect(() => verifyRegistryAudit({
+      ...params,
+      requireTargetPointer: false,
+      distTags: { ...params.distTags, alpha: "0.2.0-rc.1" },
+    })).toThrow(/-alpha\. version/);
+  });
+
+  it("reconciles remote annotated tags with optional local tags and catches missing or mismatched tags", () => {
+    const gitTag = "v0.2.0-rc.1";
+    const lsRemote = `aaa111\trefs/tags/${gitTag}\r\nbbb222\trefs/tags/${gitTag}^{}\r\n`;
+    expect(verifyAuditTags({ gitTag, localCommit: "bbb222", lsRemoteOutput: lsRemote })).toEqual({
+      tagCommit: "bbb222",
+      localTagPresent: true,
+    });
+    expect(verifyAuditTags({ gitTag, localCommit: null, lsRemoteOutput: lsRemote })).toEqual({
+      tagCommit: "bbb222",
+      localTagPresent: false,
+    });
+    expect(() => verifyAuditTags({ gitTag, localCommit: "bbb222", lsRemoteOutput: "" })).toThrow(/missing on origin.*git push origin refs\/tags\/v0\.2\.0-rc\.1/);
+    expect(() => verifyAuditTags({ gitTag, localCommit: null, lsRemoteOutput: `bbb222\trefs/tags/${gitTag}\n` })).toThrow(/annotated/);
+    expect(() => verifyAuditTags({ gitTag, localCommit: "ccc333", lsRemoteOutput: lsRemote })).toThrow(/mismatch/);
   });
 });

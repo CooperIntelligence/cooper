@@ -11,6 +11,7 @@ import {
   parsePackJson,
   releaseBuildEnv,
   releaseInfoFromVersion,
+  verifyAuditTags,
   verifyPackReport,
   verifyRegistryAudit,
 } from "./release-lib.mjs";
@@ -148,8 +149,12 @@ function parseArgs(argv) {
       positional.push(arg);
     }
   }
-  if (positional.length !== 1 || !["check", "publish", "audit"].includes(positional[0])) {
-    throw new Error("Usage: npm run release -- <check|publish|audit> [--push] [--otp <code>]");
+  const validPositional =
+    positional[0] === "audit"
+      ? positional.length === 1 || positional.length === 2
+      : (positional[0] === "check" || positional[0] === "publish") && positional.length === 1;
+  if (!validPositional) {
+    throw new Error("Usage: npm run release -- check | publish [--push] [--otp <code>] | audit [version]");
   }
   if (options.push && positional[0] !== "publish") {
     throw new Error("--push is only valid with the publish command.");
@@ -157,7 +162,7 @@ function parseArgs(argv) {
   if (options.otp && positional[0] !== "publish") {
     throw new Error("--otp is only valid with the publish command.");
   }
-  return { command: positional[0], options };
+  return { command: positional[0], version: positional[1] ?? null, options };
 }
 
 async function runPreflight() {
@@ -298,7 +303,7 @@ async function auditPublished(info, before) {
 }
 
 async function main() {
-  const { command, options } = parseArgs(process.argv.slice(2));
+  const { command, version, options } = parseArgs(process.argv.slice(2));
 
   if (command === "check") {
     await runPreflight();
@@ -307,11 +312,22 @@ async function main() {
   }
 
   if (command === "audit") {
-    const info = readInfo();
+    const info = releaseInfoFromVersion(version ?? readInfo().version);
     const { versions, distTags } = fetchVersionsAndTags();
-    const summary = verifyRegistryAudit({ info, versions, distTags, requireTargetPointer: true });
-    const tagCommit = git(["rev-parse", `${info.gitTag}^{}`]);
-    console.log(`Audit OK for ${info.version}: dist-tags = ${JSON.stringify(distTags)}; local ${info.gitTag} → ${tagCommit}`);
+    const summary = verifyRegistryAudit({ info, versions, distTags, requireTargetPointer: false });
+    const localResult = runCapture("git", ["rev-parse", "--verify", "--quiet", `refs/tags/${info.gitTag}^{}`]);
+    const localCommit = localResult.status === 0 && localResult.stdout.trim() ? localResult.stdout.trim() : null;
+    const remoteResult = runCapture("git", ["ls-remote", "origin", `refs/tags/${info.gitTag}`, `refs/tags/${info.gitTag}^{}`]);
+    if (remoteResult.status !== 0) {
+      throw new Error(`Could not query origin tags for ${info.gitTag}: ${(remoteResult.stderr || remoteResult.stdout).trim()}`);
+    }
+    const tag = verifyAuditTags({ gitTag: info.gitTag, localCommit, lsRemoteOutput: remoteResult.stdout });
+    const localNote = tag.localTagPresent
+      ? "local tag matches"
+      : `local tag absent; optional fetch: git fetch origin tag ${info.gitTag}`;
+    console.log(
+      `Audit OK for ${info.version}: version on npm; latest=${summary.latest}, alpha=${summary.alpha}; origin ${info.gitTag} → ${tag.tagCommit} (${localNote})`,
+    );
     return;
   }
 

@@ -62,6 +62,29 @@ export function verifyPackReport(packReport, expectedVersion) {
   return files;
 }
 
+export function verifyAuditTags({ gitTag, localCommit = null, lsRemoteOutput = "" }) {
+  let tagObject = null;
+  let peeledCommit = null;
+  for (const line of lsRemoteOutput.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const [sha, ref] = line.trim().split(/\s+/);
+    if (ref === `refs/tags/${gitTag}`) tagObject = sha;
+    if (ref === `refs/tags/${gitTag}^{}`) peeledCommit = sha;
+  }
+  if (!tagObject) {
+    throw new Error(
+      `Tag ${gitTag} is missing on origin even though the version is on npm. Push it with: git push origin refs/tags/${gitTag} (create it on the released commit first if this machine does not have it yet).`,
+    );
+  }
+  if (!peeledCommit) {
+    throw new Error(`Tag ${gitTag} on origin must be annotated (R2), but no peeled ^{} ref was returned.`);
+  }
+  if (localCommit && localCommit !== peeledCommit) {
+    throw new Error(`Tag ${gitTag} mismatch: local tag points to ${localCommit}, origin tag points to ${peeledCommit}.`);
+  }
+  return { tagCommit: peeledCommit, localTagPresent: Boolean(localCommit) };
+}
+
 export function releaseBuildEnv(version, baseEnv = process.env) {
   if (typeof version !== "string" || !version) {
     throw new Error("releaseBuildEnv requires a non-empty release version.");
