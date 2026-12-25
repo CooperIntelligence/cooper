@@ -159,6 +159,12 @@ export type RunAgentOptions = {
   useProviderEstimate?: boolean;
   preserveFittingInitialHistory?: boolean;
   retryModelRequests?: boolean;
+  /**
+   * Retry transport/service failures after display reasoning but before answer
+   * text. Defaults to true; surfaces that render live reasoning into an
+   * append-only card without a segment reset can opt out.
+   */
+  retryAfterReasoning?: boolean;
   recoveryReadOnly?: boolean;
   requireCompleteResponse?: boolean;
   beforeTool?: (call: ToolCall, mutable: boolean) => void;
@@ -490,7 +496,8 @@ async function* runAgentLoop(
     let cost: ProviderCost | undefined;
     let continuation: Continuation | undefined;
     let providerData: ProviderData | undefined;
-    let emittedText = false;
+    let emittedAnswerText = false;
+    let emittedReasoning = false;
     let retried = false;
     let attempt = 0;
     let waitedMs = 0;
@@ -507,7 +514,8 @@ async function* runAgentLoop(
       cost = undefined;
       continuation = undefined;
       providerData = undefined;
-      emittedText = false;
+      emittedAnswerText = false;
+      emittedReasoning = false;
       finishReason = null;
       firstTokenAt = undefined;
 
@@ -534,12 +542,14 @@ async function* runAgentLoop(
         })) {
           options.signal?.throwIfAborted();
           if (event.type === "text") {
-            emittedText = true;
+            if (event.delta.length > 0) emittedAnswerText = true;
             firstTokenAt ??= Date.now();
             content += event.delta;
             yield { type: "text-delta", delta: event.delta };
           } else if (event.type === "reasoning") {
-            emittedText = true;
+            // Ephemeral display reasoning can be regenerated on retry; it is
+            // never appended to messages and is not part of the answer.
+            emittedReasoning = true;
             firstTokenAt ??= Date.now();
             yield { type: "reasoning-delta", delta: event.delta };
           } else if (event.type === "done") {
@@ -570,12 +580,13 @@ async function* runAgentLoop(
         break;
       } catch (error) {
         options.signal?.throwIfAborted();
+        const canRetryStream = !emittedAnswerText && (options.retryAfterReasoning !== false || !emittedReasoning);
         // The window we assumed may be larger than the real one. Compact hard
         // and retry once; only safe before any text reached the user.
         if (
           !retried &&
           attempt < 3 &&
-          !emittedText &&
+          canRetryStream &&
           contextConfig &&
           isContextLengthError(error)
         ) {
@@ -592,7 +603,7 @@ async function* runAgentLoop(
           }
           continue;
         }
-        if (options.retryModelRequests !== false && !emittedText && !isContextLengthError(error) && attempt < 3) {
+        if (options.retryModelRequests !== false && canRetryStream && !isContextLengthError(error) && attempt < 3) {
           const delayMs = providerRetryDelay(error, attempt, 15_000 - waitedMs);
           if (delayMs !== undefined) {
             waitedMs += delayMs;

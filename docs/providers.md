@@ -30,6 +30,7 @@
 - Responses 用 `baseURL` 作为 API 根路径（SDK 拼接 `/responses`）；开启推理显示时请求 `summary: "auto"`，端点拒绝摘要参数时去掉该参数重试一次；**必须等到 terminal `response.completed` 才把工具调用交给循环**，进行中的响应不算完成。
 - Messages 把连续的工具结果合并成一条含多个 `tool_use` 的消息；`stop_reason` 不是 `tool_use` 却带工具调用、参数 JSON 不完整或 id 重复时抛错。被 `max_tokens` 或窗口截断的响应**不生成续传**——半截的 thinking 不能进下一次请求。
 - Chat Completions 与 Responses 关闭了 SDK 重试（`maxRetries: 0`），请求级重试策略由上层掌控；Messages 未显式设置，沿用 SDK 默认。
+- 请求级重试只在尚未输出可见正文（`text`）前发生。CLI（TUI 与 headless）默认开启 `retryAfterReasoning`：仅收到推理（reasoning）增量后的断流或瞬时错误照常按退避重试（推理是临时的，不进入消息历史；重试在生成新的 assistant 消息前触发，不会把两次尝试拼进 `messages`）。Desktop 显式传 `retryAfterReasoning: false`（渲染器不支持推理卡片分段重置），一旦展示过推理即不重放。
 
 ## 工具结果图片
 

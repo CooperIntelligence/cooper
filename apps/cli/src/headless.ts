@@ -435,6 +435,11 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
           break;
         }
 
+        case "retry-wait": {
+          closeReasoning();
+          break;
+        }
+
         case "text-delta": {
           // Reasoning for this turn is over once the answer starts.
           closeReasoning();
