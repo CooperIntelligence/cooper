@@ -71,15 +71,22 @@ alpha  → 最新 alpha 版本     实验线，仅显式 @alpha 获得
 - **R6** 发布顺序：当前本地手动期 = 干净工作区 → bump commit → **本地打
   annotated tag** → `check` / `publish`（publish → registry audit）→ **向远端
   推送 commit 与 tag**（“先发后推”指远端推送在 publish 之后；本地 tag 先打
-  是 R7 预检的前提）。未来若启用 CI 期自动发布，须先按 R8 修订本节 = 推 `v*`
-  tag → CI 校验 version == tag 名 → publish。
+  是 R7 预检的前提）。带 `--push` 时脚本只自动推 tag，推前必须 `git fetch origin main`
+  并确认 `tag^{}` 已是 `origin/main` 的祖先，否则拒绝推送 tag。未来若启用 CI 期自动发布，
+  须先按 R8 修订本节 = 推 `v*` tag → CI 校验 version == tag 名 → publish。
 - **R7** 校验：发布前断言（工作区干净、`v{version}` 为 annotated tag 且
-  `tag^{}` == HEAD、registry 指向官方源、`npm whoami` 为包 maintainer、目标
+  `tag^{}` == HEAD、registry 指向官方源（以 `apps/cli` 为 cwd 解析 npm 配置中的
+  `registry` 与 `@cooper-intelligence:registry`，并检查包内 `publishConfig.registry`）、
+  `npm whoami` 为包 maintainer、目标
   版本尚未在 npm 发布、完整 `npm run typecheck` 与 `npm test`、`npm pack`
-  恰含 4 个预期文件，由脚本预检执行）；发布后 audit（`verifyRegistryAudit`）——
-  目标版本 ∈ npm `versions`；`latest` 目标必须带 `-rc.` 后缀；`alpha` 目标
-  必须带 `-alpha.` 后缀；两指针目标 ∈ 已发布版本；`publish` 内还会对比发布
-  前快照，断言另一条线的指针未被改动。
+  恰含 4 个预期文件，且打包环境固定 `COOPER_BUILD_VERSION` 为目标版本、构建出的
+  `cooper.mjs --version` 等于目标版本，由脚本预检执行）；发布后 audit
+  （`verifyRegistryAudit`）——目标版本 ∈ npm `versions`；`latest` 目标必须带
+  `-rc.` 后缀；`alpha` 目标必须带 `-alpha.` 后缀；两指针目标 ∈ 已发布版本；
+  `publish` 内还会对比发布前快照，断言另一条线的指针未被改动，并下载已发布
+  tarball 校验 `--version`。独立 `audit [version]` 子命令不要求本线指针停在目标版本
+  （兼容历史版本），校验版本已发布、dist-tag 格式与归属合法、`origin` 上存在 annotated
+  tag 且本地同名 tag（若存在）指向同一 commit；本地缺 tag 不报错，远端缺 tag 报错并给出补推命令。
 - **R8** 纪律变更先改本 Note、再改脚本：指针分配、命名、顺序的任何
   改动以本 Note 为准，脚本永远是纪律的执行器而非事实源。
 
@@ -123,6 +130,12 @@ alpha  → 最新 alpha 版本     实验线，仅显式 @alpha 获得
   即永久，每个版本都应有 commit 锚点，几十个 ref 成本可忽略。
 - **以 npm 为事实源**（从 registry 回拉版本写入仓库）：构建需要版本在
   仓库内，离线/私有构建时 registry 不可达，方向不成立。
+- **独立 `audit` 在远端缺 tag 时只警告不报错，或本地缺 tag 也一律报错**：只警告会让
+  “已发布但 tag 漏推”返回退出码 0，违背事后对账兜底漂移②的目的；本地缺 tag 报错则会在
+  换机器或没拉 tag 的克隆上误报失败。选择远端 annotated tag 必须存在且与本地（若有）一致。
+- **带 `--push` 时连 `main` 一起自动推送**：bump commit 按 R1/R6 应已合入 `main`，
+  本地分支历史未必等同于远端 `main`；只验证祖先关系而不替用户推分支，避免误推本地 `main`
+  历史，未满足时明确报错让用户先合入。
 - **只靠 provenance 不打 tag**：provenance 依赖公开仓库与 CI（开源后
   才有），此前等于零关联；tag 同时服务人类阅读与 Release 资产锚点。
 - **首发走 alpha、`latest` 暂指 alpha**：默认安装应拿到最好的构建
@@ -133,11 +146,12 @@ alpha  → 最新 alpha 版本     实验线，仅显式 @alpha 获得
 - **R3/R7 本地强制脚本已落地**：`scripts/publish-release.mjs`（纯规则在
   `scripts/release-lib.mjs`），根 `package.json` 暴露 `npm run release`。
   `check` 只跑预检不发任何东西；`publish` 先完整重跑预检再发布并自动重试
-  registry audit；`audit` 只做当前 registry 对账（无发布前快照时不比对另一
-  线未动，仅校验指针格式、已发布归属与本线指针指向）。正式版（无 `-alpha.` /
+  registry audit 与远端 tarball 冒烟；`audit [version]` 只做对账（版本参数可选，默认
+  取 `package.json`；不要求本线指针指向目标版本，额外核对 `origin` 远端 annotated tag
+  与本地一致，从而覆盖远端漏推 tag 的漂移）。正式版（无 `-alpha.` /
   `-rc.` 后缀）会被脚本拒绝——首个正式版前重审指针规则的重审触发条件保持
-  不变。`publish` 内部 npm 命令已发出但 audit 或后续推送失败时，脚本明确报
-  “切勿重发同版本号”并以退出码 2 退出。CI tag 触发自动发布仍未实现。
+  不变。`publish` 在 npm 命令发出后若 audit 或后续推送失败（含 `--push` 时 tag commit
+  不在 `origin/main`），脚本明确报“切勿重发同版本号”并以退出码 2 退出。CI tag 触发自动发布仍未实现。
 - **npm 登录凭证与 CI 外部政策变化（已核实的官方事实，2025-12）**：自
   2025-12-09 起，`npm login`（含网页登录）签发的是 **2 小时会话 token**，不再
   是长效 token；会话 token 不出现在网页或旧 `npm token list`（旧接口只返回

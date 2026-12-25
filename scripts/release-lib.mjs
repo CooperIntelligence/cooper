@@ -2,6 +2,15 @@ export const PACKAGE_NAME = "@cooper-intelligence/cooper-code";
 export const EXPECTED_PACK_FILES = ["LICENSE", "README.md", "dist/cooper.mjs", "package.json"];
 export const OFFICIAL_REGISTRY_ORIGIN = "https://registry.npmjs.org";
 
+export function isOfficialRegistry(value) {
+  if (typeof value !== "string" || !value.trim()) return false;
+  try {
+    return new URL(value.trim()).origin === OFFICIAL_REGISTRY_ORIGIN;
+  } catch {
+    return false;
+  }
+}
+
 const VERSION_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(alpha|rc)\.(0|[1-9]\d*))?$/;
 
 export function releaseInfoFromVersion(version) {
@@ -60,6 +69,36 @@ export function verifyPackReport(packReport, expectedVersion) {
     throw new Error(`npm pack files mismatch. Got [${files.join(", ")}], expected [${expected.join(", ")}].`);
   }
   return files;
+}
+
+export function verifyAuditTags({ gitTag, localCommit = null, lsRemoteOutput = "" }) {
+  let tagObject = null;
+  let peeledCommit = null;
+  for (const line of lsRemoteOutput.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const [sha, ref] = line.trim().split(/\s+/);
+    if (ref === `refs/tags/${gitTag}`) tagObject = sha;
+    if (ref === `refs/tags/${gitTag}^{}`) peeledCommit = sha;
+  }
+  if (!tagObject) {
+    throw new Error(
+      `Tag ${gitTag} is missing on origin even though the version is on npm. Push it with: git push origin refs/tags/${gitTag} (create it on the released commit first if this machine does not have it yet).`,
+    );
+  }
+  if (!peeledCommit) {
+    throw new Error(`Tag ${gitTag} on origin must be annotated (R2), but no peeled ^{} ref was returned.`);
+  }
+  if (localCommit && localCommit !== peeledCommit) {
+    throw new Error(`Tag ${gitTag} mismatch: local tag points to ${localCommit}, origin tag points to ${peeledCommit}.`);
+  }
+  return { tagCommit: peeledCommit, localTagPresent: Boolean(localCommit) };
+}
+
+export function releaseBuildEnv(version, baseEnv = process.env) {
+  if (typeof version !== "string" || !version) {
+    throw new Error("releaseBuildEnv requires a non-empty release version.");
+  }
+  return { ...baseEnv, COOPER_BUILD_VERSION: version };
 }
 
 export function normalizeDistTags(raw) {

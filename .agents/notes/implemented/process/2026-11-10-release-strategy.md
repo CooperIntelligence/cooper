@@ -67,9 +67,12 @@ Claude Code 的实际做法（拆包核对过 0.2.x、1.0.x、2.1.322 三个阶�
 - npm 发布包由 Linux x64 构建任务生成，产物只有 SEA 入口 `dist/cooper.mjs`。CI 安装该包验证 Linux CLI，再用同一个包验证 Windows CLI。发布时使用这个 `package-npm` 产物。
 - **本地脚本发布（现行）**：发布者 `npm login`（2 小时会话内有效）→ 在干净
   commit 打 annotated tag → `npm run release -- check`（预检 + 完整测试 +
-  `npm pack` 四文件检查，不发布）→ `npm run release -- publish`（脚本内部以
-  跨平台环境变量传 `AUTHORIZED=true` 并显式带 `--tag`，发布后自动对账 registry）。
-  各指针与 tag 顺序纪律见 [Release Tag Discipline](2026-11-10-tag-discipline.md)。
+  `npm pack` 四文件检查 + 构建产物 `--version` 断言，不发布）→
+  `npm run release -- publish`（脚本内部以跨平台环境变量传 `AUTHORIZED=true`、
+  通过 `releaseBuildEnv` 把 `COOPER_BUILD_VERSION` 固定为 `apps/cli/package.json`
+  的 `version` 并显式带 `--tag`，发布后自动对账 registry 并下载真实 tarball
+  校验 `--version`）。各指针与 tag 顺序纪律见
+  [Release Tag Discipline](2026-11-10-tag-discipline.md)。
 - 未来 CI 自动化：优先考虑 npm 官方推荐的 OIDC trusted publishing（可带
   `--provenance`），不再默认依赖长期 `NPM_TOKEN`（npm 已宣布 2027-01 起弃用
   granular token 直接发布，见上篇纪律 Note 引用的官方来源与日期）。
@@ -91,6 +94,12 @@ Claude Code 的实际做法（拆包核对过 0.2.x、1.0.x、2.1.322 三个阶�
 - **core + cli 双包发布**：core 的 `main` 目前直指 TS 源码，发它需要
   一整套 tsc 构建 + `exports` 映射 + 版本联动，而 npm 上没有任何库消费者，
   纯属提前优化。单包方案零依赖解析问题、单版本号即可发版。
+- **只删除发布环境里的 `COOPER_BUILD_VERSION`，不显式赋值**：依赖
+  `cliVersion` 在非字符串常量时回退到 `package.json` 确实等价，但显式赋目标版本
+  意图更直白，也不依赖运行时回退分支。同时 `build.mjs` 仍对空串做忽略处理。
+- **只在本地预检校验 bundle 的 `--version`，不拉远端 tarball 冒烟**：`npm publish`
+  会在上传前再次触发 `prepack` 二次构建，本地预检通过不等于 registry 上的产物被
+  验证过；发布后冒烟多花几秒下载，换取直接验证用户实际拿到的 tarball。
 - **首发即上 GitHub Actions + provenance**：一步到位，但首次排错成本高
   （token、权限、构建环境全未知）；先手动跑通链路再自动化。
 - **首发就做平台子包（阶段 3）**：需要 CI 矩阵构建、每平台约 340 MB 的
@@ -115,7 +124,7 @@ Claude Code 的实际做法（拆包核对过 0.2.x、1.0.x、2.1.322 三个阶�
 
 ## Testing
 
-- 发布脚本规则测试：`apps/cli/test/release-lib.test.mjs`（版本→tag 推导与正式版拒绝、npm pack 四文件断言、R7/R4 指针与未动线快照校验、npm 12 `dist-tags` 数组输出归一化、混合 stdout 的 JSON 提取），只读 `npm run release -- audit` 已对真实 registry 跑通。
+- 发布脚本规则测试：`apps/cli/test/release-lib.test.mjs`（版本→tag 推导与正式版拒绝、`releaseBuildEnv` 固定版本且不修改原环境、`isOfficialRegistry` 官方源判定、`verifyAuditTags` 远端/本地 tag 对账与历史版本免指针检查、npm pack 四文件断言、R7/R4 指针与未动线快照校验、npm 12 `dist-tags` 数组输出归一化、混合 stdout 的 JSON 提取），只读 `npm run release -- audit` 已对真实 registry 跑通；发布后 tarball 冒烟用 `npm pack` 拉到系统临时目录解压，解压时用纯文件名调用 `tar`（避免 GNU tar 把 Windows 盘符冒号当远程主机），结束后清理临时目录。
 - 早期首发验证记录：`npm run typecheck` 与 `npm test` 通过（core 470 + CLI 158 + Desktop 32，2 个平台相关跳过）。
 - `npm pack` 内容恰为 4 文件（bundle + `package.json` + `README` +
   `LICENSE`），无源码、`.env`、blob、exe。

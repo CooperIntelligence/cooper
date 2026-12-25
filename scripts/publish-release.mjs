@@ -1,14 +1,18 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   OFFICIAL_REGISTRY_ORIGIN,
   PACKAGE_NAME,
+  isOfficialRegistry,
   normalizeDistTags,
   parsePackJson,
+  releaseBuildEnv,
   releaseInfoFromVersion,
+  verifyAuditTags,
   verifyPackReport,
   verifyRegistryAudit,
 } from "./release-lib.mjs";
@@ -146,8 +150,12 @@ function parseArgs(argv) {
       positional.push(arg);
     }
   }
-  if (positional.length !== 1 || !["check", "publish", "audit"].includes(positional[0])) {
-    throw new Error("Usage: npm run release -- <check|publish|audit> [--push] [--otp <code>]");
+  const validPositional =
+    positional[0] === "audit"
+      ? positional.length === 1 || positional.length === 2
+      : (positional[0] === "check" || positional[0] === "publish") && positional.length === 1;
+  if (!validPositional) {
+    throw new Error("Usage: npm run release -- check | publish [--push] [--otp <code>] | audit [version]");
   }
   if (options.push && positional[0] !== "publish") {
     throw new Error("--push is only valid with the publish command.");
@@ -155,7 +163,7 @@ function parseArgs(argv) {
   if (options.otp && positional[0] !== "publish") {
     throw new Error("--otp is only valid with the publish command.");
   }
-  return { command: positional[0], options };
+  return { command: positional[0], version: positional[1] ?? null, options };
 }
 
 async function runPreflight() {
@@ -175,15 +183,23 @@ async function runPreflight() {
   }
   console.log(`✓ Annotated tag ${info.gitTag} matches HEAD (${head.slice(0, 12)})`);
 
+  // Resolve npm config from the package directory, matching spawnPublish's cwd;
+  // npm config get rejects workspace directories without --workspaces=false (ENOWORKSPACES).
   for (const key of ["registry", "@cooper-intelligence:registry"]) {
-    const value = npmCapture(["config", "get", key]).stdout.trim();
-    if (value && value !== "undefined") {
-      if (new URL(value).origin !== OFFICIAL_REGISTRY_ORIGIN) {
-        throw new Error(`${key} points to ${value}, expected ${OFFICIAL_REGISTRY_ORIGIN}. Refusing to publish to another registry.`);
-      }
+    const configResult = npmCapture(["config", "get", key, "--workspaces=false"], { cwd: cliDir });
+    if (configResult.status !== 0) {
+      throw new Error(`npm config get ${key} failed (${configResult.status}): ${configResult.output.trim().slice(0, 300)}`);
+    }
+    const value = configResult.stdout.trim();
+    if (value && value !== "undefined" && !isOfficialRegistry(value)) {
+      throw new Error(`${key} points to ${value}, expected ${OFFICIAL_REGISTRY_ORIGIN}. Refusing to publish to another registry.`);
     }
   }
-  console.log("✓ npm registry points to registry.npmjs.org");
+  const publishConfigRegistry = JSON.parse(readFileSync(path.join(cliDir, "package.json"), "utf8")).publishConfig?.registry;
+  if (publishConfigRegistry && !isOfficialRegistry(publishConfigRegistry)) {
+    throw new Error(`publishConfig.registry points to ${publishConfigRegistry}, expected ${OFFICIAL_REGISTRY_ORIGIN}. Refusing to publish to another registry.`);
+  }
+  console.log("✓ npm registry (config and publishConfig.registry) points to registry.npmjs.org");
 
   const whoami = npmCapture(["whoami"]);
   if (whoami.status !== 0 || !whoami.stdout.trim()) {
@@ -211,14 +227,47 @@ async function runPreflight() {
   console.log("Running full npm test …");
   npmInherit(["test"]);
 
-  const packResult = npmCapture(["pack", "--workspace", PACKAGE_NAME, "--dry-run", "--json"]);
+  const buildEnv = releaseBuildEnv(info.version);
+  const packResult = npmCapture(["pack", "--workspace", PACKAGE_NAME, "--dry-run", "--json"], { env: buildEnv });
   if (packResult.status !== 0) throw new Error(`npm pack dry-run failed: ${packResult.stderr}`);
   verifyPackReport(parsePackJson(packResult.stdout), info.version);
-  console.log("✓ npm pack dry-run contains exactly the 4 expected files");
+  assertBundleVersion(path.join(cliDir, "dist", "cooper.mjs"), info.version);
+  console.log(`✓ npm pack dry-run contains exactly the 4 expected files and bundle reports version ${info.version}`);
 
   gitCleanOrThrow("after typecheck, tests and pack");
   console.log("✓ Worktree still clean after local gates");
   return info;
+}
+
+function assertBundleVersion(scriptPath, expectedVersion) {
+  const result = runCapture(process.execPath, [scriptPath, "--version"]);
+  if (result.status !== 0 || result.stdout.trim() !== expectedVersion) {
+    throw new Error(
+      `CLI bundle reports version ${JSON.stringify(result.stdout.trim())} (exit ${result.status}), expected ${expectedVersion}.`,
+    );
+  }
+}
+
+function verifyPublishedTarballVersion(info) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "cooper-release-smoke-"));
+  try {
+    const pack = npmCapture(["pack", `${PACKAGE_NAME}@${info.version}`, "--pack-destination", dir, "--silent"]);
+    if (pack.status !== 0) {
+      throw new Error(`Downloading published ${info.version} tarball failed: ${pack.stderr.trim()}`);
+    }
+    const archives = readdirSync(dir).filter((name) => name.endsWith(".tgz"));
+    if (archives.length !== 1) {
+      throw new Error(`Expected exactly one downloaded tarball in ${dir}, found ${archives.length}.`);
+    }
+    // Relative filename: GNU tar treats a Windows drive colon (C:...) as a remote host.
+    const untar = runCapture("tar", ["-xzf", archives[0]], { cwd: dir });
+    if (untar.status !== 0) {
+      throw new Error(`Extracting published tarball failed: ${untar.stderr.trim()}`);
+    }
+    assertBundleVersion(path.join(dir, "package", "dist", "cooper.mjs"), info.version);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 async function spawnPublish(info, otp) {
@@ -227,7 +276,7 @@ async function spawnPublish(info, otp) {
   // npm's interactive 2FA handler requires both stdin and stdout to be TTYs.
   const child = spawn(command, args, {
     cwd: cliDir,
-    env: { ...process.env, AUTHORIZED: "true" },
+    env: { ...releaseBuildEnv(info.version), AUTHORIZED: "true" },
     stdio: "inherit",
     shell: false,
   });
@@ -251,7 +300,8 @@ async function auditPublished(info, before) {
     try {
       const { versions, distTags } = fetchVersionsAndTags();
       const summary = verifyRegistryAudit({ info, versions, distTags, before, requireTargetPointer: true });
-      console.log(`✓ Post-publish audit passed: latest=${summary.latest}, alpha=${summary.alpha}, versions include ${summary.version}`);
+      verifyPublishedTarballVersion(info);
+      console.log(`✓ Post-publish audit passed: latest=${summary.latest}, alpha=${summary.alpha}, versions include ${summary.version}; published tarball --version = ${summary.version}`);
       return summary;
     } catch (error) {
       lastError = error;
@@ -262,7 +312,7 @@ async function auditPublished(info, before) {
 }
 
 async function main() {
-  const { command, options } = parseArgs(process.argv.slice(2));
+  const { command, version, options } = parseArgs(process.argv.slice(2));
 
   if (command === "check") {
     await runPreflight();
@@ -271,11 +321,22 @@ async function main() {
   }
 
   if (command === "audit") {
-    const info = readInfo();
+    const info = releaseInfoFromVersion(version ?? readInfo().version);
     const { versions, distTags } = fetchVersionsAndTags();
-    const summary = verifyRegistryAudit({ info, versions, distTags, requireTargetPointer: true });
-    const tagCommit = git(["rev-parse", `${info.gitTag}^{}`]);
-    console.log(`Audit OK for ${info.version}: dist-tags = ${JSON.stringify(distTags)}; local ${info.gitTag} → ${tagCommit}`);
+    const summary = verifyRegistryAudit({ info, versions, distTags, requireTargetPointer: false });
+    const localResult = runCapture("git", ["rev-parse", "--verify", "--quiet", `refs/tags/${info.gitTag}^{}`]);
+    const localCommit = localResult.status === 0 && localResult.stdout.trim() ? localResult.stdout.trim() : null;
+    const remoteResult = runCapture("git", ["ls-remote", "origin", `refs/tags/${info.gitTag}`, `refs/tags/${info.gitTag}^{}`]);
+    if (remoteResult.status !== 0) {
+      throw new Error(`Could not query origin tags for ${info.gitTag}: ${(remoteResult.stderr || remoteResult.stdout).trim()}`);
+    }
+    const tag = verifyAuditTags({ gitTag: info.gitTag, localCommit, lsRemoteOutput: remoteResult.stdout });
+    const localNote = tag.localTagPresent
+      ? "local tag matches"
+      : `local tag absent; optional fetch: git fetch origin tag ${info.gitTag}`;
+    console.log(
+      `Audit OK for ${info.version}: version on npm; latest=${summary.latest}, alpha=${summary.alpha}; origin ${info.gitTag} → ${tag.tagCommit} (${localNote})`,
+    );
     return;
   }
 
@@ -308,10 +369,26 @@ async function main() {
   }
 
   if (options.push) {
-    runInherit("git", ["push", "origin", `refs/tags/${info.gitTag}`]);
-    console.log(`Pushed tag ${info.gitTag} to origin.`);
+    try {
+      runInherit("git", ["fetch", "origin", "main"]);
+      const tagCommit = git(["rev-parse", `${info.gitTag}^{}`]);
+      const onMain = runCapture("git", ["merge-base", "--is-ancestor", tagCommit, "origin/main"]);
+      if (onMain.status !== 0) {
+        throw new Error(
+          `Tag commit ${tagCommit} is not reachable from origin/main. Merge or push the release commit to main first (R6).`,
+        );
+      }
+      runInherit("git", ["push", "origin", `refs/tags/${info.gitTag}`]);
+      console.log(`Pushed tag ${info.gitTag} to origin (commit verified on origin/main).`);
+    } catch (error) {
+      console.error(
+        `npm publish succeeded and audit passed, but tag push did not complete. Do NOT re-run publish (R5). Error: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      console.error(`Once the release commit is on origin/main, push the tag manually: git push origin refs/tags/${info.gitTag}`);
+      process.exit(2);
+    }
   } else {
-    console.log(`Next (R6 push after publish): git push origin refs/tags/${info.gitTag}`);
+    console.log(`Next (R6 push after publish): confirm the release commit is on origin/main, then run git push origin refs/tags/${info.gitTag}`);
   }
   console.log(
     [

@@ -162,6 +162,29 @@ jobs:
           cp "$launcher" "dist/cooper-launcher-$version-linux-$(node -p 'process.arch')"
       - name: Lint the installer
         run: shellcheck scripts/install-native-cli.sh
+      - name: Check installer rejects online install without --version
+        run: |
+          set -euo pipefail
+          if ./scripts/install-native-cli.sh --install-root "$RUNNER_TEMP/missing-version-install" >"$RUNNER_TEMP/missing-version.log" 2>&1; then
+            echo "installer unexpectedly succeeded without --version" >&2
+            exit 1
+          fi
+          grep -q -- "--version" "$RUNNER_TEMP/missing-version.log"
+          test ! -e "$RUNNER_TEMP/missing-version-install"
+      - name: Check installer accepts binary and text SHA256SUMS entries
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/checksum-format"
+          mkdir -p "$work"
+          printf 'payload' > "$work/payload.bin"
+          (cd "$work" && sha256sum -b payload.bin > SHA256SUMS.bin && sha256sum -t payload.bin > SHA256SUMS.txt)
+          # Extract verify_checksum and its fail dependency from the installer.
+          sed -n '/^fail() {/,/^}/p; /^verify_checksum() {/,/^}/p' scripts/install-native-cli.sh > "$work/functions.sh"
+          (
+            . "$work/functions.sh"
+            verify_checksum "$work/payload.bin" "payload.bin" "$work/SHA256SUMS.bin"
+            verify_checksum "$work/payload.bin" "payload.bin" "$work/SHA256SUMS.txt"
+          )
       - name: Install through the native installer
         run: |
           set -euo pipefail
