@@ -62,6 +62,13 @@ export function verifyPackReport(packReport, expectedVersion) {
   return files;
 }
 
+export function releaseBuildEnv(version, baseEnv = process.env) {
+  if (typeof version !== "string" || !version) {
+    throw new Error("releaseBuildEnv requires a non-empty release version.");
+  }
+  return { ...baseEnv, COOPER_BUILD_VERSION: version };
+}
+
 export function normalizeDistTags(raw) {
   const obj = Array.isArray(raw) ? raw[0] : raw?.["dist-tags"] ?? raw;
   if (!obj || typeof obj !== "object") {

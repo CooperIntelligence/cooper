@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -8,6 +9,7 @@ import {
   PACKAGE_NAME,
   normalizeDistTags,
   parsePackJson,
+  releaseBuildEnv,
   releaseInfoFromVersion,
   verifyPackReport,
   verifyRegistryAudit,
@@ -211,14 +213,47 @@ async function runPreflight() {
   console.log("Running full npm test …");
   npmInherit(["test"]);
 
-  const packResult = npmCapture(["pack", "--workspace", PACKAGE_NAME, "--dry-run", "--json"]);
+  const buildEnv = releaseBuildEnv(info.version);
+  const packResult = npmCapture(["pack", "--workspace", PACKAGE_NAME, "--dry-run", "--json"], { env: buildEnv });
   if (packResult.status !== 0) throw new Error(`npm pack dry-run failed: ${packResult.stderr}`);
   verifyPackReport(parsePackJson(packResult.stdout), info.version);
-  console.log("✓ npm pack dry-run contains exactly the 4 expected files");
+  assertBundleVersion(path.join(cliDir, "dist", "cooper.mjs"), info.version);
+  console.log(`✓ npm pack dry-run contains exactly the 4 expected files and bundle reports version ${info.version}`);
 
   gitCleanOrThrow("after typecheck, tests and pack");
   console.log("✓ Worktree still clean after local gates");
   return info;
+}
+
+function assertBundleVersion(scriptPath, expectedVersion) {
+  const result = runCapture(process.execPath, [scriptPath, "--version"]);
+  if (result.status !== 0 || result.stdout.trim() !== expectedVersion) {
+    throw new Error(
+      `CLI bundle reports version ${JSON.stringify(result.stdout.trim())} (exit ${result.status}), expected ${expectedVersion}.`,
+    );
+  }
+}
+
+function verifyPublishedTarballVersion(info) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "cooper-release-smoke-"));
+  try {
+    const pack = npmCapture(["pack", `${PACKAGE_NAME}@${info.version}`, "--pack-destination", dir, "--silent"]);
+    if (pack.status !== 0) {
+      throw new Error(`Downloading published ${info.version} tarball failed: ${pack.stderr.trim()}`);
+    }
+    const archives = readdirSync(dir).filter((name) => name.endsWith(".tgz"));
+    if (archives.length !== 1) {
+      throw new Error(`Expected exactly one downloaded tarball in ${dir}, found ${archives.length}.`);
+    }
+    // Relative filename: GNU tar treats a Windows drive colon (C:...) as a remote host.
+    const untar = runCapture("tar", ["-xzf", archives[0]], { cwd: dir });
+    if (untar.status !== 0) {
+      throw new Error(`Extracting published tarball failed: ${untar.stderr.trim()}`);
+    }
+    assertBundleVersion(path.join(dir, "package", "dist", "cooper.mjs"), info.version);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 async function spawnPublish(info, otp) {
@@ -227,7 +262,7 @@ async function spawnPublish(info, otp) {
   // npm's interactive 2FA handler requires both stdin and stdout to be TTYs.
   const child = spawn(command, args, {
     cwd: cliDir,
-    env: { ...process.env, AUTHORIZED: "true" },
+    env: { ...releaseBuildEnv(info.version), AUTHORIZED: "true" },
     stdio: "inherit",
     shell: false,
   });
@@ -251,7 +286,8 @@ async function auditPublished(info, before) {
     try {
       const { versions, distTags } = fetchVersionsAndTags();
       const summary = verifyRegistryAudit({ info, versions, distTags, before, requireTargetPointer: true });
-      console.log(`✓ Post-publish audit passed: latest=${summary.latest}, alpha=${summary.alpha}, versions include ${summary.version}`);
+      verifyPublishedTarballVersion(info);
+      console.log(`✓ Post-publish audit passed: latest=${summary.latest}, alpha=${summary.alpha}, versions include ${summary.version}; published tarball --version = ${summary.version}`);
       return summary;
     } catch (error) {
       lastError = error;

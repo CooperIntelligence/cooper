@@ -3,6 +3,7 @@ import {
   PACKAGE_NAME,
   normalizeDistTags,
   parsePackJson,
+  releaseBuildEnv,
   releaseInfoFromVersion,
   verifyPackReport,
   verifyRegistryAudit,
@@ -25,6 +26,22 @@ describe("release script pure rules", () => {
     expect(() => releaseInfoFromVersion("0.2.0")).toThrow(/Stable version/);
     for (const invalid of ["v0.2.0-rc.1", "0.2.0-rc", "0.2.0-alpha.1+build", "1.2", "", null]) {
       expect(() => releaseInfoFromVersion(invalid)).toThrow(/Invalid release version/);
+    }
+  });
+
+  it("pins COOPER_BUILD_VERSION to the release version without mutating the base environment", () => {
+    const base = { PATH: "/usr/bin", AUTHORIZED: "true", COOPER_BUILD_VERSION: "0.2.0-alpha.4" };
+    const env = releaseBuildEnv("0.2.0-rc.1", base);
+    expect(env.COOPER_BUILD_VERSION).toBe("0.2.0-rc.1");
+    expect(env.PATH).toBe("/usr/bin");
+    expect(env.AUTHORIZED).toBe("true");
+    expect(base.COOPER_BUILD_VERSION).toBe("0.2.0-alpha.4");
+    expect(env).not.toBe(base);
+
+    expect(releaseBuildEnv("0.2.0-rc.1", { COOPER_BUILD_VERSION: "" }).COOPER_BUILD_VERSION).toBe("0.2.0-rc.1");
+    expect(releaseBuildEnv("0.2.0-rc.1", {}).COOPER_BUILD_VERSION).toBe("0.2.0-rc.1");
+    for (const invalid of ["", undefined, null, 1]) {
+      expect(() => releaseBuildEnv(invalid, base)).toThrow(/non-empty release version/);
     }
   });
 

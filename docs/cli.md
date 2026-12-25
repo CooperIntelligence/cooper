@@ -68,8 +68,8 @@ npm 发布通过根脚本 `scripts/publish-release.mjs`（纯规则在 `scripts/
 1. **bump PR**：在临时分支把 `apps/cli/package.json` 和 `package-lock.json` 版本改为目标版本（如 `0.2.0-rc.1`），同步更新 `README.md` / `USAGE.md` 的预览安装命令（rc 线 npm 用默认 `latest` 安装说明，alpha 线用 `@alpha`），PR 合入 `main`。
 2. **本地打 tag（先不推远端）**：本地 `git checkout main && git pull --ff-only origin main`，确认 `git status` 干净后打 annotated tag：`git tag -a v0.2.0-rc.1 -m "v0.2.0-rc.1"`。
 3. **确认登录在 2 小时有效期内**：npm 自 2025-12-09 起把 `npm login` 改为 **2 小时会话 token** 且发布强制 2FA（详见 [Tag Discipline](../.agents/notes/implemented/process/2026-11-10-tag-discipline.md)）。超时就重新 `npm login` 发布账号。
-4. **预检**：`npm run release -- check`。检查工作区干净、tag 指向 HEAD、官方 registry、登录身份为包 maintainer、目标版本尚未在 npm 发布，并自动运行完整 `npm run typecheck`、`npm test` 和 `npm pack --dry-run` 四文件核对。此命令不会发布或推送任何内容。
-5. **发布与对账**：`npm run release -- publish`（内部会再跑一遍完整预检）。脚本自动按版本后缀选择 `--tag latest`（rc）或 `--tag alpha`（alpha），跨平台注入 `AUTHORIZED=true` 执行 `npm publish --access public`。如果发布需要 OTP，按终端提示输入，或运行 `npm run release -- publish --otp <6位验证码>`。
+4. **预检**：`npm run release -- check`。检查工作区干净、tag 指向 HEAD、官方 registry、登录身份为包 maintainer、目标版本尚未在 npm 发布，并自动运行完整 `npm run typecheck`、`npm test` 和 `npm pack --dry-run` 四文件核对。打包环境固定 `COOPER_BUILD_VERSION` 为目标版本（忽略调用者 shell 里的残留值或空串），并实际运行构建出的 `cooper.mjs --version` 断言一致。此命令不会发布或推送任何内容。
+5. **发布与对账**：`npm run release -- publish`（内部会再跑一遍完整预检）。脚本自动按版本后缀选择 `--tag latest`（rc）或 `--tag alpha`（alpha），跨平台注入 `AUTHORIZED=true` 与固定的 `COOPER_BUILD_VERSION` 执行 `npm publish --access public`。发布成功后会自动重试对账 registry，并下载 npm 上的真实 tarball 校验 `--version`（单独运行 `audit` 只做 registry 与本地 tag 对账）。如果发布需要 OTP，按终端提示输入，或运行 `npm run release -- publish --otp <6位验证码>`。
 6. **推送 tag 与建 Release**：脚本对账通过后，加 `--push` 时自动 `git push origin refs/tags/v...`，否则按打印的命令手动推送 tag，并确认 bump commit 已在远端 `main` 上。然后在 GitHub 建 Release（**勾选 Pre-release**），从同一 tag commit 的 CI 构建产物上传 5 个 CLI 资产（不上传 `CooperDesktopSetup`）：
    - `CooperSetup-<版本>-windows-x64.exe`（`scripts/build-native-setup.ps1` 产出）
    - `cooper-<版本>-linux-x64.tar.gz`、`cooper-launcher-<版本>-linux-x64`、`install.sh`

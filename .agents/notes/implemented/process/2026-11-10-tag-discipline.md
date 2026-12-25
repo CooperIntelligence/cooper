@@ -76,10 +76,12 @@ alpha  → 最新 alpha 版本     实验线，仅显式 @alpha 获得
 - **R7** 校验：发布前断言（工作区干净、`v{version}` 为 annotated tag 且
   `tag^{}` == HEAD、registry 指向官方源、`npm whoami` 为包 maintainer、目标
   版本尚未在 npm 发布、完整 `npm run typecheck` 与 `npm test`、`npm pack`
-  恰含 4 个预期文件，由脚本预检执行）；发布后 audit（`verifyRegistryAudit`）——
-  目标版本 ∈ npm `versions`；`latest` 目标必须带 `-rc.` 后缀；`alpha` 目标
-  必须带 `-alpha.` 后缀；两指针目标 ∈ 已发布版本；`publish` 内还会对比发布
-  前快照，断言另一条线的指针未被改动。
+  恰含 4 个预期文件，且打包环境固定 `COOPER_BUILD_VERSION` 为目标版本、构建出的
+  `cooper.mjs --version` 等于目标版本，由脚本预检执行）；发布后 audit
+  （`verifyRegistryAudit`）——目标版本 ∈ npm `versions`；`latest` 目标必须带
+  `-rc.` 后缀；`alpha` 目标必须带 `-alpha.` 后缀；两指针目标 ∈ 已发布版本；
+  `publish` 内还会对比发布前快照，断言另一条线的指针未被改动，并下载已发布
+  tarball 校验 `--version`（独立 `audit` 子命令只做 registry 与本地 tag 对账）。
 - **R8** 纪律变更先改本 Note、再改脚本：指针分配、命名、顺序的任何
   改动以本 Note 为准，脚本永远是纪律的执行器而非事实源。
 
@@ -133,7 +135,7 @@ alpha  → 最新 alpha 版本     实验线，仅显式 @alpha 获得
 - **R3/R7 本地强制脚本已落地**：`scripts/publish-release.mjs`（纯规则在
   `scripts/release-lib.mjs`），根 `package.json` 暴露 `npm run release`。
   `check` 只跑预检不发任何东西；`publish` 先完整重跑预检再发布并自动重试
-  registry audit；`audit` 只做当前 registry 对账（无发布前快照时不比对另一
+  registry audit 与远端 tarball 冒烟；`audit` 只做当前 registry 对账（无发布前快照时不比对另一
   线未动，仅校验指针格式、已发布归属与本线指针指向）。正式版（无 `-alpha.` /
   `-rc.` 后缀）会被脚本拒绝——首个正式版前重审指针规则的重审触发条件保持
   不变。`publish` 内部 npm 命令已发出但 audit 或后续推送失败时，脚本明确报
