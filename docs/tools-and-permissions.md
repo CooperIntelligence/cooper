@@ -229,7 +229,7 @@ shell 没有“工作区内/外”之分——所有平台都以宿主用户身�
 
 - **启动**：`shell` 带 `run_in_background: true` 立即返回任务 id，动作是 `exec.background`（Plan 拒绝，Ask / Accept edits 人工审批，Auto 走 reviewer）。前台命令也从启动起登记为任务。
 - **等待上限不再是寿命**：前台命令到达 `timeout_ms` 仍未结束时**不再杀进程**，而是返回同一任务 id 与未读输出，进程继续运行；预览会事先披露这一行为（`ToolPreview` 的 `note`）。中断当前模型回复仍会终止正在前台等待的命令。
-- **读取**：`job_list`、`job_output(job_id, wait?, timeout_ms?)` 只返回 owner 未读过的输出并推进游标；`wait` 到期只返回运行中状态，不杀任务。UI 使用非消费视图，不会吃掉模型未读的内容。
+- **读取**：`job_list`、`job_output(job_id, wait?, timeout_ms?)` 只返回 owner 未读过的输出；stdout 与 stderr 各自维护独立的已读游标，读取后分别推进（互不重复投递，未读计数也按流分别计算）；`wait` 到期只返回运行中状态，不杀任务。UI 使用非消费视图，不会吃掉模型未读的内容。
 - **终止**：`job_kill` 先请求协作停止（POSIX `SIGTERM` 进程组、Windows `taskkill /T`），宽限期后升级到进程树终止，**确认退出后**才标记终态。它不能杀任意 PID，只能停 owner 自己的任务。
 - **权限**：三种动作 `exec.background`、`job.read`（只读）、`job.kill`。`job.kill` 在包括 Plan 在内的所有预设默认 allow，是规则 10 记录的唯一天花板例外；deny 规则仍可收紧它。
 - **上限与输出**：并发任务数有硬上限，达到后拒绝新启动而不淘汰在跑任务；每个流的模型输出窗口有界，溢出的未读字节在下次读取时报告截断，后续字节继续排空，管道不会堵死。
