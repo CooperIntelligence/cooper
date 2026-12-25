@@ -12,6 +12,13 @@ export function hasSessionLocks(): boolean {
   return sqlite() !== undefined;
 }
 
+export class SessionUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SessionUnavailableError";
+  }
+}
+
 export class SessionBusyError extends Error {
   constructor() {
     super("This conversation is in use by another Cooper writer.");
@@ -32,7 +39,11 @@ export function sessionWriterBusy(file: string): boolean {
 /** The OS releases SQLite's file lock after either close or process exit. */
 export function acquireSessionLock(file: string): () => void {
   const binding = sqlite();
-  if (!binding) throw new Error("Writing v2 sessions requires Node.js with node:sqlite enabled.");
+  if (!binding) {
+    throw new SessionUnavailableError(
+      `Session writes require built-in node:sqlite, available by default on Node.js 22.13.0 or newer (running ${process.versions.node}).`,
+    );
+  }
   const directory = realpathSync(path.dirname(file));
   if (process.platform === "win32" && directory.startsWith("\\\\")) {
     throw new Error("Writing v2 sessions requires local storage.");

@@ -21,7 +21,7 @@
 
 `build-native-setup.ps1` 的 `-Version` 可省略（默认取 `apps/cli/package.json` 的版本）；显式传入时必须与该文件一致（R1 唯一事实源）。公开构建要求干净的 git 工作区；输出目录下同名 `CooperSetup-*.exe` 已存在时拒绝覆盖（公开与内部一致），需换 `-OutputDirectory` 或先删除旧文件。
 
-SEA 打包需要 Node 26 或更新版本（ESM `mainFormat`）；npm 包本身仍可在 Node 22.12+ 运行。CI 和发布构建使用 Node 26。
+SEA 打包需要 Node 26 或更新版本（ESM `mainFormat`）；npm 包本身仍可在 Node 22.13+ 运行（持久会话锁使用免 `--experimental-sqlite` 标志的 `node:sqlite`）。CI 和发布构建使用 Node 26。
 
 两个安装包都不内嵌 PowerShell。Windows 上默认使用系统 Windows PowerShell，`shell` 设置完全生效，可配置 `pwsh`、`cmd`、`git-bash` 等。 [Windows 宿主执行](../.agents/notes/implemented/architecture/2026-11-26-windows-host-shell.md)
 

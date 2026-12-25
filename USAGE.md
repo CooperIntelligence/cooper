@@ -26,7 +26,7 @@ Loading... or you can send us a MacBook :)
 
 ### npm
 
-需要 Node.js >= 22.12.0。`rc` 候选版通过 npm 默认的 `latest` 指针分发，直接安装即可拿到最新 rc；`alpha` 实验线用 `@alpha`：
+需要 Node.js >= 22.13.0。`rc` 候选版通过 npm 默认的 `latest` 指针分发，直接安装即可拿到最新 rc；`alpha` 实验线用 `@alpha`：
 
 ```bash
 npm install -g @cooper-intelligence/cooper-code
@@ -37,7 +37,7 @@ cooper --version
 
 ### 从源码运行
 
-Node.js >= 22.12.0
+Node.js >= 22.13.0
 
 ```bash
 npm install

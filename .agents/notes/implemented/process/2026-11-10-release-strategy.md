@@ -36,7 +36,7 @@ Claude Code 的实际做法（拆包核对过 0.2.x、1.0.x、2.1.322 三个阶�
   `dist/cooper.mjs`）、`files` 白名单（只含 bundle，npm 自动附带
   `package.json` / `README` / `LICENSE`；顺带排除 `.env`、源码、
   `cooper.blob`、`cooper.exe`）、`publishConfig.access: "public"`
-  （scoped 包默认按私有处理）、`license: "MIT"`、`engines.node >= 22.12.0`、
+  （scoped 包默认按私有处理）、`license: "MIT"`、`engines.node >= 22.13.0`（持久会话锁的 `node:sqlite` 自该版本免标志）、
   `repository`、`description`、`keywords`；无 `private`。
 - **发布包的 `dependencies` 为空**：bundle 已内联全部运行时依赖，
   workspace 的运行时依赖（`@cooper/core`、ink、react 等）一律在
@@ -130,7 +130,7 @@ Claude Code 的实际做法（拆包核对过 0.2.x、1.0.x、2.1.322 三个阶�
   `LICENSE`），无源码、`.env`、blob、exe。
 - 本地 tarball `npm i -g` 后 `cooper --help` 冒烟通过。
 - SEA 管线（`npm run package`）在 bundle 路径变更后验证通过；ESM 嵌入需要
-  Node 26+，npm 包本身仍运行在 Node 22.12+。
+  Node 26+，npm 包本身仍运行在 Node 22.13+。
 - GitHub Actions `Package validation` 在 Windows 上验证 npm tarball 的隔离安装、
   SEA 的 `--version`、CLI 与 Desktop 的 Inno Setup 构建及静默安装/卸载。
   它使用 Node 26.13.0，排除 CI 上耗时过长的 model-tier TUI 渲染测试；
