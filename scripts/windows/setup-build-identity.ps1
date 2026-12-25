@@ -12,6 +12,20 @@ function Get-CooperSetupIdentity([string]$Version, [string]$InternalBuild) {
     return @{ Version = $Version; Channel = 'public'; InnoInternal = 0 }
 }
 
+function Assert-CooperSetupSourceVersion([string]$Version, [string]$PackageVersion) {
+    if ([string]::IsNullOrWhiteSpace($PackageVersion)) { throw 'Could not read the version from apps/cli/package.json.' }
+    if ($Version -and $Version -cne $PackageVersion) {
+        throw "Requested version $Version does not match apps/cli/package.json version $PackageVersion. apps/cli/package.json is the single source of truth (R1)."
+    }
+    return $PackageVersion
+}
+
+function Assert-CooperCleanSourceWorktree([string]$Repo) {
+    $status = & git -C $Repo status --porcelain=v1
+    if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the source worktree with git status.' }
+    if ($status) { throw 'Public release setup builds require a clean git worktree. Commit or stash local changes first.' }
+}
+
 function Open-CooperSetupBuildLock([string]$Repo, [string]$Product) {
     $dist = Join-Path $Repo 'dist'
     New-Item -ItemType Directory -Path $dist -Force | Out-Null

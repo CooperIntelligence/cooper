@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   PACKAGE_NAME,
+  isOfficialRegistry,
   normalizeDistTags,
   parsePackJson,
   releaseBuildEnv,
@@ -43,6 +44,22 @@ describe("release script pure rules", () => {
     expect(releaseBuildEnv("0.2.0-rc.1", {}).COOPER_BUILD_VERSION).toBe("0.2.0-rc.1");
     for (const invalid of ["", undefined, null, 1]) {
       expect(() => releaseBuildEnv(invalid, base)).toThrow(/non-empty release version/);
+    }
+  });
+
+  it("recognizes only official npm registry origins as valid publish targets", () => {
+    expect(isOfficialRegistry("https://registry.npmjs.org")).toBe(true);
+    expect(isOfficialRegistry("https://registry.npmjs.org/")).toBe(true);
+    expect(isOfficialRegistry("https://registry.npmjs.org")).toBe(true);
+    for (const bad of [
+      "https://registry.npmmirror.com",
+      "https://registry.npmjs.org.evil.example.com",
+      "http://registry.npmjs.org",
+      "not a url",
+      "",
+      undefined,
+    ]) {
+      expect(isOfficialRegistry(bad)).toBe(false);
     }
   });
 

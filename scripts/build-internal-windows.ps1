@@ -7,9 +7,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'windows/setup-build-identity.ps1')
-if (-not $Version) {
-    $Version = (Get-Content -LiteralPath (Join-Path $repo 'apps/cli/package.json') -Raw | ConvertFrom-Json).version
-}
+$packageVersion = (Get-Content -LiteralPath (Join-Path $repo 'apps/cli/package.json') -Raw | ConvertFrom-Json).version
+$Version = Assert-CooperSetupSourceVersion -Version $Version -PackageVersion $packageVersion
 
 function Get-CooperSourceSnapshot {
     $commit = & git rev-parse HEAD

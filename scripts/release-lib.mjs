@@ -2,6 +2,15 @@ export const PACKAGE_NAME = "@cooper-intelligence/cooper-code";
 export const EXPECTED_PACK_FILES = ["LICENSE", "README.md", "dist/cooper.mjs", "package.json"];
 export const OFFICIAL_REGISTRY_ORIGIN = "https://registry.npmjs.org";
 
+export function isOfficialRegistry(value) {
+  if (typeof value !== "string" || !value.trim()) return false;
+  try {
+    return new URL(value.trim()).origin === OFFICIAL_REGISTRY_ORIGIN;
+  } catch {
+    return false;
+  }
+}
+
 const VERSION_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(alpha|rc)\.(0|[1-9]\d*))?$/;
 
 export function releaseInfoFromVersion(version) {

@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import {
   OFFICIAL_REGISTRY_ORIGIN,
   PACKAGE_NAME,
+  isOfficialRegistry,
   normalizeDistTags,
   parsePackJson,
   releaseBuildEnv,
@@ -182,15 +183,23 @@ async function runPreflight() {
   }
   console.log(`✓ Annotated tag ${info.gitTag} matches HEAD (${head.slice(0, 12)})`);
 
+  // Resolve npm config from the package directory, matching spawnPublish's cwd;
+  // npm config get rejects workspace directories without --workspaces=false (ENOWORKSPACES).
   for (const key of ["registry", "@cooper-intelligence:registry"]) {
-    const value = npmCapture(["config", "get", key]).stdout.trim();
-    if (value && value !== "undefined") {
-      if (new URL(value).origin !== OFFICIAL_REGISTRY_ORIGIN) {
-        throw new Error(`${key} points to ${value}, expected ${OFFICIAL_REGISTRY_ORIGIN}. Refusing to publish to another registry.`);
-      }
+    const configResult = npmCapture(["config", "get", key, "--workspaces=false"], { cwd: cliDir });
+    if (configResult.status !== 0) {
+      throw new Error(`npm config get ${key} failed (${configResult.status}): ${configResult.output.trim().slice(0, 300)}`);
+    }
+    const value = configResult.stdout.trim();
+    if (value && value !== "undefined" && !isOfficialRegistry(value)) {
+      throw new Error(`${key} points to ${value}, expected ${OFFICIAL_REGISTRY_ORIGIN}. Refusing to publish to another registry.`);
     }
   }
-  console.log("✓ npm registry points to registry.npmjs.org");
+  const publishConfigRegistry = JSON.parse(readFileSync(path.join(cliDir, "package.json"), "utf8")).publishConfig?.registry;
+  if (publishConfigRegistry && !isOfficialRegistry(publishConfigRegistry)) {
+    throw new Error(`publishConfig.registry points to ${publishConfigRegistry}, expected ${OFFICIAL_REGISTRY_ORIGIN}. Refusing to publish to another registry.`);
+  }
+  console.log("✓ npm registry (config and publishConfig.registry) points to registry.npmjs.org");
 
   const whoami = npmCapture(["whoami"]);
   if (whoami.status !== 0 || !whoami.stdout.trim()) {
@@ -360,10 +369,26 @@ async function main() {
   }
 
   if (options.push) {
-    runInherit("git", ["push", "origin", `refs/tags/${info.gitTag}`]);
-    console.log(`Pushed tag ${info.gitTag} to origin.`);
+    try {
+      runInherit("git", ["fetch", "origin", "main"]);
+      const tagCommit = git(["rev-parse", `${info.gitTag}^{}`]);
+      const onMain = runCapture("git", ["merge-base", "--is-ancestor", tagCommit, "origin/main"]);
+      if (onMain.status !== 0) {
+        throw new Error(
+          `Tag commit ${tagCommit} is not reachable from origin/main. Merge or push the release commit to main first (R6).`,
+        );
+      }
+      runInherit("git", ["push", "origin", `refs/tags/${info.gitTag}`]);
+      console.log(`Pushed tag ${info.gitTag} to origin (commit verified on origin/main).`);
+    } catch (error) {
+      console.error(
+        `npm publish succeeded and audit passed, but tag push did not complete. Do NOT re-run publish (R5). Error: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      console.error(`Once the release commit is on origin/main, push the tag manually: git push origin refs/tags/${info.gitTag}`);
+      process.exit(2);
+    }
   } else {
-    console.log(`Next (R6 push after publish): git push origin refs/tags/${info.gitTag}`);
+    console.log(`Next (R6 push after publish): confirm the release commit is on origin/main, then run git push origin refs/tags/${info.gitTag}`);
   }
   console.log(
     [

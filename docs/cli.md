@@ -19,6 +19,8 @@
 ./scripts/build-desktop-setup.ps1 -Version '0.2.0-rc.1'
 ```
 
+`build-native-setup.ps1` 的 `-Version` 可省略（默认取 `apps/cli/package.json` 的版本）；显式传入时必须与该文件一致（R1 唯一事实源）。公开构建要求干净的 git 工作区；输出目录下同名 `CooperSetup-*.exe` 已存在时拒绝覆盖（公开与内部一致），需换 `-OutputDirectory` 或先删除旧文件。
+
 SEA 打包需要 Node 26 或更新版本（ESM `mainFormat`）；npm 包本身仍可在 Node 22.12+ 运行。CI 和发布构建使用 Node 26。
 
 两个安装包都不内嵌 PowerShell。Windows 上默认使用系统 Windows PowerShell，`shell` 设置完全生效，可配置 `pwsh`、`cmd`、`git-bash` 等。 [Windows 宿主执行](../.agents/notes/implemented/architecture/2026-11-26-windows-host-shell.md)
@@ -29,7 +31,7 @@ SEA 打包需要 Node 26 或更新版本（ESM `mainFormat`）；npm 包本身�
 ./scripts/build-internal-windows.ps1 -Version '0.2.0-rc.1' -Experiment 'windows-policy'
 ```
 
-不传 `-Version` 时使用 CLI 的 `package.json` 版本。脚本在 `dist/internal/<构建号>/` 生成一对安装包及 `build.json`，构建号格式为 `YYYYMMDD.N`。用 `cooper-internal --version` 查看安装的版本。内部 Desktop 的开始菜单入口是 **Cooper Desktop Internal**。两者的模型设置、MCP 和会话位于 `~/.cooper-internal`。 [内部构建决策](../.agents/notes/implemented/process/2026-11-22-internal-windows-builds.md)
+不传 `-Version` 时使用 CLI 的 `package.json` 版本，传入时也必须与 `apps/cli/package.json` 版本一致（在分配构建号前校验）。脚本在 `dist/internal/<构建号>/` 生成一对安装包及 `build.json`，构建号格式为 `YYYYMMDD.N`。用 `cooper-internal --version` 查看安装的版本。内部 Desktop 的开始菜单入口是 **Cooper Desktop Internal**。两者的模型设置、MCP 和会话位于 `~/.cooper-internal`。 [内部构建决策](../.agents/notes/implemented/process/2026-11-22-internal-windows-builds.md)
 
 ### Windows 安装包验收
 
@@ -58,8 +60,10 @@ npm run package && npm run package:linux     # SEA + 运行时 tarball
 alpha.4 起，预览版也随 Release 发布原生启动器所需资产：`cooper-<版本>-linux-x64.tar.gz`、`cooper-launcher-<版本>-linux-x64`、`install.sh`（内容即 `scripts/install-native-cli.sh`）与 `SHA256SUMS`。当前只发布并测试 x64，arm64 包不发布。GitHub 的 `releases/latest` 不解析 pre-release，所以 README/USAGE 的 alpha/rc 一行安装必须显式传 `--version <版本>`。资产清单和校验和：
 
 ```bash
-(cd dist && sha256sum cooper-*-linux-*.tar.gz cooper-launcher-* > SHA256SUMS)
+(cd dist && sha256sum -t cooper-*-linux-*.tar.gz cooper-launcher-* > SHA256SUMS)
 ```
+
+`-t` 固定输出双空格的文本格式；安装脚本的 `verify_checksum` 同时兼容双空格和 Git Bash 默认的 `*文件名` 二进制格式。在线运行 `install.sh` 必须传 `--version`：缺省时脚本在下载和创建目录前直接报错退出，不会回退请求 GitHub `/releases/latest`。
 
 ## 发版执行（维护者）
 
@@ -68,9 +72,9 @@ npm 发布通过根脚本 `scripts/publish-release.mjs`（纯规则在 `scripts/
 1. **bump PR**：在临时分支把 `apps/cli/package.json` 和 `package-lock.json` 版本改为目标版本（如 `0.2.0-rc.1`），同步更新 `README.md` / `USAGE.md` 的预览安装命令（rc 线 npm 用默认 `latest` 安装说明，alpha 线用 `@alpha`），PR 合入 `main`。
 2. **本地打 tag（先不推远端）**：本地 `git checkout main && git pull --ff-only origin main`，确认 `git status` 干净后打 annotated tag：`git tag -a v0.2.0-rc.1 -m "v0.2.0-rc.1"`。
 3. **确认登录在 2 小时有效期内**：npm 自 2025-12-09 起把 `npm login` 改为 **2 小时会话 token** 且发布强制 2FA（详见 [Tag Discipline](../.agents/notes/implemented/process/2026-11-10-tag-discipline.md)）。超时就重新 `npm login` 发布账号。
-4. **预检**：`npm run release -- check`。检查工作区干净、tag 指向 HEAD、官方 registry、登录身份为包 maintainer、目标版本尚未在 npm 发布，并自动运行完整 `npm run typecheck`、`npm test` 和 `npm pack --dry-run` 四文件核对。打包环境固定 `COOPER_BUILD_VERSION` 为目标版本（忽略调用者 shell 里的残留值或空串），并实际运行构建出的 `cooper.mjs --version` 断言一致。此命令不会发布或推送任何内容。
+4. **预检**：`npm run release -- check`。检查工作区干净、tag 指向 HEAD、官方 registry（按 `apps/cli` 目录解析 `registry` 与 `@cooper-intelligence:registry` 配置，并核对包内 `publishConfig.registry`）、登录身份为包 maintainer、目标版本尚未在 npm 发布，并自动运行完整 `npm run typecheck`、`npm test` 和 `npm pack --dry-run` 四文件核对。打包环境固定 `COOPER_BUILD_VERSION` 为目标版本（忽略调用者 shell 里的残留值或空串），并实际运行构建出的 `cooper.mjs --version` 断言一致。此命令不会发布或推送任何内容。
 5. **发布与对账**：`npm run release -- publish`（内部会再跑一遍完整预检）。脚本自动按版本后缀选择 `--tag latest`（rc）或 `--tag alpha`（alpha），跨平台注入 `AUTHORIZED=true` 与固定的 `COOPER_BUILD_VERSION` 执行 `npm publish --access public`。发布成功后会自动重试对账 registry，并下载 npm 上的真实 tarball 校验 `--version`（单独运行 `audit [version]` 做 registry 与远端/本地 tag 对账，默认取 `package.json` 的版本）。如果发布需要 OTP，按终端提示输入，或运行 `npm run release -- publish --otp <6位验证码>`。
-6. **推送 tag 与建 Release**：脚本对账通过后，加 `--push` 时自动 `git push origin refs/tags/v...`，否则按打印的命令手动推送 tag，并确认 bump commit 已在远端 `main` 上。然后在 GitHub 建 Release（**勾选 Pre-release**），从同一 tag commit 的 CI 构建产物上传 5 个 CLI 资产（不上传 `CooperDesktopSetup`）：
+6. **推送 tag 与建 Release**：脚本对账通过后，加 `--push` 时会先 `git fetch origin main` 并确认 tag 指向的 commit 已在 `origin/main` 上，再执行 `git push origin refs/tags/v...`；commit 未合入远端 `main` 或推送失败时不推 tag，以退出码 2 报错并提示切勿重跑 `publish`。不加 `--push` 时按打印的命令在确认 commit 已上 `origin/main` 后手动推送 tag。然后在 GitHub 建 Release（**勾选 Pre-release**），从同一 tag commit 的 CI 构建产物上传 5 个 CLI 资产（不上传 `CooperDesktopSetup`）：
    - `CooperSetup-<版本>-windows-x64.exe`（`scripts/build-native-setup.ps1` 产出）
    - `cooper-<版本>-linux-x64.tar.gz`、`cooper-launcher-<版本>-linux-x64`、`install.sh`
    - `SHA256SUMS`（生成方式见上文 Linux 原生安装构建一节）

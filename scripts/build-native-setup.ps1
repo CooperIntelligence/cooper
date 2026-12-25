@@ -1,5 +1,5 @@
 param(
-    [Parameter(Mandatory)][string]$Version,
+    [string]$Version,
     [string]$InnoCompiler,
     [string]$InternalBuild,
     [string]$OutputDirectory
@@ -8,6 +8,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'windows/setup-build-identity.ps1')
+$packageVersion = (Get-Content -LiteralPath (Join-Path $repo 'apps/cli/package.json') -Raw | ConvertFrom-Json).version
+$Version = Assert-CooperSetupSourceVersion -Version $Version -PackageVersion $packageVersion
 $identity = Get-CooperSetupIdentity -Version $Version -InternalBuild $InternalBuild
 $Version = $identity.Version
 if (-not $InnoCompiler) {
@@ -40,7 +42,8 @@ function Assert-CooperNoLocalPaths([string]$File, [string[]]$Needles) {
 $buildLock = Open-CooperSetupBuildLock -Repo $repo -Product 'native-setup'
 Push-Location -LiteralPath $repo
 try {
-    if ($InternalBuild -and (Test-Path -LiteralPath $outputFile)) { throw "Build already exists: $outputFile" }
+    if (Test-Path -LiteralPath $outputFile) { throw "Build already exists: $outputFile. Choose a different -OutputDirectory or remove the old file first." }
+    if (-not $InternalBuild) { Assert-CooperCleanSourceWorktree -Repo $repo }
     # Rustc keeps source locations in panic/debug strings even after stripping.
     # Remap the user profile and checkout prefixes so the launcher cannot carry
     # the builder's home directory into an installer.

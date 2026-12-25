@@ -4,17 +4,17 @@
 # bin/cooper through a ~/.local/bin symlink.
 #
 # Usage:
-#   install-native-cli.sh [--version <v>] [--install-root <dir>] [--skip-path]
-#   install-native-cli.sh --from <artifact-dir> [...]
+#   install-native-cli.sh --version <v> [--install-root <dir>] [--skip-path]
+#   install-native-cli.sh --from <artifact-dir> [--version <v>] [...]
 #
-# Online mode downloads the runtime tarball, the launcher binary, and
-# SHA256SUMS from the GitHub release and refuses to install when any checksum
-# is missing or mismatched. --from mode consumes prebuilt artifacts from a
-# local directory (CI / development) and skips download and checksums.
+# Online mode requires an explicit --version and downloads the runtime tarball,
+# the launcher binary, and SHA256SUMS from the GitHub release and refuses to
+# install when any checksum is missing or mismatched. --from mode consumes
+# prebuilt artifacts from a local directory (CI / development) and skips
+# download and checksums.
 set -eu
 
 REPO_URL="https://github.com/CooperIntelligence/cooper"
-API_URL="https://api.github.com/repos/CooperIntelligence/cooper"
 
 fail() {
   echo "install-native-cli: $*" >&2
@@ -25,7 +25,7 @@ usage() {
   cat <<'EOF'
 Usage: install-native-cli.sh [options]
 
-  --version <v>        release version to install (alpha/rc must pass --version)
+  --version <v>        release version to install (required for online install)
   --install-root <dir> installation root (default: ~/.local/share/cooper)
   --from <dir>         take tarball + launcher from <dir> instead of downloading
   --skip-path          do not create the ~/.local/bin/cooper symlink
@@ -69,6 +69,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+if [ -z "$version" ] && [ -z "$from_dir" ]; then
+  fail "online install requires --version <version> (preview releases are not resolved via GitHub releases/latest)"
+fi
+
 [ "$(uname -s)" = "Linux" ] || fail "this installer supports Linux only"
 case "$(uname -m)" in
   x86_64) arch=x64 ;;
@@ -111,7 +115,7 @@ verify_checksum() {
   file=$1
   asset=$2
   sums=$3
-  expected=$(awk -v f="$asset" '$2 == f { print $1 }' "$sums")
+  expected=$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1 }' "$sums")
   [ -n "$expected" ] || fail "SHA256SUMS has no entry for $asset"
   actual=$(sha256sum "$file" | awk '{ print $1 }')
   [ "$expected" = "$actual" ] || fail "checksum mismatch for $asset"
@@ -154,12 +158,6 @@ if [ -n "$from_dir" ]; then
   cp "$from_dir/$launcher_name" "$assets/$launcher_name"
   cp "$from_dir/$tarball_name" "$assets/$tarball_name"
 else
-  if [ -z "$version" ]; then
-    download "$API_URL/releases/latest" "$assets/latest.json"
-    tag=$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "$assets/latest.json" | head -n 1)
-    [ -n "$tag" ] || fail "could not resolve the latest stable release; pass --version for an alpha or rc release"
-    version=${tag#v}
-  fi
   version=${version#v}
   tarball_name="cooper-$version-linux-$arch.tar.gz"
   launcher_name="cooper-launcher-$version-linux-$arch"
