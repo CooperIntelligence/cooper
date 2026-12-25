@@ -522,6 +522,8 @@ export class DesktopRuntime {
           })
           : undefined,
         contextBudget: chat.config.context, signal,
+        // Renderer appends reasoning deltas to an already-visible card with no segment reset.
+        retryAfterReasoning: false,
         useProviderEstimate: Boolean(chat.config.modelSelection?.tier),
         preserveFittingInitialHistory: chat.preserveFittingHistory,
         recoveryReadOnly: turn?.reviewOnly,

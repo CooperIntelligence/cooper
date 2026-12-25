@@ -833,4 +833,145 @@ describe("tool approval", () => {
       expect(end.result.content).toMatch(/does not describe its permission action/);
     }
   });
+
+  it("retries a transient failure after reasoning deltas when no answer text was emitted", async () => {
+    let calls = 0;
+    const provider: Provider = {
+      async *stream() {
+        calls += 1;
+        yield { type: "reasoning", delta: "Working through the options..." };
+        if (calls === 1) {
+          throw Object.assign(new Error("503 Service Unavailable"), { status: 503 });
+        }
+        yield { type: "text", delta: "Recovered answer" };
+        yield {
+          type: "done",
+          message: { content: "Recovered answer", toolCalls: [] },
+          finishReason: "stop",
+        };
+      },
+    };
+    const events: AgentEvent[] = [];
+    for await (const event of runAgent({
+      provider,
+      model: "test-model",
+      tools: [],
+      messages: [{ role: "user", content: "hi" }],
+      context: { root: process.cwd() },
+      mode: "ask",
+      contextBudget: false,
+    })) {
+      events.push(event);
+    }
+
+    expect(calls).toBe(2);
+    expect(events.filter((event) => event.type === "retry-wait")).toHaveLength(1);
+    expect(events.filter((event) => event.type === "text-delta")).toHaveLength(1);
+    const done = events.find((event) => event.type === "assistant-done");
+    expect(done?.type === "assistant-done" ? done.content : undefined).toBe("Recovered answer");
+  }, 15_000);
+
+  it("honors retryAfterReasoning: false for surfaces that cannot reset live reasoning", async () => {
+    let calls = 0;
+    const provider: Provider = {
+      async *stream() {
+        calls += 1;
+        yield { type: "reasoning", delta: "Inspecting..." };
+        throw Object.assign(new Error("ECONNRESET"), { code: "ECONNRESET" });
+      },
+    };
+    await expect(async () => {
+      for await (const _event of runAgent({
+        provider,
+        model: "test-model",
+        tools: [],
+        messages: [{ role: "user", content: "hi" }],
+        context: { root: process.cwd() },
+        mode: "ask",
+        contextBudget: false,
+        retryAfterReasoning: false,
+      })) { /* drain */ }
+    }).rejects.toThrow("ECONNRESET");
+    expect(calls).toBe(1);
+  });
+
+  it("does not retry once visible answer text has been emitted", async () => {
+    let calls = 0;
+    const provider: Provider = {
+      async *stream() {
+        calls += 1;
+        yield { type: "reasoning", delta: "thinking" };
+        yield { type: "text", delta: "Partial answer" };
+        throw Object.assign(new Error("503 Service Unavailable"), { status: 503 });
+      },
+    };
+    const events: AgentEvent[] = [];
+    let caught: unknown;
+    try {
+      for await (const event of runAgent({
+        provider,
+        model: "test-model",
+        tools: [],
+        messages: [{ role: "user", content: "hi" }],
+        context: { root: process.cwd() },
+        mode: "ask",
+        contextBudget: false,
+      })) {
+        events.push(event);
+      }
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toContain("503");
+    expect(calls).toBe(1);
+    expect(events.some((event) => event.type === "retry-wait")).toBe(false);
+  });
+
+  it("compacts and retries a context-length rejection that follows reasoning deltas", async () => {
+    let calls = 0;
+    const provider: Provider = {
+      async *stream(request) {
+        if (request.messages[0]?.role === "system") {
+          yield { type: "done", message: { content: "Summary notes", toolCalls: [] }, finishReason: "stop" };
+          return;
+        }
+        calls += 1;
+        if (calls === 1) {
+          yield { type: "reasoning", delta: "planning" };
+          throw new Error("maximum context length exceeded");
+        }
+        yield { type: "done", message: { content: "Fits now", toolCalls: [] }, finishReason: "stop" };
+      },
+    };
+    const messages: Message[] = [{ role: "user", content: "Read several files" }];
+    for (let index = 0; index < 6; index += 1) {
+      const id = `c${index}`;
+      messages.push({
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id, name: "read", arguments: '{"path":"a.txt"}' }],
+      });
+      messages.push({ role: "tool", toolCallId: id, content: "x".repeat(4_000) });
+    }
+
+    const events: AgentEvent[] = [];
+    for await (const event of runAgent({
+      provider,
+      model: "test-model",
+      tools: [],
+      messages,
+      context: { root: process.cwd() },
+      mode: "ask",
+      contextBudget: { window: 64_000 },
+    })) {
+      events.push(event);
+    }
+
+    expect(calls).toBe(2);
+    expect(events.some((event) => event.type === "context-compacted")).toBe(true);
+    const done = events.find((event) => event.type === "assistant-done");
+    expect(done?.type === "assistant-done" ? done.content : undefined).toBe("Fits now");
+  }, 15_000);
 });

@@ -1545,6 +1545,11 @@ export function App({
             break;
 
           case "model-attempt":
+            if (event.attempt > 1) {
+              reasoningBuffer = "";
+              setLiveReasoning(null);
+              setReasoningHint(null);
+            }
             break;
 
           case "text-delta":

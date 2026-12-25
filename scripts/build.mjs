@@ -21,7 +21,7 @@ const result = await build({
   entryPoints: ["apps/cli/src/index.tsx"],
   bundle: true,
   platform: "node",
-  target: "node22.12",
+  target: "node22.13",
   format: "esm",
   jsx: "automatic",
   outfile,
