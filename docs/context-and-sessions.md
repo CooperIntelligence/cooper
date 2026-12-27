@@ -58,7 +58,7 @@ limit     = floor(budget * 0.92)
 写入规则：
 
 - system 消息**从不存储**——恢复时按当前工作区重新生成，存下来的必然过期。
-- 事件只有 `assistant-done`、`tool-end`、`context-compacted` 三类落盘；展示推理与文本增量不落盘。用户消息与模式通知由宿主在对应时机单独追加。权限模式没有可恢复的记录：会话只保存模型可见的 `<cooper-runtime>` 通知文本，加载时不据此选择模式；旧版的 `policy` 记录被忽略。checkpoint 在每次压缩之后写入，模型切换改写历史时写 `model-switch` checkpoint。
+- 事件只有 `assistant-done`、`tool-end`、`context-compacted` 三类落盘；展示推理与文本增量不落盘。用户消息与模式通知由宿主在对应时机单独追加：Desktop 把尚未落盘的模式通知按追加顺序排在队列里，在持锁写入器完成 `recover()` 之后、本次用户或恢复消息之前逐条 `appendMessage` 写入，并从持久化消息序列重建非 system 上下文，绝不移动已落盘通知的位置；Desktop 也在每次 `send`/`continueTurn` 时写入当前 `modelSelection`（配置档位时）。权限模式没有可恢复的记录：会话只保存模型可见的 `<cooper-runtime>` 通知文本，加载时不据此选择模式；旧版的 `policy` 记录被忽略。checkpoint 在每次压缩之后写入，模型切换改写历史时写 `model-switch` checkpoint。
 - 加载从**最后一个 checkpoint** 起算，其后的消息再逐条回放；更早的记录只作审计。
 - 写入失败只报告一次 `session not saved`，不中断对话；例外是模型切换的 checkpoint 写失败会中止该次切换。
 - **会话版本 3**：新会话（CLI TUI/headless 与 Desktop）写 `version: 3`，语义与 v2 的持久运行日志一致，并允许工具消息带 `images` 引用。v1/v2 会话仍可读；v2 及更早的文件里出现 `images` 字段视为非法消息并计数，旧版 Cooper 遇到 version 3 会以「Unsupported session version」拒绝整个会话，而不是静默丢图。
@@ -69,9 +69,9 @@ limit     = floor(budget * 0.92)
 - 坏 JSON 行、未知记录类型、非法 `model-selection` 或旧 `policy` 记录一律跳过并计数；**缺头部或版本不符是硬错误**，绝不静默恢复垃圾。
 - [`repairEntries()`](../packages/core/src/session.ts) 修复尾部不完整组：进程可能死在「记录 assistant 调用」与「记录结果」之间，缺结果的调用组与孤立的工具结果会被整段丢弃，否则回放会让后续所有请求失败。
 - 工具轮次无论怎样退出都不留半截工具组：[`runAgent()`](../packages/core/src/agent.ts) 为未作答的调用补写「未执行」结果，进程内历史因此始终可回放。被中断的运行还会发出 `tool-end` 事件（`recovery: "not-started"`）落盘；其他失败只补历史，恢复判定仍归会话层（见 [未答完的工具组](../.agents/notes/implemented/bug-fix/2026-12-22-close-interrupted-tool-group.md)）。
-- 恢复视图过滤运行时通知、压缩占位与续传数据，只呈现可见内容；展示推理与进程内授权只存在于运行中。
+- 恢复视图过滤运行时通知与续传数据；摘要替换或组丢弃留下的占位 user 消息不当作真实用户发言展示——TUI 显示为截断的信息提示，Desktop 显示为可折叠的上下文提示卡片；实时压缩发生时 TUI 与 Desktop 都会插入压缩动作与 token 估算变化的提示。展示推理与进程内授权只存在于运行中。
 - `--resume` 不恢复权限模式：一律从 `--mode`、`config.json` 的 `mode` 或默认 `ask` 开始；Auto 也不会隐式恢复，需要显式选择。
-- 恢复后若档位变化导致预算不足：无头模式报告原因并以退出码 1 结束（不发请求、不改会话文件），TUI 弹确认、压缩成功后才提交切换。
+- 恢复后若档位变化导致预算不足：无头模式报告原因并以退出码 1 结束（不发请求、不改会话文件），TUI 与 Desktop 弹确认（Desktop 为主进程原生对话框）、用户确认且 `compactForModel` 压缩并写入带 `modelSelection` 的 `model-switch` checkpoint 成功后才提交切换；取消则留在原对话。Desktop 切换档位或经模型设置改模型超预算时也走同一确认压缩流程，配置写盘成功而会话 checkpoint 失败时当前对话保留旧模型并报明原因。
 - 打开或继续 v2/v3 会话时，CLI 在持锁的写入器上调用 `prepareCliSession()`：前一进程留下的未闭合运行或需要修复的工具组先由 `writer.recover()` 写入恢复检查点与 `interrupted` 终态。没有待核对证据即可继续；有 `needsReview` 时，TUI 的下一条消息先触发只读核对（`reviewOnly`、`recoveryReadOnly`，用户输入留在输入框），核对完成后再次发送才以 `reviewConfirmed` 确认并继续。日志损坏时会话被拒绝继续；headless 只接受已就绪会话并提示改用交互式 CLI。
 
 相关测试：[估算](../packages/core/test/estimator.test.ts)、[分组](../packages/core/test/groups.test.ts)、[压缩与预算](../packages/core/test/context.test.ts)、[会话与恢复](../packages/core/test/session.test.ts)、[图片附件与工具图片](../packages/core/test/images.test.ts)、[恢复视图](../apps/cli/test/session-view.test.ts)、[启动模式](../apps/cli/test/args.test.ts)、[无头存档往返](../apps/cli/test/headless.test.ts)。

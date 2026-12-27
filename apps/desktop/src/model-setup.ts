@@ -1,3 +1,4 @@
+import { formatErrorMessage } from "./errors.js";
 import type { ConnectionInput, ConnectionStatus, DesktopApi, DesktopState } from "./ipc.js";
 
 export function bindModelSetup(
@@ -11,6 +12,7 @@ export function bindModelSetup(
   const protocol = form.querySelector<HTMLSelectElement>("#setup-protocol")!;
   const address = form.querySelector<HTMLInputElement>("#setup-address")!;
   const model = form.querySelector<HTMLInputElement>("#setup-model")!;
+  const tierNote = form.querySelector<HTMLElement>("#setup-tier-note")!;
   const key = form.querySelector<HTMLInputElement>("#setup-key")!;
   const keyNote = form.querySelector<HTMLElement>("#setup-key-note")!;
   const test = form.querySelector<HTMLButtonElement>("#setup-test")!;
@@ -37,8 +39,8 @@ export function bindModelSetup(
   }
 
   function showError(error: unknown): void {
-    const message = error instanceof Error ? error.message : String(error);
-    errorBox.textContent = message.replace(/^Error invoking remote method '[^']+': Error: /, "");
+    const message = formatErrorMessage(error);
+    errorBox.textContent = message;
     errorBox.hidden = false;
     reload.hidden = status?.kind === "invalid" || !/config\.json changed|Reopen model settings/.test(message);
   }
@@ -58,6 +60,14 @@ export function bindModelSetup(
     key.required = !retainsKey;
     keyNote.hidden = !retainsKey;
     key.placeholder = retainsKey ? "Key is set" : "";
+    const current = status;
+    const showTierNote = current !== undefined && current.kind !== "invalid" && current.hasTiers;
+    tierNote.hidden = !showTierNote;
+    if (showTierNote && current !== undefined) {
+      tierNote.textContent = current.activeTier
+        ? `Active tier: ${current.activeTier}. Model ID below edits this tier's model; switch tiers in the composer selector.`
+        : "Active model: base model (no tier). Model ID below edits the top-level model; switch tiers in the composer selector.";
+    }
   }
 
   async function read(): Promise<void> {
@@ -106,6 +116,7 @@ export function bindModelSetup(
       protocol: protocol.value as ConnectionInput["protocol"],
       baseURL: address.value.trim(),
       model: model.value.trim(),
+      ...(status.hasTiers ? { tier: status.activeTier } : {}),
       ...(key.value.trim() ? { apiKey: key.value } : {}),
     };
     if (!saveSettings) resetFeedback();

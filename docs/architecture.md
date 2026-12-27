@@ -13,7 +13,7 @@ Cooper 使用 npm workspaces。
 - [`packages/host`](../packages/host/src/index.ts) 提供两端共用的配置、Provider 工厂、工具装配、系统提示和模型切换校验。
 - [`packages/core`](../packages/core/src/index.ts) 是内核：Provider、Agent 循环、工具、权限、上下文与会话。
 
-内核不 import Ink/React，不写 stdout，也不读 stdin；一切对外可见的状态都以 [`AgentEvent`](../packages/core/src/agent.ts) 从 `runAgent()` 流出，由宿主决定如何渲染和持久化。相对导入统一使用 `.js` 扩展名（NodeNext 解析）。
+内核不 import Ink/React，不写 stdout，也不读 stdin；一切对外可见的状态都以 [`AgentEvent`](../packages/core/src/agent.ts) 从 `runAgent()` 流出，由宿主决定如何渲染和持久化。相对导入统一使用 `.js` 扩展名（NodeNext 解析）。Electron 渲染器按浏览器 iife 打包，运行时代码只能引用 `@cooper/core` 的纯 `import type`（会被擦除）或 browser-safe 子路径（`@cooper/core/model-selection`、`@cooper/host/commands`），不得从 `@cooper/core` 根 barrel 导入常量值；`npm run build --workspace @cooper/desktop` 会在把 Node 模块打进渲染器包时直接报错。
 
 ## CLI 启动与请求流程
 
@@ -31,7 +31,7 @@ Cooper 使用 npm workspaces。
 
 [Electron 主进程](../apps/desktop/src/main.ts)打开本地页面和原生目录选择器，会话、Provider、工具权限及审批复查由[主进程运行时](../apps/desktop/src/runtime.ts)管理。`sandbox` 与 `contextIsolation` 都启用，[预加载脚本](../apps/desktop/src/preload.ts)暴露固定的 IPC 操作。发送给渲染器的数据包括可见对话、工具结果、审批内容与状态。Provider 配置、协议续传数据和审批回调保留在主进程中。
 
-选中的目录作为配置装配、工具和会话的工作区根路径。同一安装渠道的 Desktop 与 CLI 读取相同的配置和 JSONL 会话。Desktop 的审批界面提供本次允许、本会话允许和拒绝。会话授权只保存在内存中，新建或恢复对话时清空。Desktop 支持在空闲时切换 `plan`、`ask`、`acceptEdits` 和 `auto`；`auto` 由独立 reviewer 审核，所有平台都可用。 [内部安装渠道](cli.md#windows-内部构建)
+选中的目录作为配置装配、工具和会话的工作区根路径。同一安装渠道的 Desktop 与 CLI 读取相同的配置和 JSONL 会话。Desktop 的审批界面提供本次允许、本会话允许和拒绝。会话授权只保存在内存中，新建或恢复对话时清空。Desktop 支持在空闲时切换 `plan`、`ask`、`acceptEdits` 和 `auto`；`auto` 由独立 reviewer 审核，所有平台都可用。模式通知与 `modelSelection` 经会话写入器落盘并按原顺序恢复；模式取值本身不从会话文件恢复，同一窗口内切换会话、`/clear` 和新对话保持窗口当前模式，窗口首次建对话取 `config.defaultMode ?? "ask"`。恢复或切档/改模型超预算时主进程弹原生确认框，确认后压缩并写入 `model-switch` checkpoint 才提交，取消则原对话与模型不变；切档可用输入框旁下拉或 `/sera`、`/cher`、`/thr`。审批面板对 `previewChanged` 重新询问给出提示，“本会话允许”需二次确认且仅在契约允许时显示，顶部可查看与清空内存会话授权；权限规则加载产生的 warnings 显示在输入框上方警示区并进入 `/status`。实时压缩会作为事件推给界面，历史中的摘要/截断占位显示为可折叠提示而非用户消息。运行中输入框可预写下一条草稿（不会自动发送，也不会在回合结束被覆盖）。 [内部安装渠道](cli.md#windows-内部构建)
 
 ## 事件契约
 
@@ -70,4 +70,4 @@ npm run typecheck
 npm test
 ```
 
-测试位于 [Core](../packages/core/test) 与 [CLI](../apps/cli/test)。[构建脚本](../scripts/build.mjs)把 CLI 打包到 `apps/cli/dist/cooper.mjs`，npm 包通过该文件提供 `cooper` 命令。
+测试位于 [Core](../packages/core/test)、[CLI](../apps/cli/test) 与 [Desktop](../apps/desktop/test)。[构建脚本](../scripts/build.mjs)把 CLI 打包到 `apps/cli/dist/cooper.mjs`，npm 包通过该文件提供 `cooper` 命令。

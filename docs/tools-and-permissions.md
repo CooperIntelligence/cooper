@@ -292,6 +292,7 @@ git 不是普通 shell 命令，而是独立工具（`packages/core/src/tools/gi
 - 读取点：[`files.ts`](../packages/core/src/permission/files.ts) 在启动、`/reload`、headless 启动前和 Desktop 每轮开始前读取 local 层。
 - 原问题：local 文件位于工作区内；一个克隆下来的仓库只要带着这个文件，就能把自己不提交到项目层的 `allow` 规则塞进用户进程；因为 local 排在 user 之后，还能覆盖用户的 `deny`。`.gitignore` 只能避免本机误提交，不能阻止恶意仓库跟踪该文件。
 - 约束：用户层 `~/.cooper/config.json` 必须保留放行能力；项目层已经只能 `ask`/`deny`；local 层原本是为了“本机手写、不提交”的规则，但当前没有 workspace-trust 机制来证明“这个文件是本机用户写的”。
+- 告警展示：CLI 启动、`/reload` 和启动恢复时把规则 warnings 作为提示显示；Desktop 在每轮 `loadPermissionRules` 后更新输入框上方的权限告警区并随状态和 `/status` 提供查询。Desktop 审批面板显示当前会话 grant 数量，支持查看精确资源键并一键清空（内存即时生效）；“本会话允许”需经二次确认页。
 - 决定（A）：local 层降为只能 `ask`/`deny`，和项目层一样；`allow` 在加载时丢弃并告警。放行只能来自用户层。实现位于 [`config.ts`](../packages/core/src/permission/config.ts) 的 `parseRuleList()`。
 - 理由：克隆仓库不能靠工作区文件给自己放行；规则顺序保持单调收紧，local 的旧 `allow` 也不能再覆盖用户层 `deny`。代价是 local 不能再做“本工作区免问”，需要免问就写用户配置。
 - 考虑过但未采用：workspace trust（需要持久信任状态和 UI/CLI 交互；对当前“不用工作区配置”的使用方式收益有限）、删除 local 层（会失去按工作区 `ask`/`deny` 的能力）。

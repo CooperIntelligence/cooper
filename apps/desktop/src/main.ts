@@ -2,7 +2,7 @@ import path from "node:path";
 import { mkdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type IpcMainInvokeEvent } from "electron";
-import { cooperBuildChannel } from "@cooper/core";
+import { cooperBuildChannel, type ModelTier } from "@cooper/core";
 import { probeEndpoint, userConfigFile } from "@cooper/host";
 import { DesktopConnection } from "./connection.js";
 import { DraftStore } from "./drafts.js";
@@ -58,8 +58,24 @@ function openWindow(): void {
   const drafts = new DraftStore(path.join(app.getPath("userData"), "drafts"), (key, error) => {
     emit({ type: "draft-error", key, message: `Could not save draft: ${String(error)}` });
   });
-  const runtime = new DesktopRuntime(emit, drafts);
+  const runtime = new DesktopRuntime(emit, drafts, undefined, undefined, async ({ message }) => {
+    const { response } = await dialog.showMessageBox(window, {
+      type: "question",
+      title: "Compact conversation history?",
+      message: "The conversation exceeds the selected model's input budget.",
+      detail: `${message}\n\nCooper can compact earlier history into a summary and continue. Older records remain in the session log.`,
+      buttons: ["Compact and continue", "Cancel"],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    });
+    return response === 0;
+  });
   const connection = new DesktopConnection();
+  const currentTierParam = (): ModelTier | null | undefined => {
+    const value = runtime.getState()?.modelTier;
+    return value === undefined ? undefined : value === "base" ? null : value as ModelTier;
+  };
 
   function handle(channel: string, handler: (...args: unknown[]) => unknown): void {
     ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
@@ -74,14 +90,14 @@ function openWindow(): void {
   }
 
   handle("cooper:state", () => runtime.getState());
-  handle("cooper:config", () => connection.read());
+  handle("cooper:config", () => connection.read(currentTierParam()));
   handle("cooper:config-test", (revision, input) => {
     const { config } = connection.prepare(revision, input);
     return probeEndpoint(config.protocol, config.baseURL, config.apiKey);
   });
   handle("cooper:config-save", (revision, input) => {
-    const { config, document, values } = connection.prepare(revision, input);
-    return runtime.saveConnection(config, document, values);
+    const { config, document, values, tier } = connection.prepare(revision, input);
+    return runtime.saveConnection(config, document, values, tier);
   });
   handle("cooper:config-folder", async () => {
     const error = await shell.openPath(path.dirname(userConfigFile()));
@@ -111,6 +127,11 @@ function openWindow(): void {
     if (mode !== "ask" && mode !== "plan" && mode !== "auto" && mode !== "acceptEdits") throw new Error("Unsupported permission mode.");
     return runtime.setMode(mode);
   });
+  handle("cooper:tier", (tier) => {
+    if (typeof tier !== "string") throw new Error("Unsupported model tier.");
+    return runtime.setModelTier(tier);
+  });
+  handle("cooper:grants-clear", () => runtime.clearGrants());
   handle("cooper:draft", (key, text) => {
     if (typeof key !== "string" || typeof text !== "string") throw new Error("Invalid draft.");
     runtime.saveDraft(key, text);

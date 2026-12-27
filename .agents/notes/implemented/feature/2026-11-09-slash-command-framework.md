@@ -55,7 +55,7 @@ Claude Code 中 `/clear`、`/new`、`/reset` 是同一命令的别名，语义�
 
 ### Desktop 的入口和草稿
 
-Desktop 的命令是现有图形操作的键盘入口。切换会话沿用侧栏的模式恢复规则，读取已保存的 `plan` 或 `ask`，忽略已保存的 `auto`。同一个会话通过鼠标或命令打开时拥有相同的权限。TUI 继续按进程持有模式。
+Desktop 的命令是现有图形操作的键盘入口。切换会话（鼠标侧栏或 `/resume`）、`/clear` 与新对话保持窗口当前权限模式（不从会话历史恢复模式；窗口首次启动取 `config.defaultMode ?? "ask"`），与 TUI 保持进程模式一致。同一个会话通过鼠标或命令打开时拥有相同的权限。Desktop 还接入了 `/sera`、`/cher`、`/thr` 档位切换命令，与输入框旁的档位下拉共用 `setModelTier`。
 
 主进程在聊天提交的持久化流程之前识别本地命令。命令成功后清除来源会话中与提交文本匹配的草稿，失败时保留输入。这样切换会话可以保留目标草稿，命令也不会产生聊天提交回执。 [Desktop 草稿与提交决策](../../proposed/feature/2026-11-18-desktop-draft-and-submit-idempotency.md)
 

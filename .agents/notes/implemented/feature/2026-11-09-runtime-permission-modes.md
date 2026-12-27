@@ -66,8 +66,17 @@ runtime notice 传达；执行边界由 [Permission Action Model](../architectur
 
 ### Session 与恢复
 
-- 模式不落盘：会话文件只保留对话、工具结果与 runtime notice；旧 `policy` 记录
+- 模式取值不落盘：会话文件只保留对话、工具结果与 runtime notice；旧 `policy` 记录
   在加载时忽略。恢复时的模式来自新的启动解析，不来自历史文件。
+- Desktop 与 CLI 一样持久化 runtime notice 本身：待写入的通知按追加顺序暂存在
+  会话状态中，在打开会话写入器后、追加新用户或恢复指令消息之前经
+  `SessionWriter.appendMessage` 落盘，再从持久化结果重建非 system 上下文。已落盘
+  通知的位置因此保持不变，连续轮次保持严格前缀；只有尚未落盘的新通知会在下次
+  写入前追加。
+- Desktop 同一窗口内切换会话、`/resume`、`/clear` 与新对话保持窗口当前 mode（与
+  TUI `/resume` 保持进程模式同理，不从会话历史恢复 mode）；只有窗口首次建立对话
+  时取 `config.defaultMode ?? "ask"`。若窗口 mode 与目标会话最新落盘通知不同，
+  新通知进入待写队列，在下次发送/继续前写入目标会话。
 - **不持久化 session grant。** “本会话允许”只存在内存，恢复后清零。
 - 启动顺序是 `--mode` > 配置默认值 > `ask`；`auto` 只能显式选择，恢复会话
   从不恢复 `auto`。授权来源见 [Per-Process Auto Authorization](2026-11-11-per-process-auto-authorization.md)。
@@ -109,6 +118,9 @@ runtime notice 传达；执行边界由 [Permission Action Model](../architectur
 - `apps/cli/test/headless.test.ts` 断言 headless 请求中系统提示模式无关、模式
   notice 追加在用户消息之前，并验证 notice 持久化。
 - `apps/cli/test/session-view.test.ts` 断言 resume 视图隐藏 runtime notice。
+- [`runtime.test.ts`](../../../../apps/desktop/test/runtime.test.ts) 断言 Desktop 的
+  notice 落盘顺序、多次切换的追加顺序、`continueTurn` 落盘时机、相邻两轮请求的
+  前缀相等与 v1/v3 写入器复用语义。
 
 ## Deferred
 

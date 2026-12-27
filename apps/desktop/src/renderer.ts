@@ -2,7 +2,8 @@ import type { ApprovalOutcome } from "@cooper/core";
 import { isSlashInput } from "@cooper/host/commands";
 import { bindCommandMenu } from "./command-menu.js";
 import { DESKTOP_COMMANDS } from "./commands.js";
-import type { ActiveTool, ChatMessage, DesktopApi, DesktopCommandResult, DesktopDraft, DesktopEvent, DesktopMode, DesktopState, RunDisplay, ToolDisplay } from "./ipc.js";
+import { formatErrorMessage } from "./errors.js";
+import type { ActiveTool, ApprovalEvent, ChatMessage, DesktopApi, DesktopCommandResult, DesktopDraft, DesktopEvent, DesktopMode, DesktopState, RunDisplay, ToolDisplay } from "./ipc.js";
 import { renderMarkdown } from "./markdown.js";
 import { bindModelSetup } from "./model-setup.js";
 
@@ -24,6 +25,10 @@ const newWorkspace = element<HTMLButtonElement>("new-workspace");
 const titlebar = element("window-titlebar");
 const sidebar = element("sidebar");
 const toggleSidebar = element<HTMLButtonElement>("toggle-sidebar");
+const toggleSidebarTop = element<HTMLButtonElement>("toggle-sidebar-top");
+const grantsButton = element<HTMLButtonElement>("session-grants");
+const clearGrantsButton = element<HTMLButtonElement>("clear-grants");
+const refreshRunButton = element<HTMLButtonElement>("refresh-run");
 const newButton = element<HTMLButtonElement>("new-chat");
 const sendButton = element<HTMLButtonElement>("send");
 const stopButton = element<HTMLButtonElement>("stop");
@@ -47,6 +52,14 @@ const conversation = element("conversation");
 const approval = element("approval");
 const activity = element("activity");
 const errorBox = element("error");
+const warningsBox = element("warnings");
+const approvalChanged = element("approval-changed");
+const approvalActions = element("approval-actions");
+const allowSessionNote = element("session-grant-note");
+const sessionConfirm = element("session-confirm");
+const cancelSessionGrant = element<HTMLButtonElement>("cancel-session-grant");
+const confirmSessionGrant = element<HTMLButtonElement>("confirm-session-grant");
+const modelTier = element<HTMLSelectElement>("model-tier");
 const runStatus = element("run-status");
 const runDetail = element("run-detail");
 const continueButton = element<HTMLButtonElement>("continue-turn");
@@ -79,6 +92,14 @@ let reattached = false;
 let running = false;
 let displayedRun: RunDisplay | undefined;
 let retryStatus = "";
+let currentApproval: ApprovalEvent | undefined;
+let confirmingSessionGrant = false;
+let permissionWarnings: string[] = [];
+let sessionGrants: string[] = [];
+let grantsDialogOpen = false;
+let promptEditSerial = 0;
+let submitPromptSerial: number | undefined;
+let tierOptionsKey = "";
 
 const commandMenu = bindCommandMenu(prompt, element("command-menu"), availableCommands, saveCurrentDraft);
 
@@ -95,7 +116,7 @@ function isFollowing(): boolean {
 }
 
 function showError(error: unknown): void {
-  errorBox.textContent = error instanceof Error ? error.message : String(error);
+  errorBox.textContent = formatErrorMessage(error);
   errorBox.hidden = false;
 }
 
@@ -116,8 +137,12 @@ function updateControls(): void {
   newButton.disabled = working || state === null;
   for (const button of sessions.querySelectorAll("button")) button.disabled = working;
   mode.disabled = working || isReadOnly() || state === null;
-  prompt.disabled = working || state === null;
+  modelTier.disabled = working || state === null || modelTier.options.length === 0;
+  prompt.disabled = state === null;
   prompt.readOnly = state?.draft.pending ?? false;
+  prompt.placeholder = isReadOnly()
+    ? "Conversation is read-only. Local slash commands like /new or /resume still work."
+    : "Ask Cooper about your workspace";
   updateSendButton();
   pendingDraft.hidden = !prompt.readOnly;
   keepEditingButton.disabled = working;
@@ -138,19 +163,21 @@ function updateControls(): void {
   runStatus.hidden = !displayedRun || displayedRun.status === "running" || (displayedRun.status === "completed" && !recoverable);
   continueButton.hidden = !recoverable;
   continueButton.disabled = working;
+  refreshRunButton.hidden = displayedRun?.status !== "in-use" && displayedRun?.status !== "read-only";
+  refreshRunButton.disabled = working;
   if (displayedRun) {
-    const { status, reason, stopRequested, needsReview, reviewed } = displayedRun;
+    const { status, reason, error, stopRequested, needsReview, reviewed } = displayedRun;
     runDetail.textContent = reviewed ? "Recovery check finished. Confirm the findings before continuing." :
       needsReview && recoverable ? "Some tool outcomes could not be verified. Run a read-only check before continuing." :
       status === "interrupted" && stopRequested ?
         (stopRequested === "user-stop" ? "User requested a stop. The run did not record an end." : "Cooper began shutting down. The run did not record an end.") :
       status === "interrupted" ? "Interrupted. End reason unknown." :
-      status === "in-use" ? "Another Cooper window is using this conversation. Reopen it to refresh." :
-      status === "read-only" ? "The conversation lock is unavailable. This conversation can be viewed only." :
+      status === "in-use" ? "Another Cooper process is using this conversation. Refresh after it finishes to load new messages." :
+      status === "read-only" ? "The conversation lock is unavailable. View messages here or use a local command like /new." :
       status === "stopped" ? (reason === "host-shutdown" ? "Stopped when Cooper closed." : "Stopped by the user.") :
       status === "pending" ? "Message saved. The run has not started." :
       status === "limit-reached" ? "The agent reached its turn limit." :
-      status === "failed" ? "Run failed." : stopping ? "Stopping…" : "";
+      status === "failed" ? (error ? `Run failed: ${error}` : reason ? `Run failed (${reason}).` : "Run failed.") : stopping ? "Stopping…" : "";
     continueButton.textContent = reviewed ? "Confirm and continue" : needsReview ? "Review interrupted tools" : "Continue";
   }
 }
@@ -166,20 +193,21 @@ function saveCurrentDraft(): void {
   if (draft && !draft.pending) void api.saveDraft(draft.key, prompt.value).catch(showError);
 }
 
-function addMessage({ role, text }: ChatMessage): HTMLElement {
+function addMessage({ role, text }: ChatMessage, scroll = true): HTMLElement {
   const row = document.createElement("div");
   row.className = "message " + role;
   if (role === "assistant") row.innerHTML = renderMarkdown(text);
   else row.textContent = text;
   messages.append(row);
   element("empty").hidden = true;
-  scrollToEnd();
+  if (scroll) scrollToEnd();
   return row;
 }
 
 function appendAnswer(delta: string): void {
   if (!delta) return;
-  const answer = liveAnswer ??= { row: addMessage({ role: "assistant", text: "" }), text: "" };
+  const follow = isFollowing();
+  const answer = liveAnswer ??= { row: addMessage({ role: "assistant", text: "" }, follow), text: "" };
   answer.text += delta;
   answer.timer ??= setTimeout(() => {
     answer.timer = undefined;
@@ -193,7 +221,7 @@ function finishAnswer(text?: string): void {
   const answer = liveAnswer;
   liveAnswer = undefined;
   if (!answer) {
-    if (text) addMessage({ role: "assistant", text });
+    if (text) addMessage({ role: "assistant", text }, isFollowing());
     return;
   }
   clearTimeout(answer.timer);
@@ -204,6 +232,33 @@ function finishAnswer(text?: string): void {
   if (follow) scrollToEnd();
 }
 
+function discardLiveStream(): void {
+  if (liveAnswer) {
+    clearTimeout(liveAnswer.timer);
+    liveAnswer.row.remove();
+    liveAnswer = undefined;
+  }
+  liveReasoning?.parentElement?.closest("details")?.remove();
+  liveReasoning = undefined;
+}
+
+function addContextNote(summary: string, text?: string, scroll = true): void {
+  const follow = isFollowing();
+  const details = document.createElement("details");
+  details.className = "context-note";
+  const label = document.createElement("summary");
+  label.textContent = summary;
+  details.append(label);
+  if (text) {
+    const body = document.createElement("pre");
+    body.textContent = text;
+    details.append(body);
+  }
+  messages.append(details);
+  element("empty").hidden = true;
+  if (scroll && follow) scrollToEnd();
+}
+
 type ToolCard = {
   details: HTMLDetailsElement;
   status: HTMLSpanElement;
@@ -211,7 +266,7 @@ type ToolCard = {
   content: HTMLPreElement;
 };
 
-function addToolCard(label: string): ToolCard {
+function addToolCard(label: string, scroll = true): ToolCard {
   const details = document.createElement("details");
   details.className = "tool";
   const summary = document.createElement("summary");
@@ -231,7 +286,7 @@ function addToolCard(label: string): ToolCard {
   details.append(summary, content);
   messages.append(details);
   element("empty").hidden = true;
-  scrollToEnd();
+  if (scroll) scrollToEnd();
   return { details, status, duration, content };
 }
 
@@ -240,7 +295,8 @@ function formatDuration(ms: number): string {
   return seconds >= 60 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${seconds}s`;
 }
 
-function addTool(result: ToolDisplay, card = addToolCard(result.summary)): void {
+function addTool(result: ToolDisplay, card?: ToolCard, scroll = true): void {
+  card ??= addToolCard(result.summary, scroll && isFollowing());
   const statuses = { denied: "Denied", stopped: "Stopped", interrupted: "Result unknown", "not-started": "Not run" };
   card.details.classList.remove("executing");
   card.details.classList.toggle("failure", result.isError);
@@ -262,7 +318,7 @@ function clearActiveTool(): ToolCard | undefined {
 function showActiveTool(tool: ActiveTool): void {
   if (liveTool?.callId === tool.callId) return;
   clearActiveTool();
-  const card = addToolCard(tool.summary);
+  const card = addToolCard(tool.summary, isFollowing());
   card.details.classList.add("executing");
   card.status.textContent = "Running";
   card.content.hidden = true;
@@ -313,6 +369,20 @@ function displayState(next: DesktopState, resetConversation: boolean): void {
   model.title = next.model;
   askMode.textContent = "Ask · Host shell";
   mode.value = next.mode;
+  const nextTierOptionsKey = JSON.stringify(next.modelTierOptions);
+  if (nextTierOptionsKey !== tierOptionsKey) {
+    tierOptionsKey = nextTierOptionsKey;
+    modelTier.replaceChildren(...next.modelTierOptions.map(({ value, label }) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      return option;
+    }));
+  }
+  modelTier.hidden = next.modelTierOptions.length === 0;
+  modelTier.value = next.modelTier;
+  displaySessionGrants(next.sessionGrants);
+  displayWarnings(next.permissionWarnings);
   const active = next.sessions.find(({ id }) => id === next.sessionId);
   const title = element("conversation-title");
   title.textContent = active?.title ?? "New conversation";
@@ -334,8 +404,9 @@ function displayState(next: DesktopState, resetConversation: boolean): void {
     liveReasoning = undefined;
     clearActiveTool();
     for (const message of next.messages) {
-      if (message.role === "tool") addTool(message);
-      else addMessage(message);
+      if (message.role === "context-note") addContextNote(message.summary, message.text, false);
+      else if (message.role === "tool") addTool(message, undefined, false);
+      else addMessage(message, false);
     }
     const empty = element("empty");
     empty.hidden = next.messages.length > 0 || next.activeTool !== undefined;
@@ -348,6 +419,8 @@ function displayState(next: DesktopState, resetConversation: boolean): void {
 async function transition(operation: () => Promise<DesktopState | null>, resetConversation = true): Promise<void> {
   if (working) return;
   const focusPrompt = running;
+  const serialAtStart = promptEditSerial;
+  let failed = false;
   working = true;
   errorBox.hidden = true;
   updateControls();
@@ -355,17 +428,28 @@ async function transition(operation: () => Promise<DesktopState | null>, resetCo
     const next = await operation();
     if (next) {
       displayState(next, resetConversation);
-      if (focusPrompt) displayDraft(next.draft);
+      if (focusPrompt) {
+        if (promptEditSerial === serialAtStart) displayDraft(next.draft);
+        else saveCurrentDraft();
+      }
+    } else if (state) {
+      mode.value = state.mode;
+      modelTier.value = state.modelTier;
     }
   } catch (error) {
+    failed = true;
     showError(error);
-    if (state) mode.value = state.mode;
+    if (state) {
+      mode.value = state.mode;
+      modelTier.value = state.modelTier;
+    }
   } finally {
     working = false;
     running = false;
     retryStatus = "";
     preparingTool = false;
-    finishAnswer();
+    if (failed) discardLiveStream();
+    else finishAnswer();
     showInterruptedTool();
     liveReasoning = undefined;
     updateControls();
@@ -399,7 +483,9 @@ function receive(event: DesktopEvent): void {
       const active = existing ?? { id: event.sessionId, title: event.message.text.replace(/\s+/g, " ").slice(0, 72) };
       const sessions = [active, ...state.sessions.filter(({ id }) => id !== active.id)];
       displayState({ ...state, sessionId: event.sessionId, sessions, draft: event.draft }, false);
-      displayDraft(event.draft);
+      if (submitPromptSerial === undefined || promptEditSerial === submitPromptSerial) displayDraft(event.draft);
+      else saveCurrentDraft();
+      submitPromptSerial = undefined;
       addMessage(event.message);
       break;
     }
@@ -422,6 +508,13 @@ function receive(event: DesktopEvent): void {
       finishAnswer(event.text);
       liveReasoning = undefined;
       break;
+    case "context-compacted": {
+      const label = event.action === "summarize" ? "Context summarized" :
+        event.action === "truncate" ? "Context truncated" : "Older tool outputs pruned";
+      addContextNote(`${label} · ${event.before} → ${event.after} est. tokens`,
+        "Older history was compacted in the model context. This view keeps the full visible transcript.");
+      break;
+    }
     case "tool-start":
       preparingTool = false;
       showActiveTool(event);
@@ -436,34 +529,57 @@ function receive(event: DesktopEvent): void {
       break;
     case "approval":
       preparingTool = false;
+      currentApproval = event;
+      confirmingSessionGrant = false;
       pendingApproval = event.id;
       element("approval-title").textContent = event.title;
       element("approval-preview").textContent = event.preview;
+      approvalChanged.hidden = !event.previewChanged;
+      approvalChanged.textContent = event.previewChanged
+        ? "Target changed since the previous preview. Review the updated diff or command before approving."
+        : "";
       approval.hidden = false;
-      allowButton.disabled = false;
-      allowSessionButton.disabled = false;
-      denyButton.disabled = false;
-      denyButton.focus({ preventScroll: true });
+      sessionConfirm.hidden = true;
+      approvalActions.hidden = false;
+      allowSessionButton.hidden = event.allowSessionGrant !== true;
+      allowSessionNote.hidden = event.allowSessionGrant !== true;
+      setApprovalButtonsDisabled(false);
+      approval.focus({ preventScroll: true });
       break;
     case "approval-closed":
       if (pendingApproval === event.id) {
         pendingApproval = undefined;
+        currentApproval = undefined;
+        confirmingSessionGrant = false;
         approval.hidden = true;
         preparingTool = Boolean(event.preparing);
       }
+      break;
+    case "session-grants":
+      displaySessionGrants(event.grants);
+      break;
+    case "permission-warnings":
+      displayWarnings(event.warnings);
       break;
   }
   updateControls();
 }
 
+function setApprovalButtonsDisabled(disabled: boolean): void {
+  allowButton.disabled = disabled;
+  allowSessionButton.disabled = disabled;
+  denyButton.disabled = disabled;
+  confirmSessionGrant.disabled = disabled;
+  cancelSessionGrant.disabled = disabled;
+}
+
 async function approve(outcome: ApprovalOutcome): Promise<void> {
   if (!pendingApproval) return;
-  allowButton.disabled = true;
-  allowSessionButton.disabled = true;
-  denyButton.disabled = true;
+  setApprovalButtonsDisabled(true);
   try {
     await api.approve(pendingApproval, outcome);
   } catch (error) {
+    setApprovalButtonsDisabled(false);
     showError(error);
   }
 }
@@ -481,10 +597,12 @@ function focusNewPrompt(): void {
 
 function setSidebarHidden(hidden: boolean): void {
   sidebar.hidden = hidden;
-  toggleSidebar.setAttribute("aria-expanded", String(!hidden));
+  for (const button of [toggleSidebar, toggleSidebarTop]) {
+    button.setAttribute("aria-expanded", String(!hidden));
+  }
 }
 
-function showCommandOutput(title: string, rows: readonly (readonly [string, string])[]): void {
+function renderCommandOutput(title: string, rows: readonly (readonly [string, string])[]): void {
   element("command-title").textContent = title;
   element("command-details").replaceChildren(...rows.flatMap(([label, value]) => {
     const term = document.createElement("dt");
@@ -493,7 +611,47 @@ function showCommandOutput(title: string, rows: readonly (readonly [string, stri
     description.textContent = value;
     return [term, description];
   }));
-  commandOutput.showModal();
+}
+
+function showCommandOutput(title: string, rows: readonly (readonly [string, string])[]): void {
+  grantsDialogOpen = false;
+  clearGrantsButton.hidden = true;
+  renderCommandOutput(title, rows);
+  if (!commandOutput.open) commandOutput.showModal();
+}
+
+function renderGrantsRows(): void {
+  const rows: [string, string][] = sessionGrants.length === 0 ? [["Session grants", "None active"]] :
+    sessionGrants.map((key) => {
+      const separator = key.indexOf(":");
+      return separator < 0 ? [key, ""] : [key.slice(0, separator), key.slice(separator + 1)];
+    });
+  renderCommandOutput("Session permissions (memory only)", rows);
+  clearGrantsButton.hidden = sessionGrants.length === 0;
+}
+
+function presentGrantsDialog(): void {
+  grantsDialogOpen = true;
+  renderGrantsRows();
+  if (!commandOutput.open) commandOutput.showModal();
+}
+
+function displaySessionGrants(grants: readonly string[]): void {
+  sessionGrants = [...grants];
+  grantsButton.hidden = sessionGrants.length === 0;
+  grantsButton.textContent = `Grants · ${sessionGrants.length}`;
+  grantsButton.title = sessionGrants.length ? `Active session grants (in memory only):\n${sessionGrants.join("\n")}` : "";
+  if (grantsDialogOpen) renderGrantsRows();
+}
+
+function displayWarnings(warnings: readonly string[]): void {
+  permissionWarnings = [...warnings];
+  warningsBox.replaceChildren(...permissionWarnings.map((warning) => {
+    const row = document.createElement("p");
+    row.textContent = `Permission rule: ${warning}`;
+    return row;
+  }));
+  warningsBox.hidden = permissionWarnings.length === 0;
 }
 
 function presentCommand({ view, state }: DesktopCommandResult): void {
@@ -506,7 +664,10 @@ function presentCommand({ view, state }: DesktopCommandResult): void {
         ["Workspace", state.root],
         ["Conversation ID", state.sessionId ?? "New conversation"],
         ["Model", state.model],
+        ["Model tier", state.modelTier === "base" ? "base model" : state.modelTier],
         ["Approval mode", state.mode],
+        ["Session grants", state.sessionGrants.length ? `${state.sessionGrants.length} active (memory only)` : "none"],
+        ...(state.permissionWarnings.length > 0 ? [["Permission warnings", state.permissionWarnings.join("\n")] as [string, string]] : []),
       ]);
       break;
     case "sessions":
@@ -521,19 +682,54 @@ function presentCommand({ view, state }: DesktopCommandResult): void {
 }
 
 element("close-command-output").addEventListener("click", () => commandOutput.close());
+commandOutput.addEventListener("close", () => {
+  grantsDialogOpen = false;
+  clearGrantsButton.hidden = true;
+});
+grantsButton.addEventListener("click", presentGrantsDialog);
+clearGrantsButton.addEventListener("click", () => {
+  void api.clearGrants().then((next) => {
+    if (state) displayState(next, false);
+    else displaySessionGrants(next.sessionGrants);
+  }).catch(showError);
+});
+refreshRunButton.addEventListener("click", () => {
+  const id = displayedRun?.sessionId;
+  if (id) void transition(() => api.restoreSession(id), true);
+});
 for (const button of [openButton, newWorkspace]) {
   button.addEventListener("click", () => { void transition(() => api.openWorkspace()).then(focusNewPrompt); });
 }
 newButton.addEventListener("click", () => { void transition(() => api.newChat()).then(focusNewPrompt); });
 mode.addEventListener("change", () => { void transition(() => api.setMode(mode.value as DesktopMode), false); });
+modelTier.addEventListener("change", () => { void transition(() => api.setModelTier(modelTier.value), false); });
 allowButton.addEventListener("click", () => { void approve("allow"); });
-allowSessionButton.addEventListener("click", () => { void approve("allow-session"); });
+allowSessionButton.addEventListener("click", () => {
+  if (!pendingApproval || currentApproval?.allowSessionGrant !== true) return;
+  confirmingSessionGrant = true;
+  approvalActions.hidden = true;
+  allowSessionNote.hidden = true;
+  sessionConfirm.hidden = false;
+  confirmSessionGrant.focus({ preventScroll: true });
+});
+function leaveSessionConfirm(): void {
+  confirmingSessionGrant = false;
+  sessionConfirm.hidden = true;
+  approvalActions.hidden = false;
+  allowSessionNote.hidden = currentApproval?.allowSessionGrant !== true;
+}
+cancelSessionGrant.addEventListener("click", () => {
+  leaveSessionConfirm();
+  allowSessionButton.focus({ preventScroll: true });
+});
+confirmSessionGrant.addEventListener("click", () => { void approve("allow-session"); });
 denyButton.addEventListener("click", () => { void approve("deny"); });
+function stopCurrentRun(): void {
+  const runId = displayedRun?.status === "running" ? displayedRun.runId : undefined;
+  void api.stop(runId).catch(showError);
+}
 for (const button of [stopButton, approvalStopButton]) {
-  button.addEventListener("click", () => {
-    const runId = displayedRun?.status === "running" ? displayedRun.runId : undefined;
-    void api.stop(runId).catch(showError);
-  });
+  button.addEventListener("click", stopCurrentRun);
 }
 continueButton.addEventListener("click", () => {
   const run = displayedRun;
@@ -548,13 +744,17 @@ keepEditingButton.addEventListener("click", () => {
     if (!prompt.disabled && !prompt.readOnly) prompt.focus();
   });
 });
-prompt.addEventListener("input", saveCurrentDraft);
+prompt.addEventListener("input", () => {
+  promptEditSerial += 1;
+  saveCurrentDraft();
+});
 composer.addEventListener("submit", (event) => {
   event.preventDefault();
   const text = prompt.value;
   const key = state?.draft.key;
   if (!key || sendButton.disabled) return;
   const slash = isSlashInput(text);
+  submitPromptSerial = slash ? undefined : promptEditSerial;
   running = !slash;
   commandMenu.dismiss();
   let command: DesktopCommandResult | undefined;
@@ -571,10 +771,14 @@ composer.addEventListener("submit", (event) => {
     command = result;
     return null;
   }, false).then(() => {
+    submitPromptSerial = undefined;
     if (!slash) return;
     if (!prompt.disabled && !prompt.readOnly) prompt.focus({ preventScroll: true });
     if (command) presentCommand(command);
-  }).catch(showError);
+  }).catch((error) => {
+    submitPromptSerial = undefined;
+    showError(error);
+  });
 });
 prompt.addEventListener("keydown", (event) => {
   // Some IMEs report 229 for the key that commits the candidate.
@@ -596,11 +800,29 @@ prompt.addEventListener("keydown", (event) => {
   }
 });
 
+window.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+  if (document.querySelector("dialog[open]")) return;
+  if (pendingApproval) {
+    event.preventDefault();
+    if (confirmingSessionGrant) leaveSessionConfirm();
+    else void approve("deny");
+    return;
+  }
+  if (running && displayedRun?.status !== "stopping") {
+    event.preventDefault();
+    stopCurrentRun();
+  }
+});
+
 const unsubscribe = api.subscribe(receive);
 window.addEventListener("beforeunload", unsubscribe, { once: true });
+for (const button of [toggleSidebar, toggleSidebarTop]) {
+  button.addEventListener("click", () => setSidebarHidden(!sidebar.hidden));
+}
+if (!api.windowsTitlebar) toggleSidebarTop.hidden = false;
 if (api.windowsTitlebar) {
   titlebar.hidden = false;
-  toggleSidebar.addEventListener("click", () => setSidebarHidden(!sidebar.hidden));
   for (const button of titlebar.querySelectorAll<HTMLButtonElement>("button[data-menu]")) {
     button.addEventListener("mousedown", (event) => {
       // Native Edit commands should still target the focused editor.

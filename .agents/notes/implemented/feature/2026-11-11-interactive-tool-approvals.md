@@ -20,7 +20,7 @@ Status: implemented
 
 ### 明确授权范围和生效时机
 
-审批面板使用数字菜单与上下选择：单次允许、本会话允许（需要二次确认）、拒绝；`Enter` 确认当前选择，`Esc` 返回上一级或拒绝。选项以数字键选择，避免单键快捷键在输入法和终端下的冲突。TUI 根级常驻的 `usePaste` 接管 bracketed paste，审批面板不注册粘贴目标，因此 bracketed 粘贴的单个数字也不会触发快捷键（见 [TUI prompt input editing and paste](../bug-fix/2026-12-24-tui-prompt-input-editing-and-paste.md)）。
+审批面板使用数字菜单与上下选择：单次允许、本会话允许（需要二次确认）、拒绝；`Enter` 确认当前选择，`Esc` 返回上一级或拒绝。Desktop 审批面板同样把“本会话允许”放在二次确认页之后（仅当请求 `allowSessionGrant` 为真时显示该选项），确认页说明授权精确范围、仅内存保存且切换会话清空；复核后目标变化再次询问时显示 `previewChanged` 变更提示。Desktop 弹出审批时焦点放在面板容器而非任何按钮上，避免连按 Enter/Space 误触；`Esc` 在二次确认页返回主按钮区、否则拒绝当前审批（不会终止整轮运行），主界面空闲运行时另有 `Esc` 停止本轮。Desktop 顶部显示当前会话授权数量按钮，可查看已授予的资源键并一键清空（清空在运行中也立即对后续工具调用生效），授权同步进入 `/status` 摘要。选项以数字键选择，避免单键快捷键在输入法和终端下的冲突。TUI 根级常驻的 `usePaste` 接管 bracketed paste，审批面板不注册粘贴目标，因此 bracketed 粘贴的单个数字也不会触发快捷键（见 [TUI prompt input editing and paste](../bug-fix/2026-12-24-tui-prompt-input-editing-and-paste.md)）。
 
 “本会话允许”只授权同一个精确动作资源键（`exec:命令`、`fs.write:路径`、`net:主机`、`mcp:server__tool`、`mcp.read:server`、`skill.read:ref`），不包含 cwd、MCP 参数或 URL 路径；键不同仍需重新批准。授权只存在进程内存中，在同一进程切换模式时保留，`/clear`、`/resume` 或进程退出后清空。`decide()` 执行权限规则，`plan` 和无交互的 `ask` 拒绝受管控工具。见 [Permission Action Model](../architecture/2026-11-26-permission-action-model.md) · [运行时权限模式](2026-11-09-runtime-permission-modes.md) · [配置重载](2026-11-12-reload-user-config.md)。
 
@@ -48,4 +48,4 @@ Status: implemented
 
 Windows ConPTY 和 Linux PTY 的 `80×24` 会话均验证了文件 diff 与长命令可以翻到末尾，批准后写入，拒绝后跳过执行，以及已完成回复只进入滚动历史一次。Linux PTY 另验证了缩放后继续翻页。Windows Terminal 图形前端已通过人工复核。
 
-自动化回归覆盖了文件预览失效、目录链接改指向后的重新确认，以及预览复核后目录再次改变时拒绝启动命令。
+自动化回归覆盖了文件预览失效、目录链接改指向后的重新确认，以及预览复核后目录再次改变时拒绝启动命令。[Desktop 运行时测试](../../../../apps/desktop/test/runtime.test.ts) 覆盖重新审批事件的 `previewChanged` 与 `allowSessionGrant` 标记、清空会话授权后相同动作重新询问。
