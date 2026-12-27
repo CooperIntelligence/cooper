@@ -226,7 +226,7 @@ it.each(hasSessionLocks() ? ([1, 2, 3] as const) : ([1] as const))("restores the
   expect(state.sessionId).toBeTruthy();
   expect(events.flatMap((event) => event.type === "tool-start" ? [event.callId] : [])).toEqual(["read", "edit"]);
   const toolRows = events.flatMap((event) => event.type === "tool"
-    ? [{ role: "tool", summary: event.summary, text: event.content, isError: event.isError, durationMs: event.durationMs }] : []);
+    ? [{ role: "tool", toolName: event.toolName, summary: event.summary, text: event.content, isError: event.isError, durationMs: event.durationMs }] : []);
   expect(toolRows).toHaveLength(2);
   const transcript = [
     { role: "user", text: "Update the file" },
@@ -238,7 +238,7 @@ it.each(hasSessionLocks() ? ([1, 2, 3] as const) : ([1] as const))("restores the
   await runtime.dispose();
   runtime = new DesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
   const reopened = await runtime.openWorkspace(root);
-  expect(reopened.sessions).toContainEqual({ id: state.sessionId, title: "Update the file" });
+  expect(reopened.sessions).toContainEqual({ id: state.sessionId, title: "Update the file", updatedAt: expect.any(String) });
   expect((await runtime.newChat(state.sessionId!))!.messages).toEqual(transcript);
   runtime.setMode("plan");
   // Switching conversations in one window keeps the window mode; it never
@@ -275,7 +275,7 @@ it("restores a legacy tool result without display metadata", async () => {
   expect(session.appendMessage({ role: "tool", toolCallId: "read", content: "Legacy output", isError: true })).toBeNull();
   expect((await runtime.newChat(session.id))!.messages).toEqual([
     { role: "user", text: "Show the file" },
-    { role: "tool", summary: "read", text: "Legacy output", isError: true },
+    { role: "tool", toolName: "read", summary: "read", text: "Legacy output", isError: true },
   ]);
 });
 
@@ -624,20 +624,28 @@ it("acknowledges the persisted user message even when the provider fails", async
   expect((await runtime.newChat(accepted!.sessionId))!.messages).toEqual([{ role: "user", text: "adopted once" }]);
 });
 
-it("streams display reasoning to the renderer without storing it in the session", async () => {
+it("persists completed display reasoning for transcript replay and restores it inline", async () => {
   reasoning = ["Inspect the environment.", " Check the tool versions."];
-  replies = [done];
+  replies = [read, done];
   const state = await runtime.send("Check the installation");
   expect(state.expandReasoning).toBe(false);
   expect(events.filter((event) => event.type === "reasoning")).toEqual([
     { type: "reasoning", delta: "Inspect the environment." },
     { type: "reasoning", delta: " Check the tool versions." },
   ]);
+  const fullReasoning = "Inspect the environment. Check the tool versions.";
   const saved = resumeSession({ cwd: root, home, id: state.sessionId! });
-  expect(await readFile(saved.file, "utf8")).not.toMatch(/Inspect the environment|Check the tool versions/);
-  expect((await runtime.newChat(state.sessionId!))!.messages.map(({ text }) => text)).toEqual([
-    "Check the installation", "Finished.",
-  ]);
+  expect(saved.messages.find((message) => message.role === "assistant")).toMatchObject({
+    content: "", displayReasoning: fullReasoning,
+  });
+  const reopened = (await runtime.newChat(state.sessionId!))!;
+  expect(reopened.messages.map((message) => message.role)).toEqual(["user", "reasoning", "tool", "assistant"]);
+  expect(reopened.messages[1]).toEqual({ role: "reasoning", text: fullReasoning });
+
+  await runtime.dispose();
+  runtime = new DesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
+  await runtime.openWorkspace(root);
+  expect(((await runtime.newChat(state.sessionId!))!).messages.some((message) => message.role === "reasoning")).toBe(true);
 });
 
 it("preserves an unconfirmed v1 submission after reopening and waits for explicit editing", async () => {
@@ -1038,6 +1046,16 @@ it("keeps the failure message on the run display until the next run", async () =
   await runtime.send("succeed after failure");
   expect(runtime.getState()?.run?.status).toBe("completed");
   expect(runtime.getState()?.run?.error).toBeUndefined();
+});
+
+it("hides header-only session stubs from the sidebar list", async () => {
+  const emptySession = SessionWriter.create({ cwd: root, home, model: "test-model", version: 3 });
+  emptySession.close();
+  replies = [done];
+  const real = await runtime.send("a real conversation");
+  const ids = runtime.getState()!.sessions.map(({ id }) => id);
+  expect(ids).toContain(real.sessionId);
+  expect(ids).not.toContain(emptySession.id);
 });
 
 it("persists drafts typed during a run and does not overwrite them when the run settles", async () => {

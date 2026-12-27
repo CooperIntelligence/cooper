@@ -69,12 +69,14 @@ export type AgentEvent =
   | { type: "model-attempt"; turn: number; attempt: number; estimatedInputTokens: number }
   | { type: "retry-wait"; attempt: number; maxAttempts: number; delayMs: number }
   | { type: "text-delta"; delta: string }
-  /** Ephemeral reasoning summary. Never added to `messages`. */
+  /** Live display reasoning delta. Completed turns also carry `assistant-done.displayReasoning`. */
   | { type: "reasoning-delta"; delta: string }
   | {
       type: "assistant-done";
       content: string;
       toolCalls: ToolCall[];
+      /** Display reasoning accumulated for the completed attempt only; reset on retry. */
+      displayReasoning?: string;
       usage?: TokenUsage;
       /** Cost exactly as the provider reported it, when the body carried one. */
       cost?: ProviderCost;
@@ -491,6 +493,7 @@ async function* runAgentLoop(
     }
 
     let content = "";
+    let displayReasoningText = "";
     let toolCalls: ToolCall[] = [];
     let usage: TokenUsage | undefined;
     let cost: ProviderCost | undefined;
@@ -509,6 +512,7 @@ async function* runAgentLoop(
       options.signal?.throwIfAborted();
       attempt += 1;
       content = "";
+      displayReasoningText = "";
       toolCalls = [];
       usage = undefined;
       cost = undefined;
@@ -547,10 +551,11 @@ async function* runAgentLoop(
             content += event.delta;
             yield { type: "text-delta", delta: event.delta };
           } else if (event.type === "reasoning") {
-            // Ephemeral display reasoning can be regenerated on retry; it is
-            // never appended to messages and is not part of the answer.
+            // Display reasoning is attached only if this attempt completes;
+            // failed attempts are discarded on the next attempt reset.
             emittedReasoning = true;
             firstTokenAt ??= Date.now();
+            displayReasoningText += event.delta;
             yield { type: "reasoning-delta", delta: event.delta };
           } else if (event.type === "done") {
             if ((options.requireCompleteResponse || event.message.toolCalls.length) &&
@@ -627,6 +632,7 @@ async function* runAgentLoop(
               : providerData !== undefined
                 ? { providerData }
                 : {}),
+            ...(displayReasoningText ? { displayReasoning: displayReasoningText } : {}),
           }
         : {
             role: "assistant",
@@ -636,6 +642,7 @@ async function* runAgentLoop(
               : providerData !== undefined
                 ? { providerData }
                 : {}),
+            ...(displayReasoningText ? { displayReasoning: displayReasoningText } : {}),
           },
     );
     const durationMs = Date.now() - requestStartedAt;
@@ -650,6 +657,7 @@ async function* runAgentLoop(
       durationMs,
       ...(ttftMs === undefined ? {} : { ttftMs }),
       attempt,
+      ...(displayReasoningText ? { displayReasoning: displayReasoningText } : {}),
       ...(continuation !== undefined ? { continuation } : {}),
       ...(providerData !== undefined ? { providerData } : {}),
     };

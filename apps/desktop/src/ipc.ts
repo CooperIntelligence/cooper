@@ -19,14 +19,16 @@ export type DesktopMode = ModeName;
 export type ChatMessage = { role: "user" | "assistant"; text: string };
 export type ToolDisplay = {
   role: "tool";
+  toolName?: string;
   summary: string;
   text: string;
   isError: boolean;
   durationMs?: number;
   status?: "denied" | "stopped" | "interrupted" | "not-started";
 };
-export type ActiveTool = { callId: string; summary: string; startedAt: number };
+export type ActiveTool = { callId: string; summary: string; startedAt: number; toolName?: string };
 export type ContextNoteDisplay = { role: "context-note"; summary: string; text: string };
+export type ReasoningDisplay = { role: "reasoning"; text: string };
 export type RunDisplay = {
   sessionId: string;
   requestId: string;
@@ -55,8 +57,8 @@ export type DesktopState = {
   expandReasoning: boolean;
   mode: DesktopMode;
   sessionId: string | null;
-  sessions: { id: string; title: string }[];
-  messages: (ChatMessage | ToolDisplay | ContextNoteDisplay)[];
+  sessions: { id: string; title: string; updatedAt: string }[];
+  messages: (ChatMessage | ToolDisplay | ContextNoteDisplay | ReasoningDisplay)[];
   draft: DesktopDraft;
   run?: RunDisplay;
   approval?: ApprovalEvent;

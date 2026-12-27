@@ -663,7 +663,7 @@ export class DesktopRuntime {
 
   private async run(workspace: Workspace, chat: Chat, writer: SessionWriter, signal: AbortSignal,
     turn?: { turnId: string; requestId: string; reviewOnly?: boolean; reviewConfirmed?: boolean }): Promise<DesktopState> {
-    let dispatching: Pick<ActiveTool, "callId" | "summary"> | undefined;
+    let dispatching: Pick<ActiveTool, "callId" | "summary" | "toolName"> | undefined;
     chat.lastError = undefined;
     try {
       if (turn) {
@@ -726,7 +726,7 @@ export class DesktopRuntime {
         if (event.type === "turn-start" && this.active) this.active.phase = "model";
         if (event.type === "retry-wait") this.emit({ ...event, type: "retry" });
         if (event.type === "tool-start") {
-          const tool = { callId: event.call.id, summary: event.summary };
+          const tool = { callId: event.call.id, summary: event.summary, toolName: event.call.name };
           if (turn) dispatching = tool;
           else this.startTool(tool);
         }
@@ -747,7 +747,7 @@ export class DesktopRuntime {
           this.preparingTool = false;
           this.activeTool = undefined;
           const status = event.denied ? "denied" : signal.aborted && event.isError ? "stopped" : undefined;
-          this.emit({ type: "tool", callId: event.call.id, summary: event.summary, content: event.result.content,
+          this.emit({ type: "tool", callId: event.call.id, toolName: event.call.name, summary: event.summary, content: event.result.content,
             isError: event.isError, ...(!event.denied ? { durationMs: event.durationMs } : {}), ...(status ? { status } : {}) });
         }
         if (event.type === "max-turns") {
@@ -810,7 +810,7 @@ export class DesktopRuntime {
     pending.resolve(outcome);
   }
 
-  private startTool(tool: Pick<ActiveTool, "callId" | "summary">): void {
+  private startTool(tool: Pick<ActiveTool, "callId" | "summary" | "toolName">): void {
     this.preparingTool = false;
     this.activeTool = { ...tool, startedAt: Date.now() };
     this.emit({ type: "tool-start", ...this.activeTool });
@@ -904,17 +904,24 @@ export class DesktopRuntime {
           const status: ToolDisplay["status"] = ui?.denied ? "denied" :
             ui?.recovery === "not-started" ? "not-started" :
             ui?.recovery ? "interrupted" : undefined;
-          return [{ role: "tool", summary, text: message.content,
+          return [{ role: "tool", toolName: ui?.toolName ?? calls?.find(({ id }) => id === message.toolCallId)?.name ?? "tool",
+            summary, text: message.content,
             isError: ui?.isError ?? message.isError ?? false,
             ...(ui && !ui.denied && !ui.recovery ? { durationMs: ui.durationMs } : {}),
             ...(status === undefined ? {} : { status }) }];
+        }
+        if (message.role === "assistant") {
+          const rows: DesktopState["messages"] = message.displayReasoning
+            ? [{ role: "reasoning", text: message.displayReasoning }] : [];
+          if (message.content) rows.push({ role: "assistant", text: message.content });
+          return rows;
         }
         if (message.role === "user" && !message.runtime) {
           const note = contextNoteFor(message.content);
           if (note) return [note];
         }
-        return (message.role === "user" || message.role === "assistant") && !isRuntimeNotice(message) && message.content
-          ? [{ role: message.role, text: message.content }] : [];
+        return message.role === "user" && !isRuntimeNotice(message) && message.content
+          ? [{ role: "user", text: message.content }] : [];
       });
     const tiers = chat.config.modelTiers;
     const modelTierOptions = tiers ? [
@@ -932,7 +939,9 @@ export class DesktopRuntime {
       sessionId: chat.sessionId,
       draft: this.readDraft(workspace, chat),
       run,
-      sessions: listSessions(sessionsDir(workspace.root, this.home)).map(({ id, preview }) => ({ id, title: preview })),
+      sessions: listSessions(sessionsDir(workspace.root, this.home))
+        .filter(({ preview }) => preview !== "(no messages)")
+        .map(({ id, preview, updatedAt }) => ({ id, title: preview, updatedAt })),
       messages: transcript,
       sessionGrants: [...chat.grants.list()],
       permissionWarnings: [...workspace.permissionWarnings],

@@ -24,14 +24,21 @@ function stubText(content: string): string {
   return shown.join("\n");
 }
 
+function reasoningPreview(text: string, maxChars = 160): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > maxChars ? `${flat.slice(0, maxChars - 1)}…` : flat;
+}
+
 /**
- * Rebuilds the visible transcript for a resumed session. Reasoning is absent
- * by design (never persisted); tool rows use the recorded display metadata,
- * falling back to the assistant call when an older record has none.
+ * Rebuilds the visible transcript for a resumed session. Completed-turn display
+ * reasoning comes from `Message.displayReasoning` (never from continuation);
+ * tool rows use the recorded display metadata, falling back to the assistant
+ * call when an older record has none.
  */
 export function buildResumeView(
   session: LoadedSession,
   startId: number,
+  options: { showReasoning?: boolean } = {},
 ): { items: UiItem[]; nextId: number } {
   let id = startId;
   const items: UiItem[] = [];
@@ -57,6 +64,15 @@ export function buildResumeView(
     }
 
     if (message.role === "assistant") {
+      if (message.displayReasoning) {
+        if (options.showReasoning) {
+          for (const line of message.displayReasoning.split(/\r?\n/)) {
+            if (line.trim()) items.push({ id: id++, kind: "reasoning-line", text: line });
+          }
+        } else {
+          items.push({ id: id++, kind: "reasoning-line", text: reasoningPreview(message.displayReasoning) });
+        }
+      }
       if (message.content.length === 0) continue;
       const formatLine = createMarkdownFormatter();
       let first = true;

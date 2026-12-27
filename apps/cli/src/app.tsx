@@ -528,7 +528,7 @@ export function App({
 
     const view =
       resumed !== null
-        ? buildResumeView(resumed, id)
+        ? buildResumeView(resumed, id, { showReasoning: active.current.config.showReasoning })
         : { items: [] as UiItem[], nextId: id };
     return { items: [header, ...startup, ...view.items], nextId: view.nextId };
   });
@@ -940,7 +940,8 @@ export function App({
     sessionFailureShown.current = false;
 
     const header = buildHeader(nextId.current++, loaded);
-    const view = buildResumeView(compacted ? restoredView(loaded, effective) : loaded, nextId.current);
+    const view = buildResumeView(compacted ? restoredView(loaded, effective) : loaded, nextId.current,
+      { showReasoning: active.current.config.showReasoning });
     setCommitted([header, ...view.items]);
     nextId.current = view.nextId;
     setLive(null);
@@ -1156,7 +1157,8 @@ export function App({
         if (resumed && effective !== original) {
           if (process.stdout.isTTY) process.stdout.write("\u001B[2J\u001B[H\u001B[3J");
           const header = buildHeader(nextId.current++, resumed);
-          const view = buildResumeView(restoredView(resumed, effective), nextId.current);
+          const view = buildResumeView(restoredView(resumed, effective), nextId.current,
+            { showReasoning: active.current.config.showReasoning });
           setCommitted([header, ...view.items]);
           nextId.current = view.nextId;
           setStaticKey((key) => key + 1);
@@ -1650,8 +1652,8 @@ export function App({
             break;
         }
 
-        // Persist only messages (and compaction snapshots); text/reasoning
-        // deltas are ephemeral and never enter the conversation history.
+        // Persist completed messages (with displayReasoning) and compaction
+        // snapshots; text and reasoning deltas are not recorded individually.
         if (!run && (
           event.type === "assistant-done" ||
           event.type === "tool-end" ||

@@ -235,7 +235,7 @@ Desktop 目前支持模式命令、`/help`、`/clear`（及别名 `/new` `/reset
 - 会话保存在 `~/.cooper/projects/<工作区标识>/sessions/<id>.jsonl`，默认对 TUI 和无头运行都生效。
 - `--sessions` 或 `/sessions` 列出当前工作区的会话；`--resume <id>` / `/resume <id>` 继续；`--no-session` 关闭本次持久化。
 - `/clear` 开启新对话，原会话文件保留。
-- 展示用推理和进程内授权不写入会话文件。
+- 完整 assistant 回合的展示推理以 `displayReasoning` 字段随 assistant 消息写入会话文件，仅用于恢复时的界面转录展示（不发给模型、不进默认 stdout/stderr/metrics）；重试失败 attempt 的半截思考不落盘。进程内会话授权不写入会话文件。
 
 ### Desktop 草稿与回合恢复
 

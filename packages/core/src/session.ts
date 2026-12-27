@@ -306,12 +306,16 @@ function parseMessage(value: unknown, allowImages = false): Message | null {
       const providerData = isRecord(value.providerData)
         ? value.providerData
         : undefined;
+      const displayReasoning = isString(value.displayReasoning) && value.displayReasoning.length > 0
+        ? value.displayReasoning
+        : undefined;
       return {
         role: "assistant",
         content: value.content,
         ...(toolCalls.length > 0 ? { toolCalls } : {}),
         ...(continuation !== undefined ? { continuation } : {}),
         ...(providerData !== undefined ? { providerData } : {}),
+        ...(displayReasoning !== undefined ? { displayReasoning } : {}),
       };
     }
 
@@ -913,6 +917,7 @@ export class SessionWriter {
                   : event.providerData !== undefined
                     ? { providerData: event.providerData }
                     : {}),
+                ...(event.displayReasoning ? { displayReasoning: event.displayReasoning } : {}),
               }
             : {
                 role: "assistant",
@@ -922,6 +927,7 @@ export class SessionWriter {
                   : event.providerData !== undefined
                     ? { providerData: event.providerData }
                     : {}),
+                ...(event.displayReasoning ? { displayReasoning: event.displayReasoning } : {}),
               };
         const run = this.activeRun;
         if (!run) return this.appendMessage(message, undefined, now);

@@ -547,7 +547,7 @@ class ReasoningProvider implements Provider {
 }
 
 describe("reasoning", () => {
-  it("streams reasoning without adding it to the conversation", async () => {
+  it("streams reasoning and attaches completed displayReasoning without putting it in content", async () => {
     const messages: Message[] = [{ role: "user", content: "go" }];
     const provider = new ReasoningProvider();
     const events: AgentEvent[] = [];
@@ -577,10 +577,12 @@ describe("reasoning", () => {
     expect(messages.at(-1)).toMatchObject({
       role: "assistant",
       content: "done",
+      displayReasoning: "secret reasoning",
     });
 
     const done = events.find((event) => event.type === "assistant-done");
     expect(done?.type === "assistant-done" ? done.usage?.reasoningTokens : 0).toBe(42);
+    expect(done?.type === "assistant-done" ? done.displayReasoning : undefined).toBe("secret reasoning");
   });
 });
 
@@ -839,7 +841,7 @@ describe("tool approval", () => {
     const provider: Provider = {
       async *stream() {
         calls += 1;
-        yield { type: "reasoning", delta: "Working through the options..." };
+        yield { type: "reasoning", delta: calls === 1 ? "Failed attempt thought." : "Final attempt thought." };
         if (calls === 1) {
           throw Object.assign(new Error("503 Service Unavailable"), { status: 503 });
         }
@@ -869,6 +871,7 @@ describe("tool approval", () => {
     expect(events.filter((event) => event.type === "text-delta")).toHaveLength(1);
     const done = events.find((event) => event.type === "assistant-done");
     expect(done?.type === "assistant-done" ? done.content : undefined).toBe("Recovered answer");
+    expect(done?.type === "assistant-done" ? done.displayReasoning : undefined).toBe("Final attempt thought.");
   }, 15_000);
 
   it("honors retryAfterReasoning: false for surfaces that cannot reset live reasoning", async () => {

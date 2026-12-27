@@ -32,6 +32,29 @@ function session(
 }
 
 describe("buildResumeView", () => {
+  it("renders persisted displayReasoning inline and never reads continuation for display", () => {
+    const compact = buildResumeView(session([
+      { role: "user", content: "go" },
+      {
+        role: "assistant", content: "", displayReasoning: "First line\nsecond   line",
+        continuation: {
+          protocol: "openai-chat", endpoint: "ep", model: "m", scope: "message", messageAnchor: "a",
+          payload: { reasoningContent: "CONTINUATION_SECRET" },
+        },
+      },
+      { role: "tool", toolCallId: "c1", content: "out" },
+    ], new Map([[2, { toolName: "read", summary: "Read a", isError: false, denied: false, durationMs: 1 }]])), 1);
+
+    const texts = compact.items.map((item) => item.kind === "reasoning-line" || item.kind === "user" ? item.text : item.kind);
+    expect(texts).toEqual(["go", "First line second line", "tool"]);
+    expect(JSON.stringify(compact.items)).not.toContain("CONTINUATION_SECRET");
+
+    const full = buildResumeView(session([
+      { role: "assistant", content: "answer", displayReasoning: "line one\nline two" },
+    ]), 10, { showReasoning: true });
+    expect(full.items.map((item) => item.kind)).toEqual(["reasoning-line", "reasoning-line", "assistant-line"]);
+  });
+
   it("hides host runtime notices from the user transcript", () => {
     const view = buildResumeView(
       session([

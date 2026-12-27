@@ -149,8 +149,13 @@ it("uses Responses from CLI config and replays ordered items through a tool turn
     role: "assistant",
     continuation: expect.objectContaining({ protocol: "openai-responses", payload: [reasoning, functionCall] }),
   }));
-  expect(await fs.readFile(session.file, "utf8")).not.toContain("Display only.");
+  expect(resumed.messages).toContainEqual(expect.objectContaining({
+    role: "assistant", displayReasoning: expect.stringContaining("Display only."),
+  }));
   expect(await run("Continue", resumed)).toMatchObject({ code: 0, stdout: "Resumed.\n" });
+  // Persisted display reasoning is for the transcript only: resumed wire input
+  // still replays continuation items and visible content, never the display field.
+  expect(JSON.stringify(requests[2]?.body.input)).not.toContain("Display only.");
   expect((requests[2]?.body.input as unknown[]).slice(0, toolInput.length + 1)).toEqual([
     ...toolInput, finalAnswer,
   ]);

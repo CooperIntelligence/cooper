@@ -30,10 +30,10 @@ function openWindow(): void {
     width: 1150, height: 790, minWidth: 690, minHeight: 510,
     icon,
     show: false,
-    backgroundColor: "#edf3fa",
+    backgroundColor: "#f5f7fa",
     ...(windows ? {
       titleBarStyle: "hidden",
-      titleBarOverlay: { height: 40, color: "#edf3fa", symbolColor: "#16324f" },
+      titleBarOverlay: { height: 40, color: "#f5f7fa", symbolColor: "#16324f" },
     } as const : {}),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
