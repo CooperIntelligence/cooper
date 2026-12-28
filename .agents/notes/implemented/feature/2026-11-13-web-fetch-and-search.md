@@ -18,7 +18,7 @@ Cooper 内置 `web_fetch` 和 `web_search`，搜索默认使用 Tavily 的免费
 
 ### 限制抓取目标和响应
 
-`web_fetch` 对公网 HTTP(S) 直连发 GET。每次请求都检查目标 IP，连接只使用已校验的 DNS 结果，以防主机名在检查后重新解析到内网。HTTPS 使用原域名进行 TLS 校验。同源跳转逐次校验，跨源跳转返回新链接，后续调用重新走权限判断。工具限时、限制响应与解压体积，并接入用户中断信号。HTML 经过静态解析，保留标题、链接、代码和表格。 [OWASP SSRF 防护指南](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html)
+`web_fetch` 对公网 HTTP(S) 直连发 GET。每次请求都检查目标 IP，连接只使用已校验的 DNS 结果，以防主机名在检查后重新解析到内网。HTTPS 使用原域名进行 TLS 校验。同源跳转逐次校验，跨源跳转返回新链接，后续调用重新走权限判断。工具限时、限制响应与解压体积，并接入用户中断信号。HTML 经过静态解析，保留标题、链接、代码和表格。非 HTML 文本分类对齐 DSH `policy.ts` 的 `classifyContentType`：所有 `text/*` 及 `application/json`、`application/xml`、`*+json`、`*+xml` 都作为原文文本放在 `content` 中返回（`title` 为空），不做 `JSON.parse` 后重序列化，以保留 64 位整数等原始字面量（也与 OpenCode `webfetch.ts` 对非 HTML 直接返回解码文本一致）。字符集默认 UTF-8；畸形 `charset=utf-8,gbk` 类含 UTF-8 标签的声明按 DSH `decoderForCharset` 回退为严格（`fatal`）UTF-8 解码，非法字节返回 `unsupported_charset` 而非抛出未捕获异常。16,000 字符截断和响应体积上限对所有非 HTML 类型一致。 [OWASP SSRF 防护指南](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html)
 
 ### 搜索后端与会话记录
 
@@ -38,7 +38,7 @@ Cooper 内置 `web_fetch` 和 `web_search`，搜索默认使用 Tavily 的免费
 
 ## Consequences
 
-搜索后逐个阅读来源会多次询问。显式 `auto` 适合用户已授权的无人值守调用。静态抓取覆盖公开 HTML、Markdown 和纯文本，登录页面、PDF、依赖浏览器渲染的内容以及仅能通过代理访问的环境需要不同的实现。
+搜索后逐个阅读来源会多次询问。显式 `auto` 适合用户已授权的无人值守调用。静态抓取覆盖公开 HTML、所有 `text/*` 文本类型、JSON 和 XML 家族，登录页面、PDF、依赖浏览器渲染的内容以及仅能通过代理访问的环境需要不同的实现。内容类型覆盖以 DSH `web-fetch-http` 的分类标准（`text/html`/`xhtml`、`text/*`、`application/json|xml` 与 `+json`/`+xml`）为对齐基准；`web_fetch` 保持只收 `url` 参数、不加 DSH 同样明确暂缓的 `format`/`prompt` 参数。
 
 查询会发给 Tavily，抓取目标会收到 URL 和请求来源。返回正文和摘要进入模型上下文与本地会话。搜索结果提供候选来源，具体版本和参数可以进一步打开原文核对。
 

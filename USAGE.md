@@ -295,7 +295,7 @@ Desktop 目前支持模式命令、`/help`、`/clear`（及别名 `/new` `/reset
 
 ## 网页工具
 
-- `web_fetch` 抓取公网 HTTP(S) 页面并提取正文。`web_search` 默认直连 Tavily 的免费免 Key 接口，返回标题、URL 和摘要。免费接口受 Tavily 的请求额度限制。
+- `web_fetch` 抓取公网 HTTP(S) 页面并提取正文，也支持所有 `text/*` 文本类型（Markdown、CSV、YAML 等）以及 JSON、XML（`application/json`、`application/xml` 与 `*+json`、`*+xml`，返回原文文本、不重序列化）。`web_search` 默认直连 Tavily 的免费免 Key 接口，返回标题、URL 和摘要。免费接口受 Tavily 的请求额度限制。
 - 使用自己的 Tavily 额度时，按以下方式配置并在环境中提供密钥。
 
 ```json
