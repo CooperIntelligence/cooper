@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import {
   JobService, SessionGrants, SessionWriter, createRunCommandTool, createAutoReviewer, createSkillTool, diffText, discoverSkills,
   hasSessionLocks, isDurableSessionVersion, isRuntimeNotice, jobScope, latestRuntimeNotice, listSessions, loadPermissionRules, loadProjectInstructions, loadSession, modelTierNames, newSessionId, permissionModeNotice,
-  resumeSession, runAgent, sessionWriterBusy, sessionsDir, workspaceKey,
+  formatSessionRecoveryNotice, resumeSession, runAgent, sessionBackupFile, sessionWriterBusy, sessionsDir, workspaceKey,
   type ApprovalOutcome, type ApprovalRequest, type LoadedSession, type Message, type ModelTier,
   type ModeName, type Provider, type RunPhase, type SkillCatalog, type StopCause, type Tool, type ToolCall,
 } from "@cooper/core";
@@ -43,6 +43,7 @@ type Chat = {
   pendingNotices: Message[];
   preserveFittingHistory: boolean;
   lastError?: string;
+  recoveryNotice?: string;
 };
 
 export type CompactionConfirmRequest = {
@@ -83,11 +84,9 @@ function projectRun(session: LoadedSession | undefined): RunDisplay | undefined 
   if (!submission) return undefined;
   const run = session.runs.findLast(({ turnId }) => turnId === submission.turnId);
   const status = run?.end?.status ?? (run ? "interrupted" : "pending");
-  const reviewed = Boolean(run?.reviewOnly && run.end?.status === "completed");
   return { sessionId: session.header.id, requestId: submission.requestId, turnId: submission.turnId, runId: run?.runId, status,
     reason: run?.end?.reason ?? (run ? "unknown" : undefined), stopRequested: run?.stopRequested,
-    continuable: status !== "completed" || reviewed,
-    needsReview: Boolean(run?.reviewOnly) || (status !== "completed" && session.needsReview), reviewed };
+    continuable: status !== "completed" };
 }
 
 function describeApproval({ preview, summary, reviewReason }: ApprovalRequest): { title: string; preview: string } {
@@ -267,6 +266,7 @@ export class DesktopRuntime {
       writer: saved?.header.version === 1 ? SessionWriter.from(saved) : null,
       sessionId: saved?.header.id ?? null,
       saved,
+      recoveryNotice: saved ? formatSessionRecoveryNotice(saved) : undefined,
     };
   }
 
@@ -432,7 +432,7 @@ export class DesktopRuntime {
     return this.start((signal) => this.submitAndRun(workspace, chat, prompt, text, signal));
   }
 
-  async continueTurn(turnId: string, confirmReview = false): Promise<DesktopState> {
+  async continueTurn(turnId: string): Promise<DesktopState> {
     this.requireIdle();
     const { workspace, chat } = this.current();
     if (chat.saved === undefined || !isDurableSessionVersion(chat.saved.header.version)) throw new Error("This conversation does not support continuation.");
@@ -442,18 +442,16 @@ export class DesktopRuntime {
         const session = loadSession(writer.file);
         const run = projectRun(session);
         if (!run?.continuable || run.turnId !== turnId) throw new Error("This turn is no longer available to continue.");
-        if (run.reviewed && !confirmReview) throw new Error("Confirm the recovery check before continuing.");
+        const noticeText = formatSessionRecoveryNotice(session, session.integrity.cutTail ? sessionBackupFile(session.file) : undefined);
         persist(writer.recover(session));
+        chat.recoveryNotice = noticeText;
         this.flushNotices(writer, chat);
         this.flushModelSelection(writer, chat);
         this.refresh(chat, loadSession(writer.file));
-        const reviewOnly = run.needsReview && !run.reviewed;
-        const message: Message = { role: "user", runtime: "recovery", content: reviewOnly
-          ? "The user asked to review an interrupted run. Check current state with read-only tools and report any uncertain effects."
-          : "The user asked to continue this turn. Use the confirmed tool results and current workspace state." };
+        const message: Message = { role: "user", runtime: "recovery", content: "The user asked to continue this turn. Use the recorded and recovered tool results; verify external state before repeating any action whose outcome is unknown." };
         persist(writer.appendMessage(message));
         chat.messages.push(message);
-        return await this.run(workspace, chat, writer, signal, { turnId, requestId: run.requestId, reviewOnly, reviewConfirmed: run.reviewed });
+        return await this.run(workspace, chat, writer, signal, { turnId, requestId: run.requestId });
       } finally {
         writer.close();
       }
@@ -509,12 +507,13 @@ export class DesktopRuntime {
           this.emit({ type: "reconciled", state });
           return state;
         }
-        if (current.damaged && previous.submission?.requestId === submission.requestId) {
+        if (current.integrity.cutTail && previous.submission?.requestId === submission.requestId) {
           mayHaveWritten = true;
-          throw new Error("The original submission cannot be verified in the damaged session log.");
+          throw new Error("The original submission cannot be verified after truncation of the session log tail.");
         }
-        if (projectRun(current)?.needsReview) throw new Error("Continue and review the interrupted turn before sending a new message.");
+        const noticeText = formatSessionRecoveryNotice(current, current.integrity.cutTail ? sessionBackupFile(current.file) : undefined);
         persist(writer.recover(current));
+        chat.recoveryNotice = noticeText;
       }
       this.flushNotices(writer, chat);
       this.flushModelSelection(writer, chat);
@@ -662,15 +661,15 @@ export class DesktopRuntime {
   }
 
   private async run(workspace: Workspace, chat: Chat, writer: SessionWriter, signal: AbortSignal,
-    turn?: { turnId: string; requestId: string; reviewOnly?: boolean; reviewConfirmed?: boolean }): Promise<DesktopState> {
+    turn?: { turnId: string; requestId: string }): Promise<DesktopState> {
     let dispatching: Pick<ActiveTool, "callId" | "summary" | "toolName"> | undefined;
     chat.lastError = undefined;
     try {
       if (turn) {
-        const { turnId, requestId, reviewOnly, reviewConfirmed } = turn;
-        const runId = writer.startRun(turnId, { reviewOnly, reviewConfirmed });
+        const { turnId, requestId } = turn;
+        const runId = writer.startRun(turnId);
         const run: RunDisplay = { sessionId: writer.id, requestId, turnId, runId,
-          status: "running", continuable: false, needsReview: Boolean(reviewOnly) };
+          status: "running", continuable: false };
         this.active = { writer, run, phase: "model" };
         this.emit({ type: "run", run });
       }
@@ -705,7 +704,6 @@ export class DesktopRuntime {
         retryAfterReasoning: false,
         useProviderEstimate: Boolean(chat.config.modelSelection?.tier),
         preserveFittingInitialHistory: chat.preserveFittingHistory,
-        recoveryReadOnly: turn?.reviewOnly,
         requireCompleteResponse: Boolean(turn),
         beforeTool: turn ? (call, mutable) => {
           this.active!.phase = "storage";
@@ -886,20 +884,19 @@ export class DesktopRuntime {
       try {
         if (!hasSessionLocks()) throw new Error("Session locking is unavailable.");
         if (run.status === "interrupted" && stored.runs.some(({ end }) => !end) && sessionWriterBusy(stored.file)) {
-          run = { ...run, status: "in-use", continuable: false, needsReview: false };
+          run = { ...run, status: "in-use", continuable: false };
         }
       } catch {
         run = { ...run, status: "read-only", continuable: false };
       }
     }
-    const liveRunId = ownRun || run?.status === "in-use" ? run?.runId : undefined;
     let calls: ToolCall[] | undefined;
     const transcript = (stored?.messages ?? chat.messages)
       .flatMap((message, index): DesktopState["messages"] => {
         if (message.role === "assistant") calls = message.toolCalls;
         if (message.role === "tool") {
+          if (ownRun && stored?.synthesizedIndices.has(index)) return [];
           const ui = stored?.toolUi.get(index);
-          if (liveRunId && ui?.recovery && ui.reviewRunId === liveRunId && stored?.recoveryNeeded) return [];
           const summary = ui?.summary ?? calls?.find(({ id }) => id === message.toolCallId)?.name ?? "Tool result";
           const status: ToolDisplay["status"] = ui?.denied ? "denied" :
             ui?.recovery === "not-started" ? "not-started" :
@@ -945,6 +942,7 @@ export class DesktopRuntime {
       messages: transcript,
       sessionGrants: [...chat.grants.list()],
       permissionWarnings: [...workspace.permissionWarnings],
+      recoveryNotice: chat.recoveryNotice,
       modelTier: chat.config.modelSelection?.tier ?? "base",
       modelTierOptions,
     };

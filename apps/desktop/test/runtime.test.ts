@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createRunCommandTool, hasSessionLocks, latestRuntimeNotice, SessionWriter, resumeSession, runCommandTool, sessionsDir, type AssistantMessage, type ChatRequest, type Message, type ProviderEvent, type Tool } from "@cooper/core";
@@ -750,7 +751,7 @@ itWithLocks("reconciles an acknowledged-on-disk v2 submission after the original
   expect(continued.messages.filter(({ role }) => role === "user")).toEqual(state.messages);
 });
 
-itWithLocks("requires a read-only review and separate confirmation after an uncertain edit", async () => {
+itWithLocks("continues an interrupted turn with outcome-unknown tool results and normal permission checks", async () => {
   const writer = SessionWriter.create({ cwd: root, home, model: "test-model", version: 2 });
   try {
     expect(writer.appendMessage({ role: "user", content: "Update" }, undefined, undefined,
@@ -761,22 +762,49 @@ itWithLocks("requires a read-only review and separate confirmation after an unce
   } finally {
     writer.close();
   }
-  expect((await runtime.newChat(writer.id))!.run).toMatchObject({ status: "interrupted", needsReview: true });
-  await expect(runtime.send("Bypass the review")).rejects.toThrow("review");
-  replies = [edit, done];
-  const checked = await runtime.continueTurn("turn", true);
-  expect(checked.run).toMatchObject({ status: "completed", reviewed: true, needsReview: true });
+  const beforeOpen = await readFile(path.join(sessionsDir(root, home), `${writer.id}.jsonl`));
+  const opened = (await runtime.newChat(writer.id))!;
+  expect(opened.run).toMatchObject({ status: "interrupted", continuable: true });
+  expect(opened.recoveryNotice).toContain("outcome-unverified");
+  expect(await readFile(path.join(sessionsDir(root, home), `${writer.id}.jsonl`))).toEqual(beforeOpen);
+
+  replies = [done];
+  const continued = await runtime.continueTurn("turn");
+  expect(continued.run).toMatchObject({ status: "completed" });
+  const continueRequest = requests.at(-1)!.messages;
+  const synthTool = continueRequest.find((m) => m.role === "tool");
+  expect(synthTool).toMatchObject({ role: "tool", isError: true });
+  expect(synthTool?.content).toContain("Do not assume it succeeded");
   expect(events.some(({ type }) => type === "approval")).toBe(false);
   await expect(readFile(target, "utf8")).resolves.toBe("old\r\n");
-  await expect(runtime.continueTurn("turn")).rejects.toThrow("Confirm");
+
   replies = [edit, done];
-  const continuing = runtime.continueTurn("turn", true);
+  const continuing = runtime.send("Verify and finish");
   const pending = await approval;
   runtime.approve(pending.id, "allow");
-  expect((await continuing).run).toMatchObject({ status: "completed", needsReview: false });
+  expect((await continuing).run).toMatchObject({ status: "completed" });
   await expect(readFile(target, "utf8")).resolves.toBe("new\r\n");
-  await expect(runtime.send("An independent turn")).rejects.toThrow("No response scripted");
-  expect(runtime.getState()?.run).toMatchObject({ status: "failed", needsReview: false });
+});
+
+itWithLocks("truncates a torn log tail on write with a .bak backup and non-blocking notice", async () => {
+  replies = [done];
+  const first = await runtime.send("First turn");
+  const file = path.join(sessionsDir(root, home), `${first.sessionId}.jsonl`);
+  const intact = await readFile(file);
+  const tornOriginal = Buffer.concat([intact, Buffer.from('{"type":"message","message":{"role":"user","content":"cut-off')]);
+  await appendFile(file, '{"type":"message","message":{"role":"user","content":"cut-off');
+
+  const opened = (await runtime.newChat(first.sessionId!))!;
+  expect(opened.recoveryNotice).toContain("unfinished trailing line");
+  expect(await readFile(file)).toEqual(tornOriginal);
+
+  replies = [done];
+  const after = await runtime.send("Second turn after torn write");
+  expect(after.run?.status).toBe("completed");
+  expect(existsSync(`${file}.bak`)).toBe(true);
+  expect(await readFile(`${file}.bak`)).toEqual(tornOriginal);
+  expect(after.recoveryNotice).toContain(".bak");
+  expect(after.messages.filter(({ role }) => role === "user").map(({ text }) => (text as string).includes("First turn") || (text as string).includes("Second turn"))).toEqual([true, true]);
 });
 
 itWithLocks("retries a disconnected follow-up request without dispatching the prior tool again", async () => {
@@ -824,7 +852,7 @@ itWithLocks("stops after an approved edit when its result cannot be written", as
     await expect(sending).rejects.toThrow("Could not save tool result");
     expect(requests).toHaveLength(1);
     await expect(readFile(target, "utf8")).resolves.toBe("new\r\n");
-    expect(runtime.getState()).toMatchObject({ run: { status: "failed", reason: "storage-error", needsReview: true } });
+    expect(runtime.getState()).toMatchObject({ run: { status: "failed", reason: "storage-error" } });
     expect(events).toContainEqual({ type: "tool-interrupted", callId: "edit" });
     expect(runtime.getState()?.activeTool).toBeUndefined();
   } finally {

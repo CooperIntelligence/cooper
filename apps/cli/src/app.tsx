@@ -12,6 +12,7 @@ import {
   createAutoReviewer,
   contextInputBudget,
   estimateContextTokens,
+  formatSessionRecoveryNotice,
   isDurableSessionVersion,
   jobScope,
   listSessions,
@@ -67,7 +68,7 @@ import { ConfigEditor, configFieldIndex } from "./config-editor.js";
 import type { McpReport } from "@cooper/host";
 import { configureWebSearchTool, createProvider } from "@cooper/host";
 import { buildResumeView } from "./session-view.js";
-import { CliSessionRun, prepareCliSession, recoveryStateOf, type CliRecoveryState } from "./session-run.js";
+import { CliSessionRun, prepareCliSession } from "./session-run.js";
 import { formatSkills, resolveSkillPrompt, skillTools } from "./skills.js";
 import { parseSettings, readSettingsDocument, writeSettingsDocument, type SettingsDocument } from "@cooper/host";
 import { splitCompletedLines, splitContent } from "./stream-lines.js";
@@ -84,10 +85,7 @@ export const tuiRenderOptions = {
 
 type ModelConfirmation = { text: string; resolve: (confirmed: boolean) => void };
 
-const RECOVERY_REVIEW_PROMPT =
-  "The user asked to review an interrupted run. Check current state with read-only tools and report any uncertain effects.";
-const RECOVERY_REVIEW_FINISHED =
-  "Read-only recovery review finished. Review the findings above, then send your message again to continue.";
+
 
 function ModelConfirmationPanel({ confirmation }: { confirmation: ModelConfirmation }) {
   const { columns, rows } = useWindowSize();
@@ -378,6 +376,7 @@ export function App({
   modeNotice,
   session,
   resumed,
+  resumeNotice,
   rules: flagRules,
 }: {
   config: Config;
@@ -400,6 +399,7 @@ export function App({
   session: SessionWriter | null;
   /** Previously saved conversation to restore, if `--resume` was used. */
   resumed: LoadedSession | null;
+  resumeNotice?: string;
   /** Command-line allow rules (--allow / --allow-exec), applied last. */
   rules?: readonly Rule[];
 }) {
@@ -474,8 +474,7 @@ export function App({
     model: visiblePreviewText(describeModel(active.current.config)),
     root,
     autoMode: modeRef.current === "auto",
-    resume: loaded === null ? undefined : `Resumed session ${loaded.header.id}` +
-      (loaded.repaired > 0 ? ` · repaired ${loaded.repaired} invalid row(s)` : ""),
+    resume: loaded === null ? undefined : `Resumed session ${loaded.header.id}`,
   });
 
   const restoredView = (loaded: LoadedSession, effective: Message[]) => {
@@ -600,13 +599,7 @@ export function App({
   const notice = (text: string, tone: "info" | "error" = "info") => {
     pushCommitted({ id: nextId.current++, kind: "notice", tone, text });
   };
-  const announceRecovery = (state: CliRecoveryState) => {
-    if (state === "review") {
-      notice("This session has an interrupted turn with unverified tool outcomes. Send a message to start a read-only review; that message is held until the review finishes.");
-    } else if (state === "reviewed") {
-      notice("The read-only recovery review is complete. Send your next message to confirm and continue.");
-    }
-  };
+
 
   const prepareConfig = (config: Config) => {
     const current = active.current;
@@ -890,15 +883,16 @@ export function App({
     let next: ReturnType<typeof prepareConfig>;
     let changed: boolean;
     let compacted: boolean;
-    let recovery: CliRecoveryState = "ready";
+    let repairNotice: string | undefined;
     const modeMessage = permissionModeNotice(modeState);
     try {
       if (isDurableSessionVersion(loaded.header.version)) {
         writer = SessionWriter.from(loaded, { writeV2: true });
         const prepared = prepareCliSession(writer);
-        if (prepared.state === "blocked") throw new Error(prepared.message ?? "This session cannot be continued.");
-        recovery = prepared.state;
         loaded = prepared.session;
+        repairNotice = prepared.notice;
+      } else {
+        repairNotice = formatSessionRecoveryNotice(loaded);
       }
       next = prepareConfig(selectModelTier(active.current.config,
         loaded.modelSelection ? loaded.modelSelection.tier : undefined));
@@ -950,7 +944,7 @@ export function App({
     setStaticKey((key) => key + 1);
     if (changed) notice(`Saved model settings changed. Using ${visiblePreviewText(describeModel(next.config))}.`);
     if (compacted) notice("Context compacted for the selected model.");
-    announceRecovery(recovery);
+    if (repairNotice) notice(repairNotice);
   };
 
   const compactNow = async () => {
@@ -1167,7 +1161,7 @@ export function App({
           notice(`Saved model settings changed. Using ${visiblePreviewText(describeModel(config))}.`);
         }
         if (effective !== original) notice("Context compacted for the selected model.");
-        if (resumed) announceRecovery(recoveryStateOf(resumed));
+        if (resumeNotice) notice(resumeNotice);
       } catch (error) {
         exit(error instanceof Error ? error : new Error(String(error)));
       }
@@ -1257,21 +1251,14 @@ export function App({
     if (!text || busyRef.current) return;
     const durable = sessionWriter !== null && sessionWriter !== undefined &&
       isDurableSessionVersion(sessionWriter.header.version);
-    let recovery: "review" | "confirm" | undefined;
-    let reviewTurnId: string | undefined;
+    let submitRepairNotice: string | undefined;
     if (durable) {
       try {
         if (!sessionWriter!.hasWriteAccess) {
           throw new Error("This session is not writable. Use /resume or /clear to start a new conversation.");
         }
         const prepared = prepareCliSession(sessionWriter!);
-        if (prepared.state === "blocked") throw new Error(prepared.message ?? "This session cannot be continued.");
-        if (prepared.state === "review") {
-          recovery = "review";
-          reviewTurnId = prepared.reviewTurnId;
-        } else if (prepared.state === "reviewed") {
-          recovery = "confirm";
-        }
+        submitRepairNotice = prepared.notice;
       } catch (error) {
         notice(visiblePreviewText(error instanceof Error ? error.message : String(error)), "error");
         return;
@@ -1287,9 +1274,7 @@ export function App({
 
     let prompt: Awaited<ReturnType<typeof resolveSkillPrompt>>;
     try {
-      prompt = recovery === "review"
-        ? { user: { role: "user", content: RECOVERY_REVIEW_PROMPT, runtime: "recovery" } }
-        : await resolveSkillPrompt(text, skills);
+      prompt = await resolveSkillPrompt(text, skills);
     } catch (error) {
       notice(visiblePreviewText(error instanceof Error ? error.message : String(error)), "error");
       busyRef.current = false;
@@ -1473,26 +1458,12 @@ export function App({
     let toolDenied = false;
     const onStop = () => warnSession(run?.requestStop() ?? null);
     try {
+      if (submitRepairNotice) notice(submitRepairNotice);
       if (durable) {
-        const runMessages = recovery === "review"
-          ? [prompt.user]
-          : prompt.activation ? [prompt.activation, prompt.user] : [prompt.user];
-        run = new CliSessionRun(
-          sessionWriter!,
-          runMessages,
-          recovery === "review"
-            ? { runId, ...(reviewTurnId === undefined ? {} : { turnId: reviewTurnId }), reviewOnly: true }
-            : { runId, ...(recovery === "confirm" ? { reviewConfirmed: true } : {}) },
-        );
+        const runMessages = prompt.activation ? [prompt.activation, prompt.user] : [prompt.user];
+        run = new CliSessionRun(sessionWriter!, runMessages, { runId });
         controller.signal.addEventListener("abort", onStop, { once: true });
-        if (recovery === "review") {
-          push({
-            id: nextId.current++, kind: "notice", tone: "info",
-            text: "Checking the interrupted run in read-only mode. Your message is held until the review finishes.",
-          });
-        } else {
-          push({ id: nextId.current++, kind: "user", text });
-        }
+        push({ id: nextId.current++, kind: "user", text });
       }
       const preserve = preserveFittingHistory.current;
       preserveFittingHistory.current = false;
@@ -1522,7 +1493,6 @@ export function App({
         signal: controller.signal,
         beforeTool: run?.beforeTool,
         requireCompleteResponse: durable,
-        recoveryReadOnly: recovery === "review",
         approve: (request) =>
           new Promise<ApprovalOutcome>((resolve) => {
             run?.awaitingApproval();
@@ -1711,12 +1681,6 @@ export function App({
         try {
           const prepared = prepareCliSession(sessionWriter!);
           history.current = [history.current[0]!, ...prepared.session.messages];
-          if (prepared.state === "blocked") {
-            notice(prepared.message ?? "This session cannot be continued.", "error");
-            sessionWriter!.close();
-          } else if (recovery !== "review" && prepared.state !== "ready") {
-            announceRecovery(prepared.state);
-          }
         } catch {
           sessionWriter!.close();
         }
@@ -1726,10 +1690,6 @@ export function App({
       setBusy(false);
       setReasoningHint(null);
       setLiveReasoning(null);
-    }
-    if (recovery === "review") {
-      setInput(text);
-      if (outcome === "completed") notice(RECOVERY_REVIEW_FINISHED);
     }
   };
 

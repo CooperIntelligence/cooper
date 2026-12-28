@@ -18,7 +18,7 @@ import {
   type Rule,
 } from "@cooper/core";
 import { App, tuiRenderOptions } from "./app.js";
-import { prepareCliSession, reloadReadySession } from "./session-run.js";
+import { prepareCliSession } from "./session-run.js";
 import {
   parseArgs,
   resolveStartupMode,
@@ -200,6 +200,7 @@ async function main(): Promise<void> {
   let instructions: LoadedInstructions;
   let session: SessionWriter | null = null;
   let resumed: LoadedSession | null = null;
+  let resumeNotice: string | undefined;
   try {
 
     // Any missing required field (protocol/model/baseURL/apiKey) + interactive
@@ -236,16 +237,9 @@ async function main(): Promise<void> {
       if (isDurableSessionVersion(resumed.header.version)) {
         if (!args.session) throw new Error("Resuming a v2/v3 conversation requires session writes.");
         session = SessionWriter.from(resumed, { writeV2: true });
-        if (args.prompt === null) {
-          // The TUI owns recovery of its own sessions, including the read-only
-          // review of tool outcomes that could not be verified.
-          const prepared = prepareCliSession(session);
-          if (prepared.state === "blocked") throw new Error(prepared.message ?? "This session cannot be continued.");
-          resumed = prepared.session;
-        } else {
-          // Headless has no interactive review; accept only ready sessions.
-          resumed = reloadReadySession(session);
-        }
+        const prepared = prepareCliSession(session);
+        resumed = prepared.session;
+        resumeNotice = prepared.notice;
       }
     }
     config = selectModelTier(config, args.tier ?? (resumed?.modelSelection ? resumed.modelSelection.tier : undefined));
@@ -357,6 +351,7 @@ async function main(): Promise<void> {
         modeNotice={modeNotice}
         session={session}
         resumed={resumed}
+        resumeNotice={resumeNotice}
       />,
       tuiRenderOptions,
     );

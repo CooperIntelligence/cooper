@@ -244,6 +244,7 @@ main[data-view="new"] #composer { --prompt-min-height: 86px; }
 .error, .warning-list { padding: 10px 12px; margin-bottom: 8px; border-radius: 8px; overflow-wrap: anywhere; }
 .error { background: var(--error-soft); border: 1px solid var(--error-border); color: var(--error); }
 .warning-list { background: var(--warning-soft); border: 1px solid var(--warning-border); color: var(--warning); }
+.recovery-banner { padding: 10px 12px; margin-bottom: 8px; border-radius: 8px; overflow-wrap: anywhere; background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--text); font-size: 12.5px; }
 .warning-list p { margin: 0 0 6px; }
 .warning-list p:last-child { margin-bottom: 0; }
 .approval { margin-bottom: 10px; padding: 11px; border-color: var(--accent-border); }

@@ -30,7 +30,7 @@ import {
   type ToolResult,
 } from "./tools/tool.js";
 import type { ApprovalOutcome, AskResolver, AskReview } from "./permission/ask.js";
-import { isReadOnlyAction, resolveAction, type Action } from "./permission/action.js";
+import { resolveAction, type Action } from "./permission/action.js";
 import { makeRoots, type CanonicalRoots } from "./permission/contain.js";
 import { decide, type Decision } from "./permission/decide.js";
 import { MODES, type ModeName } from "./permission/mode.js";
@@ -107,7 +107,6 @@ export type AgentEvent =
       /** Time spent waiting for a human or reviewer decision. */
       approvalWaitMs?: number;
       approval?: "user-denied" | "process-grant";
-      requiresReview?: boolean;
       /** The run stopped before the tool produced a result of its own. */
       recovery?: "not-started";
     }
@@ -162,7 +161,6 @@ export type RunAgentOptions = {
    * append-only card without a segment reset can opt out.
    */
   retryAfterReasoning?: boolean;
-  recoveryReadOnly?: boolean;
   requireCompleteResponse?: boolean;
   beforeTool?: (call: ToolCall, mutable: boolean) => void;
   /**
@@ -686,7 +684,6 @@ async function* runAgentLoop(
       const summary =
         tool && !invalid ? summarize(tool, input, call) : call.arguments;
       let startedAt = Date.now();
-      let executedWithEffects = false;
       let result: ToolResult | undefined;
       let denied = false;
       let approval: "user-denied" | "process-grant" | undefined;
@@ -718,10 +715,7 @@ async function* runAgentLoop(
         if (action) {
           // New engine: tools that describe their action go through decide().
           const verdict = decide(action, actionPreset(options.mode), options.rules ?? []);
-          if (options.recoveryReadOnly && !isReadOnlyAction(action.kind)) {
-            denied = true;
-            result = { content: "This continuation is a read-only recovery check. Report what you can verify and ask the user how to proceed.", isError: true };
-          } else if (verdict.effect === "deny") {
+          if (verdict.effect === "deny") {
             denied = true;
             result = { content: actionDeniedMessage(verdict), isError: true };
           } else if (verdict.effect === "ask" && options.grants?.allows(action)) {
@@ -823,7 +817,6 @@ async function* runAgentLoop(
           toolContext.signal?.throwIfAborted();
           options.beforeTool?.(call, toolHasEffects(tool.capabilities));
           startedAt = Date.now();
-          executedWithEffects = toolHasEffects(tool.capabilities);
           result = await executeTool(tool, input, toolContext, approvedPreview);
         }
       }
@@ -847,7 +840,6 @@ async function* runAgentLoop(
         actionKind,
         mutable,
         ...(approvalWaitMs === undefined ? {} : { approvalWaitMs }),
-        ...(executedWithEffects && toolContext.signal?.aborted && result.isError ? { requiresReview: true } : {}),
         ...(approval === undefined ? {} : { approval }),
       };
     }

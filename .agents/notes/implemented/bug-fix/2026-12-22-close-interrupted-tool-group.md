@@ -29,8 +29,9 @@ Status: implemented
 
 `finally` 里也调用同一补齐逻辑，覆盖消费方用 `return()` 提前关闭生成器的情况。
 非中止失败不写日志行是有意的：持久化或分发屏障（`beforeTool`）失败时，那条
-路径的工具结果从未可记录，会话层要在加载期把它判成 `unconfirmed` 并要求审查
-（[headless 测试](../../../../apps/cli/test/headless.test.ts) 钉住这一点）。
+路径的工具结果从未可记录，会话层在加载期把缺失结果合成补齐并判成
+`unconfirmed`（不再因此要求强制审查回合，见
+[前缀截断与合成补齐](../simplification/2026-12-28-prefix-truncate-and-synthetic-tool-results.md)）。
 
 ## Alternatives considered
 
@@ -52,9 +53,10 @@ provider 边界而不是产生缺陷的边界，而且只有运行时能说清�
 ## Consequences
 
 未执行的调用以模型可见的「未执行」结果留在历史中，模型下一轮能看到它们没有
-跑。被中断的运行把补齐结果作为正常事件落盘，v2 会话不会因为一次用户停止就
-进入恢复审查；失败的运行仍把恢复判定留给会话层。被中断时 `runAgent()` 会先
-发出这些 `tool-end` 事件再原样抛出中止错误。
+跑。被中断的运行把补齐结果作为正常事件落盘；失败的运行把补齐结果留给会话层
+在写前恢复时按证据标记（`not-started` 或 `unconfirmed`）固定下来，而非删除整组
+或阻塞会话。被中断时 `runAgent()` 会先发出这些 `tool-end` 事件再原样抛出中止错误。
+加载期与磁盘重读的统一规则见 [前缀截断与合成补齐](../simplification/2026-12-28-prefix-truncate-and-synthetic-tool-results.md)。
 
 验证：[agent 测试](../../../../packages/core/test/agent.test.ts) 覆盖中断与
 分发失败两条退出路径；桌面端停止与分发屏障的既有约定见

@@ -38,8 +38,6 @@ export type RunDisplay = {
   reason?: string;
   stopRequested?: "user-stop" | "host-shutdown";
   continuable: boolean;
-  needsReview: boolean;
-  reviewed?: boolean;
   error?: string;
 };
 export type DesktopDraft = { key: string; text: string; pending: boolean; warning?: string };
@@ -67,6 +65,7 @@ export type DesktopState = {
   running?: boolean;
   sessionGrants: string[];
   permissionWarnings: string[];
+  recoveryNotice?: string;
   modelTier: string;
   modelTierOptions: { value: string; label: string }[];
 };
@@ -121,7 +120,7 @@ export type DesktopApi = {
   saveDraft(key: string, text: string): Promise<void>;
   keepEditingDraft(key: string): Promise<DesktopState>;
   submit(key: string, input: string): Promise<DesktopSubmission>;
-  continueTurn(turnId: string, confirmReview?: boolean): Promise<DesktopState>;
+  continueTurn(turnId: string): Promise<DesktopState>;
   stop(runId?: string): Promise<void>;
   approve(id: string, outcome: ApprovalOutcome): Promise<void>;
   openLink(url: string): Promise<void>;

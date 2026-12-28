@@ -125,7 +125,9 @@ it("recovers the last complete tier and transcript after an interrupted checkpoi
     const loaded = loadSession(session.file);
     expect(loaded.modelSelection?.tier).toBe("sera");
     expect(loaded.messages).toEqual([{ role: "user", content: "Before" }]);
+    expect(loaded.integrity.cutTail).toMatchObject({ kind: "torn-tail" });
     const writer = SessionWriter.from(loaded);
+    expect(writer.recover(loaded)).toBeNull();
     expect(writer.appendCheckpoint("model-switch", [{ role: "user", content: "After" }], undefined, small)).toBeNull();
     expect(loadSession(session.file)).toMatchObject({
       modelSelection: { tier: "cher" }, messages: [{ role: "user", content: "After" }],

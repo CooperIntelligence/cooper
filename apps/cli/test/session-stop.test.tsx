@@ -8,7 +8,7 @@ import { render } from "ink";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { App } from "../src/app.js";
-import { prepareCliSession, requireReadySession } from "../src/session-run.js";
+import { prepareCliSession } from "../src/session-run.js";
 
 it("keeps a v3 TUI session usable after the user stops a run", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cooper-stop-resume-"));
@@ -60,7 +60,7 @@ it("keeps a v3 TUI session usable after the user stops a run", async () => {
     stdin.write("\x1b");
     await vi.waitFor(() => expect(output).toContain("Interrupted."), { timeout: 10_000 });
     expect(loadSession(writer.file).runs[0]?.end).toMatchObject({ status: "stopped", reason: "user-stop" });
-    expect(() => requireReadySession(loadSession(writer.file))).not.toThrow();
+    expect(prepareCliSession(writer).notice).toBeUndefined();
 
     stdin.write("second prompt");
     await vi.waitFor(() => expect(output).toContain("second prompt"), { timeout: 10_000 });
@@ -79,25 +79,32 @@ it("keeps a v3 TUI session usable after the user stops a run", async () => {
 it.each([
   ["limit-reached", "limit-reached", "model"],
   ["failed", "provider-error", "model"],
-] as const)("admits an observed %s run without review evidence", (status, reason, phase) => {
+] as const)("leaves an observed %s run untouched during session preparation", (status, reason, phase) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cooper-settled-"));
   const writer = SessionWriter.create({ cwd: root, home: root, model: "test", version: 3 });
+  let reopened: SessionWriter | undefined;
   try {
     writer.appendMessage({ role: "user", content: "Do the work" }, undefined, undefined,
       { kind: "submission", requestId: "request-1", turnId: "turn-1" });
     writer.startRun("turn-1", { runId: "run-1" });
     writer.endRun(status, reason, phase);
     writer.close();
-    expect(() => requireReadySession(loadSession(writer.file))).not.toThrow();
+    const before = fs.readFileSync(writer.file);
+    reopened = SessionWriter.from(loadSession(writer.file), { writeV2: true });
+    expect(prepareCliSession(reopened).notice).toBeUndefined();
+    expect(loadSession(writer.file).runs[0]?.end).toMatchObject({ status, reason });
+    expect(fs.readFileSync(writer.file)).toEqual(before);
   } finally {
+    reopened?.close();
     writer.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
-it("keeps a stopped run with a tool outcome awaiting review in the CLI read-only flow", () => {
+it("fills an unrecorded dispatched tool result with an outcome-unknown result and closes the run on write prep", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cooper-stop-review-"));
   const writer = SessionWriter.create({ cwd: root, home: root, model: "test", version: 3 });
+  let reopened: SessionWriter | undefined;
   try {
     writer.appendMessage({ role: "user", content: "Edit the file" }, undefined, undefined,
       { kind: "submission", requestId: "request-1", turnId: "turn-1" });
@@ -105,24 +112,30 @@ it("keeps a stopped run with a tool outcome awaiting review in the CLI read-only
     const call = { id: "call-1", name: "write_file", arguments: "{}" };
     writer.recordEvent({ type: "assistant-done", content: "", toolCalls: [call] }, []);
     writer.beforeTool(call, true);
-    writer.recordEvent({
-      type: "tool-end", call, summary: "Write", result: { content: "Stopped", isError: true },
-      isError: true, denied: false, durationMs: 1, mutable: true, requiresReview: true,
-    }, []);
-    writer.endRun("stopped", "user-stop", "tool");
-    expect(prepareCliSession(writer).state).toBe("review");
     writer.close();
+
+    const crashedBytes = fs.readFileSync(writer.file);
+    const loaded = loadSession(writer.file);
+    expect(fs.readFileSync(writer.file)).toEqual(crashedBytes);
+    expect(loaded.runs[0]?.end).toBeUndefined();
+    expect(loaded.toolUi.get(2)?.recovery).toBe("outcome-unknown");
+    expect(loaded.messages[2]).toMatchObject({ role: "tool", toolCallId: "call-1", isError: true });
+
+    reopened = SessionWriter.from(loaded, { writeV2: true });
+    const prepared = prepareCliSession(reopened);
+    expect(prepared.notice).toContain("outcome-unverified");
     const saved = loadSession(writer.file);
-    expect(saved.needsReview).toBe(true);
-    // Headless cannot answer the interactive review; the TUI does it itself.
-    expect(() => requireReadySession(saved)).toThrow("Cooper CLI");
+    expect(saved.runs[0]?.end).toMatchObject({ status: "interrupted", source: "recovered" });
+    expect(saved.recoveryNeeded).toBe(false);
+    expect(saved.messages).toEqual(loaded.messages);
   } finally {
+    reopened?.close();
     writer.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
-it("recovers a crashed CLI session itself through a read-only review and confirmation", async () => {
+it("recovers a crashed CLI session directly into normal continuation without a forced review turn", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cooper-recover-review-"));
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: vi.fn() });
   const stdout = Object.assign(new PassThrough(), { isTTY: true, columns: 120, rows: 24 });
@@ -133,7 +146,6 @@ it("recovers a crashed CLI session itself through a read-only review and confirm
   }));
   const config = loadConfig({ home: root });
 
-  // Simulate a process that dispatched a mutable tool and died before its result.
   const crashed = SessionWriter.create({ cwd: root, home: root, model: config.model, version: 3 });
   crashed.appendMessage({ role: "user", content: "Edit the file" }, undefined, undefined,
     { kind: "submission", requestId: "request-1", turnId: "turn-1" });
@@ -145,16 +157,13 @@ it("recovers a crashed CLI session itself through a read-only review and confirm
 
   const reopened = SessionWriter.from(loadSession(crashed.file), { writeV2: true });
   const prepared = prepareCliSession(reopened);
-  expect(prepared.state).toBe("review");
-  expect(prepared.reviewTurnId).toBe("turn-1");
+  expect(prepared.notice).toBeDefined();
 
-  const requests: { messages: unknown[] }[] = [];
+  const requests: { messages: { role: string; content?: unknown; runtime?: string }[] }[] = [];
   const provider: Provider = {
     async *stream(request) {
-      requests.push({ messages: [...request.messages] });
-      const content = requests.length === 1
-        ? "Checked current state. The file write outcome is unknown.\n"
-        : "Continued after review.\n";
+      requests.push({ messages: [...request.messages] as typeof requests[number]["messages"] });
+      const content = "Continued directly.\n";
       yield { type: "text", delta: content };
       yield { type: "done", message: { content, toolCalls: [] }, finishReason: "stop" };
     },
@@ -165,42 +174,27 @@ it("recovers a crashed CLI session itself through a read-only review and confirm
       instructions={{ text: "", sources: [] }} showReasoningFlag={false}
       provider={provider} tools={[]}
       mcp={{ sources: [], statuses: [], warnings: [] }} session={reopened} resumed={prepared.session}
+      resumeNotice={prepared.notice}
     />,
     { stdin, stdout, interactive: true, patchConsole: false, exitOnCtrlC: false },
   );
   try {
     await vi.waitFor(() => expect(stdin.setRawMode).toHaveBeenCalledWith(true), { timeout: 10_000 });
-    await vi.waitFor(() => expect(frames.join("")).toContain("interrupted turn"), { timeout: 10_000 });
+    await vi.waitFor(() => expect(frames.join("")).toContain("unanswered tool"), { timeout: 10_000 });
     expect(loadSession(reopened.file).runs[0]?.end).toMatchObject({ status: "interrupted", source: "recovered" });
 
     stdin.write("continue please");
     await vi.waitFor(() => expect(frames.join("")).toContain("continue please"), { timeout: 10_000 });
     stdin.write("\r");
-    await vi.waitFor(() => expect(frames.join("")).toContain("Checked current state."), { timeout: 10_000 });
+    await vi.waitFor(() => expect(frames.join("")).toContain("Continued directly."), { timeout: 10_000 });
     expect(requests).toHaveLength(1);
-    expect(requests[0]?.messages.at(-1)).toMatchObject({ role: "user", runtime: "recovery" });
-    expect(frames.join("")).not.toContain("Cooper Desktop");
+    expect(requests[0]?.messages.at(-1)).toMatchObject({ role: "user", content: "continue please" });
+    expect(requests[0]?.messages.at(-1)?.runtime).toBeUndefined();
+    const toolMsg = requests[0]?.messages.find((m) => m.role === "tool");
+    expect(typeof toolMsg?.content === "string" && toolMsg.content).toContain("Do not assume it succeeded");
 
-    await vi.waitFor(() => {
-      const output = frames.join("");
-      const finished = output.lastIndexOf("Read-only recovery review finished.");
-      expect(finished).toBeGreaterThanOrEqual(0);
-      expect(output.slice(finished)).toContain("continue please");
-    }, { timeout: 10_000 });
-    // The held prompt is back in the editor; Enter confirms continuation.
-    stdin.write("\r");
-    await vi.waitFor(() => expect(frames.join("")).toContain("Continued after review."), { timeout: 10_000 });
-    expect(requests).toHaveLength(2);
-    expect(requests[1]?.messages.at(-1)).toMatchObject({ role: "user", content: "continue please" });
     const saved = loadSession(reopened.file);
-    expect(saved.needsReview).toBe(false);
-    expect(saved.runs.map(({ reviewOnly, reviewConfirmed, end }) => ({
-      reviewOnly, reviewConfirmed, status: end?.status,
-    }))).toEqual([
-      { reviewOnly: undefined, reviewConfirmed: undefined, status: "interrupted" },
-      { reviewOnly: true, reviewConfirmed: undefined, status: "completed" },
-      { reviewOnly: undefined, reviewConfirmed: true, status: "completed" },
-    ]);
+    expect(saved.runs.map(({ end }) => end?.status)).toEqual(["interrupted", "completed"]);
   } finally {
     app.unmount();
     await app.waitUntilExit();
@@ -208,7 +202,7 @@ it("recovers a crashed CLI session itself through a read-only review and confirm
   }
 }, 40_000);
 
-it("marks an interrupted side-effecting tool uncertain and reviews it before continuing", async () => {
+it("continues directly after a side-effecting tool aborts mid-execution with its recorded error result", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cooper-tool-abort-"));
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: vi.fn() });
   const stdout = Object.assign(new PassThrough(), { isTTY: true, columns: 120, rows: 24 });
@@ -238,16 +232,15 @@ it("marks an interrupted side-effecting tool uncertain and reviews it before con
       throw new Error("write interrupted after it may have touched the file");
     },
   };
+  const seenLastMessages: unknown[] = [];
   let requests = 0;
   const provider: Provider = {
     async *stream(request) {
       requests += 1;
-      const last = request.messages.at(-1);
-      const content = last?.role === "user" && last.runtime === "recovery"
-        ? "Reviewed: the interrupted write outcome is unknown.\n"
-        : last?.role === "user" && last.content === "continue please"
-          ? "Continued after review.\n"
-          : null;
+      seenLastMessages.push(request.messages.at(-1));
+      const content = requests === 1
+        ? null
+        : "Continued normally.\n";
       if (content === null) {
         yield {
           type: "done", finishReason: "tool_calls",
@@ -276,31 +269,21 @@ it("marks an interrupted side-effecting tool uncertain and reviews it before con
     stdin.write("\r");
     await vi.waitFor(() => expect(toolStarted).toBe(true), { timeout: 10_000 });
     stdin.write("\x1b");
-    await vi.waitFor(() => expect(frames.join("")).toContain("interrupted turn with unverified tool outcomes"), { timeout: 10_000 });
+    await vi.waitFor(() => expect(frames.join("")).toContain("Interrupted."), { timeout: 10_000 });
     const interrupted = loadSession(writer.file);
-    expect(interrupted.runs[0]?.end).toMatchObject({ status: "stopped", reason: "user-stop", phase: "tool" });
-    expect(interrupted.needsReview).toBe(true);
-    expect([...interrupted.toolUi.values()].some(({ requiresReview }) => requiresReview)).toBe(true);
+    expect(interrupted.runs[0]?.end).toMatchObject({ status: "stopped", reason: "user-stop" });
+    expect([...interrupted.toolUi.values()].every(({ requiresReview }) => !requiresReview)).toBe(true);
+    expect(interrupted.messages.some((m) => m.role === "tool" && m.content.includes("write interrupted"))).toBe(true);
     expect(requests).toBe(1);
 
     stdin.write("continue please");
     await vi.waitFor(() => expect(frames.join("")).toContain("continue please"), { timeout: 10_000 });
     stdin.write("\r");
-    await vi.waitFor(() => expect(frames.join("")).toContain("Reviewed: the interrupted write outcome is unknown."), { timeout: 10_000 });
+    await vi.waitFor(() => expect(frames.join("")).toContain("Continued normally."), { timeout: 10_000 });
     expect(requests).toBe(2);
-    await vi.waitFor(() => expect(frames.join("")).toContain("Read-only recovery review finished."), { timeout: 10_000 });
-    stdin.write("\r");
-    await vi.waitFor(() => expect(frames.join("")).toContain("Continued after review."), { timeout: 10_000 });
-    expect(requests).toBe(3);
+    expect(seenLastMessages[1]).toMatchObject({ role: "user", content: "continue please" });
     const saved = loadSession(writer.file);
-    expect(saved.needsReview).toBe(false);
-    expect(saved.runs.map(({ end, reviewOnly, reviewConfirmed }) => ({
-      status: end?.status, reviewOnly, reviewConfirmed,
-    }))).toEqual([
-      { status: "stopped", reviewOnly: undefined, reviewConfirmed: undefined },
-      { status: "completed", reviewOnly: true, reviewConfirmed: undefined },
-      { status: "completed", reviewOnly: undefined, reviewConfirmed: true },
-    ]);
+    expect(saved.runs.map(({ end }) => end?.status)).toEqual(["stopped", "completed"]);
   } finally {
     app.unmount();
     await app.waitUntilExit();

@@ -15,12 +15,12 @@ import {
   type ChatRequest,
   type LoadedInstructions,
   type LoadedSession,
+  type Message,
   type Provider,
   type ProviderEvent,
 } from "@cooper/core";
 import type { Config } from "@cooper/host";
 import { runHeadless } from "../src/headless.js";
-import { requireReadySession } from "../src/session-run.js";
 
 const config: Config = {
   protocol: "openai-chat",
@@ -66,10 +66,60 @@ it.skipIf(!hasSessionLocks())("stops a v2 headless run when it cannot durably di
     const saved = loadSession(writer.file);
     expect(saved.runs[0]?.end).toMatchObject({ status: "failed", reason: "storage-error", phase: "storage" });
     expect([...saved.toolUi.values()][0]?.recovery).toBe("unconfirmed");
-    expect(() => requireReadySession(saved)).toThrow("Cooper CLI");
+    expect(saved.integrity.cutTail).toBeUndefined();
     expect(await readFile(writer.file, "utf8")).not.toContain('"type":"tool-dispatched"');
   } finally {
     writer.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("resumes an interrupted durable session in headless with synthesized outcome-unknown results", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "cooper-headless-resume-"));
+  let writer: SessionWriter | undefined;
+  try {
+    writer = SessionWriter.create({ cwd: root, home: root, model: config.model, version: 3 });
+    writer.appendMessage({ role: "user", content: "Change the file" }, undefined, undefined,
+      { kind: "submission", requestId: "req-crash", turnId: "turn-crash" });
+    writer.startRun("turn-crash");
+    const call = { id: "call-crash", name: "write_file", arguments: '{"path":"a.txt"}' };
+    writer.recordEvent({ type: "assistant-done", content: "", toolCalls: [call] }, []);
+    writer.beforeTool(call, true);
+    writer.close();
+
+    const beforeResume = await readFile(writer.file);
+    const loaded = loadSession(writer.file);
+    expect(loaded.integrity.synthesizedResults).toBe(1);
+    const reopened = SessionWriter.from(loaded, { writeV2: true });
+    writer = reopened;
+    expect(await readFile(writer.file)).toEqual(beforeResume);
+
+    const requests: Message[][] = [];
+    const provider: Provider = {
+      async *stream(request) {
+        requests.push([...request.messages]);
+        yield { type: "text", delta: "Checked state and continued." };
+        yield { type: "done", message: { content: "Checked state and continued.", toolCalls: [] }, finishReason: "stop" };
+      },
+    };
+    const out = collector();
+    const err = collector();
+    const code = await runHeadless({
+      config, root, mode: "ask", prompt: "Continue after the crash", provider,
+      instructions: noInstructions, showReasoning: false, out, err,
+      session: reopened, resumed: loaded,
+    });
+    expect(code).toBe(0);
+    expect(out.text).toContain("Checked state and continued.");
+    expect(requests).toHaveLength(1);
+    const toolMessage = requests[0]!.find((m) => m.role === "tool");
+    expect(toolMessage).toMatchObject({ role: "tool", isError: true });
+    expect(toolMessage?.content).toContain("Do not assume it succeeded");
+    expect(requests[0]!.at(-1)).toMatchObject({ role: "user", content: "Continue after the crash" });
+    const saved = loadSession(writer.file);
+    expect(saved.runs.map(({ end }) => end?.status)).toEqual(["interrupted", "completed"]);
+  } finally {
+    writer?.close();
     await rm(root, { recursive: true, force: true });
   }
 });

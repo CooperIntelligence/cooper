@@ -37,8 +37,6 @@ export type SessionRun = {
   startedAt: string;
   stopRequested?: StopCause;
   end?: RunEnd;
-  reviewOnly?: boolean;
-  reviewConfirmed?: boolean;
 };
 
 export type Submission = { requestId: string; turnId: string; text: string };
