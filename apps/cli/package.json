@@ -28,7 +28,7 @@
     "dist/cooper.mjs"
   ],
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.13.0"
   },
   "publishConfig": {
     "access": "public"

@@ -26,11 +26,16 @@
       <div id="workspace-path" class="workspace-path" hidden></div>
       <div class="session-heading"><h2>Conversations</h2><button id="new-chat" type="button" aria-label="New conversation">+</button></div>
       <nav id="sessions" aria-label="Conversations"></nav>
+      <p id="sessions-empty" class="sessions-empty" hidden>No conversations yet</p>
       <button id="model-settings" class="sidebar-settings" type="button" aria-haspopup="dialog">Model settings</button>
     </aside>
     <main id="main" data-view="new">
       <header class="topbar">
-        <h1 id="conversation-title">Conversation</h1>
+        <div class="topbar-left">
+          <button id="toggle-sidebar-top" class="sidebar-toggle topbar-toggle" type="button" aria-label="Toggle sidebar" aria-controls="sidebar" aria-expanded="true" hidden><span class="sidebar-icon" aria-hidden="true"></span></button>
+          <h1 id="conversation-title">Conversation</h1>
+        </div>
+        <button id="session-grants" class="topbar-grants" type="button" hidden>Grants · 0</button>
       </header>
       <section id="conversation" class="conversation" aria-label="Conversation">
         <p id="empty" class="empty" hidden>Start a conversation.</p>
@@ -46,19 +51,30 @@
             <button id="new-workspace" type="button">Open workspace</button>
           </div>
         </section>
+        <div id="warnings" class="warning-list" role="status" hidden></div>
         <div id="error" class="error" role="alert" hidden></div>
         <div id="run-status" class="pending-draft run-status" hidden>
           <span id="run-detail" role="status"></span>
+          <button id="refresh-run" type="button" hidden>Refresh</button>
           <button id="continue-turn" type="button" hidden>Continue</button>
         </div>
-        <section id="approval" class="approval" aria-labelledby="approval-title" hidden>
+        <section id="approval" class="approval" aria-labelledby="approval-title" tabindex="-1" hidden>
           <h2 id="approval-title"></h2>
+          <p id="approval-changed" class="approval-changed" role="status" hidden></p>
           <pre id="approval-preview" tabindex="0"></pre>
-          <div class="actions">
+          <p id="session-grant-note" class="setup-note" hidden></p>
+          <div id="approval-actions" class="actions">
             <button id="stop-approval" type="button">Stop</button>
             <button id="deny" type="button">Deny</button>
             <button id="allow-session" type="button">Allow for session</button>
             <button id="allow" class="primary" type="button">Approve</button>
+          </div>
+          <div id="session-confirm" class="session-confirm" hidden>
+            <p>Allow this action and identical calls for the rest of this conversation. Grants stay in memory only, are not written to disk, and are cleared when you switch or start a conversation.</p>
+            <div class="actions session-confirm-actions">
+              <button id="cancel-session-grant" type="button">Back</button>
+              <button id="confirm-session-grant" class="primary" type="button">Confirm session grant</button>
+            </div>
           </div>
         </section>
         <form id="composer" hidden>
@@ -90,6 +106,7 @@
             </div>
             <div class="composer-readouts">
               <span id="activity" role="status"></span>
+              <select id="model-tier" class="model-tier" aria-label="Model tier" hidden></select>
               <span id="model" class="model"></span>
             </div>
             <div class="composer-action">
@@ -103,7 +120,10 @@
     <dialog id="command-output" class="command-output" aria-labelledby="command-title">
       <h2 id="command-title"></h2>
       <dl id="command-details"></dl>
-      <button id="close-command-output" type="button" autofocus>Close</button>
+      <div class="dialog-actions">
+        <button id="clear-grants" type="button" hidden>Clear session grants</button>
+        <button id="close-command-output" type="button" autofocus>Close</button>
+      </div>
     </dialog>
     <dialog id="model-setup" class="model-setup" aria-labelledby="setup-title">
       <div class="setup-heading">
@@ -126,6 +146,7 @@
           <label>Model ID
             <input id="setup-model" type="text" spellcheck="false" required>
           </label>
+          <p id="setup-tier-note" class="setup-note" hidden></p>
           <label>API key
             <input id="setup-key" type="password" spellcheck="false" aria-describedby="setup-key-note">
             <span id="setup-key-note" class="setup-note" hidden>The saved key will be used if you leave this field blank.</span>

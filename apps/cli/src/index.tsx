@@ -5,6 +5,7 @@ import React from "react";
 import { render } from "ink";
 import cliPackage from "../package.json" with { type: "json" };
 import {
+  SessionUnavailableError,
   SessionWriter,
   discoverSkills,
   isDurableSessionVersion,
@@ -264,6 +265,9 @@ async function main(): Promise<void> {
       session = SessionWriter.create({ cwd: root, model: config.model, version: 3 });
     }
   } catch (error) {
+    if (error instanceof SessionUnavailableError) {
+      fail(`${error.message} Upgrade Node.js to 22.13+ or pass --no-session to run without session persistence.`);
+    }
     fail(error);
   }
 

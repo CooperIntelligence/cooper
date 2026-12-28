@@ -3,6 +3,11 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { permissionModeNotice } from "../src/runtime-notice.js";
+import { estimateMessageTokens } from "../src/context/estimator.js";
+import { hashAssistantFields } from "../src/provider/continuation.js";
+import { toOpenAIMessages } from "../src/provider/openai-compatible.js";
+import { toAnthropicMessages } from "../src/provider/anthropic.js";
+import { toInputItems } from "../src/provider/openai-responses.js";
 import {
   SessionWriter,
   createSession,
@@ -260,6 +265,53 @@ describe("SessionWriter", () => {
     expect(loadSession(writer.file).messages).toEqual([
       { role: "assistant", content: "answer", continuation },
     ]);
+  });
+
+  it("persists displayReasoning across messages and checkpoints without putting it on the wire", () => {
+    const { home, cwd } = makeWorkspace();
+    const writer = createSession({ cwd, model: "test-model", home });
+    const displayReasoning = "DISPLAY_ONLY_SECRET_THOUGHT";
+    writer.recordEvent({ type: "assistant-done", content: "", toolCalls: [toolCall], displayReasoning }, []);
+    expect(writer.recordEvent({
+      type: "tool-end",
+      call: toolCall,
+      summary: "Read file",
+      result: { content: "file body" },
+      isError: false,
+      denied: false,
+      durationMs: 1,
+      mutable: false,
+      actionKind: "fs.read",
+    }, [])).toBeNull();
+    writer.appendCheckpoint("summarize", [{ role: "user", content: "kept tail" }]);
+
+    writer.recordEvent({ type: "assistant-done", content: "answer", toolCalls: [], displayReasoning }, []);
+
+    const loaded = loadSession(writer.file);
+    expect(loaded.messages.at(-1)).toEqual({ role: "assistant", content: "answer", displayReasoning });
+
+    const toolAssistant: Message = {
+      role: "assistant", content: "", toolCalls: [toolCall], displayReasoning,
+      continuation: {
+        protocol: "openai-chat", endpoint: "ep", model: "m", scope: "message",
+        messageAnchor: hashAssistantFields("", [toolCall]), payload: { reasoningContent: "protocol-thought" },
+      },
+    };
+    const baseline: Message = {
+      role: "assistant", content: "", toolCalls: [toolCall], continuation: toolAssistant.continuation,
+    };
+    expect(estimateMessageTokens(toolAssistant)).toBe(estimateMessageTokens(baseline));
+
+    const openaiWire = toOpenAIMessages([toolAssistant], { protocol: "openai-chat", endpoint: "ep", model: "m" });
+    expect(JSON.stringify(openaiWire)).not.toContain(displayReasoning);
+    expect(JSON.stringify(openaiWire)).toContain("protocol-thought");
+
+    const anthropicWire = toAnthropicMessages([toolAssistant], undefined, []);
+    expect(JSON.stringify(anthropicWire.messages)).not.toContain(displayReasoning);
+    expect(anthropicWire.historyHash).toBe(toAnthropicMessages([toolAssistant]).historyHash);
+
+    const responsesWire = toInputItems(toolAssistant, { protocol: "openai-chat", endpoint: "ep", model: "m" }, "seed");
+    expect(JSON.stringify(responsesWire)).not.toContain(displayReasoning);
   });
 
   it("records a tool result with its display summary", () => {

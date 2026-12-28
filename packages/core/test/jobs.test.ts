@@ -61,6 +61,68 @@ describe("JobService", () => {
     expect(second.stderr).toBe("");
   });
 
+  it("advances stdout and stderr cursors independently without repeating already-read bytes", async () => {
+    const local = new JobService();
+    const localOwner = "stream-cursors";
+    const suffix = `${process.pid}-${Date.now()}`;
+    const gateA = path.join(root, `gate-a-${suffix}`);
+    const gateB = path.join(root, `gate-b-${suffix}`);
+    const gateC = path.join(root, `gate-c-${suffix}`);
+    const script = [
+      "const fs = require('node:fs');",
+      "const wait = (f, next) => { const t = setInterval(() => { if (fs.existsSync(f)) { clearInterval(t); next(); } }, 10); };",
+      "console.error('err-long-11111111');",
+      `wait(${JSON.stringify(gateA)}, () => { process.stdout.write('out-1'); wait(${JSON.stringify(gateB)}, () => {`,
+      "  console.error('err-2'); process.stdout.write('-out-2');",
+      `  wait(${JSON.stringify(gateC)}, () => { console.error('err-3'); process.exit(0); });`,
+      "}); });",
+    ].join(" ");
+    const started = local.start({ owner: localOwner, command: "gated-streams", cwd: root, executable: process.execPath, args: ["-e", script] });
+    expect(started.started).toBe(true);
+    if (!started.started) return;
+    const id = started.job.id;
+
+    const drain = async (done: (acc: { out: string; err: string }) => boolean) => {
+      const acc = { out: "", err: "" };
+      const deadline = Date.now() + 5_000;
+      while (!done(acc) && Date.now() < deadline) {
+        const chunk = await local.read(localOwner, id);
+        acc.out += chunk.stdout;
+        acc.err += chunk.stderr;
+        if (!done(acc)) await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      return { out: acc.out.replace(/\r/g, ""), err: acc.err.replace(/\r/g, "") };
+    };
+
+    try {
+      const s1 = await drain((a) => a.err.includes("err-long-11111111"));
+      expect(s1).toEqual({ out: "", err: "err-long-11111111\n" });
+
+      await fs.writeFile(gateA, "go");
+      const s2 = await drain((a) => a.out.includes("out-1"));
+      expect(s2).toEqual({ out: "out-1", err: "" });
+
+      // stdout total (5) is now far smaller than stderr total (18): a shared
+      // cursor would replay the tail of already-consumed stderr here.
+      await fs.writeFile(gateB, "go");
+      const s3 = await drain((a) => a.out.includes("-out-2") && a.err.includes("err-2"));
+      expect(s3).toEqual({ out: "-out-2", err: "err-2\n" });
+
+      await fs.writeFile(gateC, "go");
+      const s4 = await drain((a) => a.err.includes("err-3"));
+      expect(s4).toEqual({ out: "", err: "err-3\n" });
+      const exited = await local.wait(localOwner, id, 5_000);
+      expect(exited.exited).toBe(true);
+
+      const afterExit = await local.read(localOwner, id);
+      expect(afterExit.stdout).toBe("");
+      expect(afterExit.stderr).toBe("");
+      expect(local.list(localOwner).find((job) => job.id === id)?.unreadChars).toBe(0);
+    } finally {
+      await local.shutdown();
+    }
+  }, 20_000);
+
   it("does not kill a job when a wait times out", async () => {
     const started = service.start({
       owner,
@@ -158,6 +220,34 @@ describe("JobService", () => {
     // The window is bounded: never the full 200k.
     expect(chunk.stdout.length).toBeLessThanOrEqual(60_000);
     expect(chunk.stdout.length).toBeGreaterThan(0);
+  }, 15_000);
+
+  it("reports truncated stderr overflow once and clears it independently of stdout", async () => {
+    const local = new JobService();
+    const localOwner = "stderr-overflow";
+    const started = local.start({
+      owner: localOwner,
+      command: "stderr-flood",
+      cwd: root,
+      executable: process.execPath,
+      args: ["-e", "process.stderr.write('y'.repeat(200000))"],
+    });
+    expect(started.started).toBe(true);
+    if (!started.started) return;
+
+    try {
+      await local.wait(localOwner, started.job.id, 10_000);
+      const first = await local.read(localOwner, started.job.id);
+      expect(first.truncated).toBe(true);
+      expect(first.stderr.length).toBeLessThanOrEqual(60_000);
+      expect(first.stderr.length).toBeGreaterThan(0);
+
+      const second = await local.read(localOwner, started.job.id);
+      expect(second.truncated).toBe(false);
+      expect(second.stderr).toBe("");
+    } finally {
+      await local.shutdown();
+    }
   }, 15_000);
 
   it("keeps starting jobs at the cap by evicting finished ones", async () => {

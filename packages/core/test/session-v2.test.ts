@@ -3,8 +3,8 @@ import { once } from "node:events";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
-import { hasSessionLocks, loadSession, SessionBusyError, SessionWriter, sessionWriterBusy, type ToolCall } from "../src/index.js";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { hasSessionLocks, loadSession, SessionBusyError, SessionUnavailableError, SessionWriter, sessionWriterBusy, type ToolCall } from "../src/index.js";
 
 let home: string;
 let writer: SessionWriter | undefined;
@@ -26,6 +26,17 @@ function start() {
 }
 
 const calls: ToolCall[] = ["edit", "shell", "read"].map((name) => ({ id: name, name, arguments: "{}" }));
+
+it("reports the required Node version when node:sqlite is not enabled by default", () => {
+  const spy = vi.spyOn(process, "getBuiltinModule").mockReturnValue(undefined as never);
+  try {
+    expect(() => SessionWriter.create({ cwd: home, home, model: "test", version: 3 })).toThrow(SessionUnavailableError);
+    expect(() => SessionWriter.create({ cwd: home, home, model: "test", version: 3 })).toThrow(/Node\.js 22\.13\.0.*running /);
+    expect(spy).toHaveBeenCalledWith("node:sqlite");
+  } finally {
+    spy.mockRestore();
+  }
+});
 
 itWithLocks("preserves real results and recovers missing results only after obtaining write access", () => {
   const session = start();

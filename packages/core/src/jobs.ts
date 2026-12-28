@@ -87,8 +87,9 @@ type InternalJob = {
   child: ChildProcess;
   out: StreamWindow;
   err: StreamWindow;
-  /** Model read cursor; only bytes after it are "unread". Shared by both streams. */
-  readCursor: number;
+  /** Per-stream model read cursors; stdout and stderr advance independently. */
+  outCursor: number;
+  errCursor: number;
   waiters: Set<Waiter>;
   exitWaiters: Set<(job: InternalJob) => void>;
   deadlineTimer?: NodeJS.Timeout;
@@ -146,7 +147,8 @@ export class JobService {
       child,
       out: { window: "", total: 0, windowStart: 0, droppedUnread: false },
       err: { window: "", total: 0, windowStart: 0, droppedUnread: false },
-      readCursor: 0,
+      outCursor: 0,
+      errCursor: 0,
       waiters: new Set(),
       exitWaiters: new Set(),
     };
@@ -164,7 +166,7 @@ export class JobService {
       job.deadlineTimer.unref?.();
     }
 
-    const append = (stream: StreamWindow, chunk: string) => {
+    const append = (stream: StreamWindow, chunk: string, cursor: number) => {
       if (chunk.length === 0) return;
       stream.window += chunk;
       stream.total += chunk.length;
@@ -173,21 +175,21 @@ export class JobService {
         // Drop the oldest bytes. Unread data lost this way is reported as
         // truncation on the next read; later bytes keep draining either way
         // so a loud child can never block the pipe.
-        if (job.readCursor < stream.windowStart + overflow) stream.droppedUnread = true;
+        if (cursor < stream.windowStart + overflow) stream.droppedUnread = true;
         stream.window = stream.window.slice(overflow);
         stream.windowStart += overflow;
       }
       this.#notifyOutput(job);
     };
 
-    child.stdout?.setEncoding("utf8").on("data", (chunk: string) => append(job.out, chunk));
-    child.stderr?.setEncoding("utf8").on("data", (chunk: string) => append(job.err, chunk));
+    child.stdout?.setEncoding("utf8").on("data", (chunk: string) => append(job.out, chunk, job.outCursor));
+    child.stderr?.setEncoding("utf8").on("data", (chunk: string) => append(job.err, chunk, job.errCursor));
 
     child.on("error", (error) => {
       const detail = (error as NodeJS.ErrnoException).code === "ENOENT"
         ? `Could not launch ${options.executable} in ${options.cwd}. Check the working directory and shell setting in config.json.`
         : `Error: failed to run command: ${error.message}`;
-      append(job.err, `${detail}\n`);
+      append(job.err, `${detail}\n`, job.errCursor);
       this.#settle(job, "exited", null, null);
     });
     child.on("close", (code, signal) => {
@@ -323,13 +325,13 @@ export class JobService {
   }
 
   #view(job: InternalJob): JobView {
-    const unread = Math.max(0, job.out.total - job.readCursor) +
-      Math.max(0, job.err.total - job.readCursor);
+    const unread = Math.max(0, job.out.total - job.outCursor) +
+      Math.max(0, job.err.total - job.errCursor);
     return {
       ...job.record,
       unreadChars: unread,
-      truncated: (job.out.droppedUnread && job.readCursor <= job.out.windowStart) ||
-        (job.err.droppedUnread && job.readCursor <= job.err.windowStart),
+      truncated: (job.out.droppedUnread && job.outCursor <= job.out.windowStart) ||
+        (job.err.droppedUnread && job.errCursor <= job.err.windowStart),
     };
   }
 
@@ -342,10 +344,11 @@ export class JobService {
   }
 
   #chunk(job: InternalJob): JobOutputChunk {
-    const out = this.#slice(job.out, job.readCursor);
-    const err = this.#slice(job.err, job.readCursor);
-    const truncated = job.out.droppedUnread || job.err.droppedUnread;
-    job.readCursor = job.out.total;
+    const out = this.#slice(job.out, job.outCursor);
+    const err = this.#slice(job.err, job.errCursor);
+    const truncated = out.dropped || err.dropped;
+    job.outCursor = job.out.total;
+    job.errCursor = job.err.total;
     job.out.droppedUnread = false;
     job.err.droppedUnread = false;
     const { record } = job;

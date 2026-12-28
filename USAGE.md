@@ -26,7 +26,7 @@ Loading... or you can send us a MacBook :)
 
 ### npm
 
-需要 Node.js >= 22.12.0。`rc` 候选版通过 npm 默认的 `latest` 指针分发，直接安装即可拿到最新 rc；`alpha` 实验线用 `@alpha`：
+需要 Node.js >= 22.13.0。`rc` 候选版通过 npm 默认的 `latest` 指针分发，直接安装即可拿到最新 rc；`alpha` 实验线用 `@alpha`：
 
 ```bash
 npm install -g @cooper-intelligence/cooper-code
@@ -37,7 +37,7 @@ cooper --version
 
 ### 从源码运行
 
-Node.js >= 22.12.0
+Node.js >= 22.13.0
 
 ```bash
 npm install
@@ -135,13 +135,15 @@ echo "列出行数最多的文件" | npm run dev -- -p
 | `/clear`（`/new`、`/reset`） | 开启新对话，保留原会话文件与当前模式 |
 | `/sessions`、`/resume <id>` | 列出会话，或切换到已有会话（id 可用唯一前缀） |
 | `/compact` | 在达到摘要阈值时手动压缩上下文 |
-| `/sera`、`/cher`、`/thr` | 切换模型档位 |
+| `/sera`、`/cher`、`/thr` | 切换模型档位（CLI 与 Desktop 均支持；Desktop 也可在输入框旁下拉选择） |
 | `/status` | 查看生效配置、来源与上下文占用 |
 | `/metrics` | 查看本进程最近一次 run 的 token、缓存、延迟、工具与审批汇总 |
 | `/config [设置项]` | 打开配置编辑器：Enter 编辑，Ctrl+S 保存并应用，Esc 先退出编辑态、再按一次关闭编辑器 |
 | `/reload` | 重新读取外部修改过的 `config.json` |
 | `/tools`、`/mcp`、`/skills` | 查看工具与能力、MCP 状态、已发现的 Skill |
 | `/skill <name> [请求]` | 为本轮选择一个 Skill |
+
+Desktop 目前支持模式命令、`/help`、`/clear`（及别名 `/new` `/reset`）、`/sessions`、`/resume`、`/status`、`/config` 和 `/sera`、`/cher`、`/thr`，其余命令仍只在 CLI 提供；Desktop 切换会话与新对话保持窗口当前权限模式。
 
 命令只在空闲时执行：任务进行中输入命令会提示等待（`/skill` 例外，忙碌时被静默忽略，不发送也不提示）；以 `/` 开头但不匹配的输入会报 `Unknown command`，不会发给模型。模式切换只在空闲时生效，且不会改写已发送的系统提示。
 
@@ -233,7 +235,7 @@ echo "列出行数最多的文件" | npm run dev -- -p
 - 会话保存在 `~/.cooper/projects/<工作区标识>/sessions/<id>.jsonl`，默认对 TUI 和无头运行都生效。
 - `--sessions` 或 `/sessions` 列出当前工作区的会话；`--resume <id>` / `/resume <id>` 继续；`--no-session` 关闭本次持久化。
 - `/clear` 开启新对话，原会话文件保留。
-- 展示用推理和进程内授权不写入会话文件。
+- 完整 assistant 回合的展示推理以 `displayReasoning` 字段随 assistant 消息写入会话文件，仅用于恢复时的界面转录展示（不发给模型、不进默认 stdout/stderr/metrics）；重试失败 attempt 的半截思考不落盘。进程内会话授权不写入会话文件。
 
 ### Desktop 草稿与回合恢复
 

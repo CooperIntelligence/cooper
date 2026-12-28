@@ -4,20 +4,20 @@ import { stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
   JobService, SessionGrants, SessionWriter, createRunCommandTool, createAutoReviewer, createSkillTool, diffText, discoverSkills,
-  hasSessionLocks, isDurableSessionVersion, isRuntimeNotice, jobScope, latestRuntimeNotice, listSessions, loadPermissionRules, loadProjectInstructions, loadSession, newSessionId, permissionModeNotice,
+  hasSessionLocks, isDurableSessionVersion, isRuntimeNotice, jobScope, latestRuntimeNotice, listSessions, loadPermissionRules, loadProjectInstructions, loadSession, modelTierNames, newSessionId, permissionModeNotice,
   resumeSession, runAgent, sessionWriterBusy, sessionsDir, workspaceKey,
-  type ApprovalOutcome, type ApprovalRequest, type LoadedSession, type Message,
+  type ApprovalOutcome, type ApprovalRequest, type LoadedSession, type Message, type ModelTier,
   type ModeName, type Provider, type RunPhase, type SkillCatalog, type StopCause, type Tool, type ToolCall,
 } from "@cooper/core";
 import {
-  buildSystemPrompt, configureWebSearchTool, createProvider, loadConfig, modelBudget, needsResumeBudgetCheck,
+  buildSystemPrompt, compactForModel, configureWebSearchTool, createProvider, loadConfig, modelBudget, needsResumeBudgetCheck,
   prepareTools, selectModelTier, transitionMessage, type Config, type PreparedTools,
   writeSettingsDocument, type SettingsDocument,
 } from "@cooper/host";
 import { parseCommand } from "@cooper/host/commands";
 import { DESKTOP_COMMANDS, type DesktopCommandName } from "./commands.js";
 import type { Draft, DraftStore } from "./drafts.js";
-import type { ActiveTool, ApprovalEvent, DesktopCommandResult, DesktopDraft, DesktopEvent, DesktopMode, DesktopState, DesktopSubmission, RunDisplay, ToolDisplay } from "./ipc.js";
+import type { ActiveTool, ApprovalEvent, ContextNoteDisplay, DesktopCommandResult, DesktopDraft, DesktopEvent, DesktopMode, DesktopState, DesktopSubmission, RunDisplay, ToolDisplay } from "./ipc.js";
 
 type Workspace = {
   root: string;
@@ -26,6 +26,7 @@ type Workspace = {
   skills: SkillCatalog;
   tools: Tool[];
   prepared: PreparedTools;
+  permissionWarnings: string[];
 };
 
 type Chat = {
@@ -39,9 +40,38 @@ type Chat = {
   writer: SessionWriter | null;
   sessionId: string | null;
   saved?: LoadedSession;
-  notice: Message;
+  pendingNotices: Message[];
   preserveFittingHistory: boolean;
+  lastError?: string;
 };
+
+export type CompactionConfirmRequest = {
+  kind: "resume" | "switch" | "tier";
+  model: string;
+  estimated: number;
+  limit: number;
+  message: string;
+};
+
+class CompactCancelledError extends Error {
+  constructor(message = "Compaction was cancelled; the conversation and model were left unchanged.") {
+    super(message);
+    this.name = "CompactCancelledError";
+  }
+}
+
+const SUMMARY_STUB = /^\[Earlier conversation summary/;
+const TRUNCATE_STUB = /^\[\d+ earlier messages were dropped/;
+
+function contextNoteFor(text: string): ContextNoteDisplay | undefined {
+  if (SUMMARY_STUB.test(text)) {
+    return { role: "context-note", summary: "Earlier conversation summary (compacted context)", text };
+  }
+  if (TRUNCATE_STUB.test(text)) {
+    return { role: "context-note", summary: "Earlier messages dropped (context limit)", text };
+  }
+  return undefined;
+}
 
 function persist(error: Error | null): void {
   if (error) throw error;
@@ -94,9 +124,10 @@ export class DesktopRuntime {
   // Background jobs live in the Electron main process; each Chat owns its
   // scope so a new conversation never inherits another one's jobs.
   private readonly jobs = new JobService();
-  private opening?: Promise<DesktopState>;
+  private opening?: Promise<unknown>;
   private running?: Promise<DesktopState>;
   private controller?: AbortController;
+  private budgetController?: AbortController;
   private active?: { writer: SessionWriter; run: RunDisplay; phase: RunPhase };
   private approval?: { event: ApprovalEvent; resolve(outcome: ApprovalOutcome): void };
   private preparingTool = false;
@@ -107,6 +138,7 @@ export class DesktopRuntime {
     private readonly drafts: DraftStore,
     private readonly home?: string,
     private readonly useV2 = hasSessionLocks(),
+    private readonly confirmCompaction?: (request: CompactionConfirmRequest) => Promise<boolean>,
   ) {}
 
   getState(): DesktopState | null {
@@ -120,11 +152,12 @@ export class DesktopRuntime {
       running: Boolean(this.running) };
   }
 
-  saveConnection(config: Config, document: SettingsDocument, values: Record<string, unknown>): DesktopState | null {
+  async saveConnection(config: Config, document: SettingsDocument, values: Record<string, unknown>,
+    tier?: ModelTier | null): Promise<DesktopState | null> {
     this.requireIdle();
     const workspace = this.workspace;
     const chat = this.chat;
-    const selected = selectModelTier(config, chat?.config.modelSelection?.tier);
+    const selected = selectModelTier(config, tier !== undefined ? tier : chat?.config.modelSelection?.tier);
     const provider = createProvider(selected);
     if (!workspace || !chat) {
       writeSettingsDocument(document, values);
@@ -141,32 +174,31 @@ export class DesktopRuntime {
     const budgetChanged = (selected.modelSelection?.inputLimit ?? 0) < (previous.modelSelection?.inputLimit ?? 0);
     const checkBudget = budgetChanged || (Boolean(selected.modelSelection?.tier) &&
       (selected.model !== previous.model || selected.protocol !== previous.protocol || selected.baseURL !== previous.baseURL));
-    if (checkBudget) {
-      const budget = modelBudget(selected, chat.messages, tools, provider);
-      if (budget.estimated > budget.limit) {
-        throw new Error(`${transitionMessage(selected, budget)} Open a new conversation and try again.`);
-      }
-    }
 
-    writeSettingsDocument(document, values);
-    workspace.config = config;
-    workspace.tools = tools;
-    chat.config = selected;
-    chat.provider = provider;
-    chat.preserveFittingHistory ||= checkBudget;
-    return this.snapshot(workspace, chat);
+    return this.trackOpening(async () => {
+      const fit = await this.fitMessagesToConfig(selected, provider, chat.messages, tools, "switch", checkBudget);
+      writeSettingsDocument(document, values);
+      try {
+        if (chat.sessionId !== null) await this.persistModelChange(workspace, chat, fit.messages, selected, fit.compacted);
+      } catch (error) {
+        throw new Error(`Configuration saved. The running session kept its previous model. ${error instanceof Error ? error.message : String(error)}`);
+      }
+      if (fit.compacted && chat.sessionId === null) this.applyInMemoryCompaction(chat, fit.messages);
+      workspace.config = config;
+      workspace.tools = tools;
+      chat.config = selected;
+      chat.provider = provider;
+      chat.preserveFittingHistory ||= checkBudget;
+      return this.snapshot(workspace, chat);
+    });
   }
 
   async openWorkspace(directory: string): Promise<DesktopState> {
     this.requireIdle();
-    if (this.workspace && this.chat) this.drafts.flush(this.draftKey(this.workspace, this.chat));
-    const opening = this.prepareWorkspace(directory);
-    this.opening = opening;
-    try {
-      return await opening;
-    } finally {
-      this.opening = undefined;
-    }
+    return this.trackOpening(async () => {
+      if (this.workspace && this.chat) this.drafts.flush(this.draftKey(this.workspace, this.chat));
+      return this.prepareWorkspace(directory);
+    });
   }
 
   private async prepareWorkspace(directory: string): Promise<DesktopState> {
@@ -183,15 +215,18 @@ export class DesktopRuntime {
       shell: config.shell, webSearch: config.webSearch,
     });
     const tools = skills.skills.size ? [...prepared.tools, createSkillTool(skills)] : prepared.tools;
-    const workspace = { root, config, instructions: instructions.text, skills, prepared, tools };
+    const currentMode = this.chat?.mode;
+    const workspace: Workspace = {
+      root, config, instructions: instructions.text, skills, prepared, tools, permissionWarnings: [],
+    };
     try {
-      let chat = this.createChat(workspace);
+      let chat = this.createChat(workspace, undefined, currentMode);
       const key = this.draftKey(workspace, chat);
       let warning: string | undefined;
       try {
         const original = this.findAcceptedDraft(workspace, this.drafts.read(key));
         if (original) {
-          chat = this.createChat(workspace, original);
+          chat = this.createChat(workspace, original, currentMode);
           warning = this.clearDraft(key);
         }
       } catch { /* The regular draft view reports an unreadable draft or receipt. */ }
@@ -209,24 +244,24 @@ export class DesktopRuntime {
     }
   }
 
-  private createChat(workspace: Workspace, saved?: LoadedSession): Chat {
+  private createChat(workspace: Workspace, saved?: LoadedSession, mode?: DesktopMode): Chat {
     const config = selectModelTier(workspace.config, saved?.modelSelection?.tier);
-    const mode = config.defaultMode ?? "ask";
+    const activeMode = mode ?? config.defaultMode ?? "ask";
     const system = buildSystemPrompt({
       root: workspace.root, desktop: true, interactive: true,
       instructions: workspace.instructions, skills: workspace.skills,
     });
-    const notice = permissionModeNotice(mode);
+    const notice = permissionModeNotice(activeMode);
     const messages: Message[] = [{ role: "system", content: system }, ...(saved?.messages ?? [])];
-    if (!saved || !isDurableSessionVersion(saved.header.version) || latestRuntimeNotice(messages)?.content !== notice.content) messages.push(notice);
+    const pendingNotices: Message[] = [];
+    if (latestRuntimeNotice(messages)?.content !== notice.content) {
+      messages.push(notice);
+      pendingNotices.push(notice);
+    }
     const provider = createProvider(config);
     const preserveFittingHistory = needsResumeBudgetCheck(config, saved?.modelSelection);
-    if (saved && preserveFittingHistory) {
-      const budget = modelBudget(config, messages, workspace.tools, provider);
-      if (budget.estimated > budget.limit) throw new Error(transitionMessage(config, budget));
-    }
     return {
-      messages, config, provider, mode, notice, preserveFittingHistory,
+      messages, config, provider, mode: activeMode, pendingNotices, preserveFittingHistory,
       grants: new SessionGrants(),
       jobOwner: randomUUID(),
       writer: saved?.header.version === 1 ? SessionWriter.from(saved) : null,
@@ -235,23 +270,66 @@ export class DesktopRuntime {
     };
   }
 
-  newChat(id?: string): DesktopState {
+  async newChat(id?: string): Promise<DesktopState | null> {
     this.requireIdle();
     const { workspace, chat: previous } = this.current();
-    this.drafts.flush(this.draftKey(workspace, previous));
-    // Jobs belong to the conversation that started them; a new chat stops
-    // the previous owner's jobs instead of orphaning them.
-    void this.jobs.shutdown(previous.jobOwner);
     const saved = id === undefined ? undefined : resumeSession({ cwd: workspace.root, home: this.home, id });
-    const chat = this.createChat(workspace, saved);
-    const state = this.snapshot(workspace, chat);
-    this.chat = chat;
-    return state;
+    const chat = this.createChat(workspace, saved, previous.mode);
+    return this.trackOpening(async () => {
+      try {
+        if (saved && chat.preserveFittingHistory) {
+          const fit = await this.fitMessagesToConfig(chat.config, chat.provider, chat.messages, workspace.tools, "resume", true);
+          if (fit.compacted && chat.sessionId !== null) await this.persistModelChange(workspace, chat, fit.messages, chat.config, true);
+          if (fit.compacted && chat.sessionId === null) this.applyInMemoryCompaction(chat, fit.messages);
+          chat.preserveFittingHistory = true;
+        }
+        this.drafts.flush(this.draftKey(workspace, previous));
+        // Jobs belong to the conversation that started them; a new chat stops
+        // the previous owner's jobs instead of leaving them unowned.
+        void this.jobs.shutdown(previous.jobOwner);
+        this.chat = chat;
+        return this.snapshot(workspace, chat);
+      } catch (error) {
+        if (error instanceof CompactCancelledError) return null;
+        throw error;
+      }
+    });
+  }
+
+  async setModelTier(value: string): Promise<DesktopState | null> {
+    if (value !== "base" && !Object.hasOwn(modelTierNames, value)) throw new Error(`Unsupported model tier: ${value}`);
+    this.requireIdle();
+    const { workspace, chat } = this.current();
+    const tier = value === "base" ? null : value as ModelTier;
+    const selected = selectModelTier(workspace.config, tier);
+    const provider = createProvider(selected);
+    const checkBudget = needsResumeBudgetCheck(selected, chat.config.modelSelection);
+    return this.trackOpening(async () => {
+      try {
+        const fit = await this.fitMessagesToConfig(selected, provider, chat.messages, workspace.tools, "tier", checkBudget);
+        if (chat.sessionId !== null) await this.persistModelChange(workspace, chat, fit.messages, selected, fit.compacted);
+        if (fit.compacted && chat.sessionId === null) this.applyInMemoryCompaction(chat, fit.messages);
+        chat.config = selected;
+        chat.provider = provider;
+        chat.preserveFittingHistory ||= checkBudget;
+        return this.snapshot(workspace, chat);
+      } catch (error) {
+        if (error instanceof CompactCancelledError) return null;
+        throw error;
+      }
+    });
+  }
+
+  clearGrants(): DesktopState {
+    const { workspace, chat } = this.current();
+    chat.grants.clear();
+    this.emit({ type: "session-grants", grants: [] });
+    return this.snapshot(workspace, chat);
   }
 
   saveDraft(key: string, text: string): void {
     const { workspace, chat } = this.current();
-    if (key === this.draftKey(workspace, chat) && !this.running && !this.opening && !this.readDraft(workspace, chat).pending) {
+    if (key === this.draftKey(workspace, chat) && !this.opening && !this.readDraft(workspace, chat).pending) {
       this.drafts.edit(key, text);
     }
   }
@@ -277,7 +355,7 @@ export class DesktopRuntime {
       const notice = permissionModeNotice(mode);
       chat.mode = mode;
       chat.messages.push(notice);
-      chat.notice = notice;
+      chat.pendingNotices.push(notice);
     }
     return this.snapshot(workspace, chat);
   }
@@ -292,26 +370,26 @@ export class DesktopRuntime {
       return { kind: "command-error", message: `Unknown command /${command.name}. Type /help to list commands.` };
     }
     try {
-      return this.runCommand(key, input, command);
+      return await this.runCommand(key, input, command);
     } catch (error) {
       return { kind: "command-error", message: error instanceof Error ? error.message : String(error) };
     }
   }
 
-  private runCommand(key: string, input: string, command: { name: DesktopCommandName; args: string }): DesktopCommandResult {
+  private async runCommand(key: string, input: string, command: { name: DesktopCommandName; args: string }): Promise<DesktopCommandResult> {
     const { workspace, chat } = this.current();
     const draft = this.drafts.read(key);
     if (draft.pending) throw new Error("Check the pending draft before running a command.");
     if (command.name === "resume" && !command.args) throw new Error("Usage: /resume <id>. Use /sessions to show conversations.");
     if (command.name !== "resume" && command.args) throw new Error(`Usage: /${command.name}`);
 
-    let state: DesktopState;
+    let state: DesktopState | null;
     let resetConversation = false;
     let view: DesktopCommandResult["view"];
     switch (command.name) {
       case "clear":
       case "resume":
-        state = this.newChat(command.name === "resume" ? command.args : undefined);
+        state = await this.newChat(command.name === "resume" ? command.args : undefined);
         resetConversation = true;
         break;
       case "plan":
@@ -322,6 +400,11 @@ export class DesktopRuntime {
       case "accept-edits":
         state = this.setMode("acceptEdits");
         break;
+      case "sera":
+      case "cher":
+      case "thr":
+        state = await this.setModelTier(command.name);
+        break;
       case "help":
       case "sessions":
       case "status":
@@ -330,6 +413,8 @@ export class DesktopRuntime {
         view = command.name;
         break;
     }
+
+    if (!state) return { kind: "command", state: this.snapshot(workspace, this.current().chat), resetConversation: false };
 
     let warning: string | undefined;
     if (draft.text === input) {
@@ -359,6 +444,8 @@ export class DesktopRuntime {
         if (!run?.continuable || run.turnId !== turnId) throw new Error("This turn is no longer available to continue.");
         if (run.reviewed && !confirmReview) throw new Error("Confirm the recovery check before continuing.");
         persist(writer.recover(session));
+        this.flushNotices(writer, chat);
+        this.flushModelSelection(writer, chat);
         this.refresh(chat, loadSession(writer.file));
         const reviewOnly = run.needsReview && !run.reviewed;
         const message: Message = { role: "user", runtime: "recovery", content: reviewOnly
@@ -392,7 +479,9 @@ export class DesktopRuntime {
     const key = this.draftKey(workspace, chat);
     const previous = this.drafts.read(key);
     if (previous.pending) throw new Error("Check the pending draft before sending again.");
-    const version = chat.saved?.header.version ?? chat.writer?.header.version ?? (this.useV2 ? 3 : 1);
+    const storedVersion = chat.saved?.header.version ?? chat.writer?.header.version;
+    const version: 1 | 2 | 3 = storedVersion === 1 || storedVersion === 2 || storedVersion === 3
+      ? storedVersion : this.useV2 ? 3 : 1;
     const submission = isDurableSessionVersion(version)
       ? (previous.text === draftText && previous.submission) || { sessionId: chat.sessionId ?? newSessionId(), requestId: randomUUID() }
       : undefined;
@@ -406,8 +495,8 @@ export class DesktopRuntime {
       writer = chat.writer ?? (linked
         ? SessionWriter.from(linked, { writeV2: true })
         : SessionWriter.create({ cwd: workspace.root, model: chat.config.model, home: this.home,
-          id: submission?.sessionId, version: 3 }));
-      if (!submission) chat.writer = writer;
+          id: submission?.sessionId, version }));
+      if (!isDurableSessionVersion(writer.header.version)) chat.writer = writer;
       if (submission) {
         const current = loadSession(writer.file);
         const receipt = current.submissions.get(submission.requestId);
@@ -426,8 +515,10 @@ export class DesktopRuntime {
         }
         if (projectRun(current)?.needsReview) throw new Error("Continue and review the interrupted turn before sending a new message.");
         persist(writer.recover(current));
-        this.refresh(chat, loadSession(writer.file));
       }
+      this.flushNotices(writer, chat);
+      this.flushModelSelection(writer, chat);
+      this.refresh(chat, loadSession(writer.file));
       const turnId = submission ? randomUUID() : undefined;
       const user: Message = { role: "user", content: text };
       mayHaveWritten = true;
@@ -455,7 +546,10 @@ export class DesktopRuntime {
       }
       throw error;
     } finally {
-      if (writer !== undefined && isDurableSessionVersion(writer.header.version)) writer.close();
+      if (writer !== undefined && isDurableSessionVersion(writer.header.version)) {
+        writer.close();
+        if (chat.writer === writer) chat.writer = null;
+      }
     }
   }
 
@@ -483,13 +577,94 @@ export class DesktopRuntime {
 
   private refresh(chat: Chat, session: LoadedSession): void {
     chat.saved = session;
-    chat.messages = [chat.messages[0]!, ...session.messages];
-    if (latestRuntimeNotice(session.messages)?.content !== chat.notice.content) chat.messages.push(chat.notice);
+    chat.messages = [chat.messages[0]!, ...session.messages, ...chat.pendingNotices];
+  }
+
+  private flushNotices(writer: SessionWriter, chat: Chat): void {
+    while (chat.pendingNotices.length > 0) {
+      const notice = chat.pendingNotices[0]!;
+      persist(writer.appendMessage(notice));
+      chat.pendingNotices.shift();
+    }
+  }
+
+  private flushModelSelection(writer: SessionWriter, chat: Chat): void {
+    if (chat.config.modelSelection) persist(writer.appendModelSelection(chat.config.modelSelection));
+  }
+
+  private trackOpening<T>(work: () => Promise<T>): Promise<T> {
+    const tracked: Promise<T> = work().finally(() => {
+      if (this.opening === tracked) this.opening = undefined;
+    });
+    this.opening = tracked;
+    return tracked;
+  }
+
+  private async fitMessagesToConfig(target: Config, provider: Provider, messages: Message[], tools: Tool[],
+    kind: CompactionConfirmRequest["kind"], check: boolean): Promise<{ messages: Message[]; compacted: boolean }> {
+    const budget = modelBudget(target, messages, tools, provider);
+    if (!check || budget.estimated <= budget.limit) return { messages, compacted: false };
+    const message = transitionMessage(target, budget);
+    const confirmed = this.confirmCompaction
+      ? await this.confirmCompaction({ kind, model: target.model, estimated: budget.estimated, limit: budget.limit, message })
+      : false;
+    if (!confirmed) throw new CompactCancelledError();
+    if (!budget.context.enabled) throw new Error(`${message} Context compaction is disabled.`);
+    const controller = new AbortController();
+    this.budgetController = controller;
+    try {
+      const effective = await compactForModel(target, provider, messages, budget, controller.signal);
+      return { messages: effective, compacted: true };
+    } finally {
+      if (this.budgetController === controller) this.budgetController = undefined;
+    }
+  }
+
+  private async persistModelChange(workspace: Workspace, chat: Chat, targetMessages: Message[], target: Config,
+    compacted: boolean): Promise<void> {
+    this.withSessionWriter(workspace, chat, (writer) => {
+      if (compacted) {
+        persist(writer.appendCheckpoint("model-switch", targetMessages, new Date(), target.modelSelection));
+        chat.pendingNotices.length = 0;
+        this.refresh(chat, loadSession(writer.file));
+      } else if (target.modelSelection) {
+        persist(writer.appendModelSelection(target.modelSelection));
+      }
+    });
+    if (compacted) chat.preserveFittingHistory = true;
+  }
+
+  private applyInMemoryCompaction(chat: Chat, targetMessages: Message[]): void {
+    const pending = chat.pendingNotices.filter((notice) => targetMessages.includes(notice));
+    const inline = targetMessages.filter((message) => message.role !== "system" && !pending.includes(message));
+    chat.messages = [chat.messages[0]!, ...inline, ...pending];
+    chat.pendingNotices = pending;
+    chat.preserveFittingHistory = true;
+  }
+
+  private withSessionWriter(workspace: Workspace, chat: Chat, work: (writer: SessionWriter) => void): void {
+    if (chat.writer && chat.writer.header.version === 1) {
+      work(chat.writer);
+      return;
+    }
+    if (!chat.sessionId) throw new Error("This conversation has no saved session yet.");
+    const session = resumeSession({ cwd: workspace.root, home: this.home, id: chat.sessionId });
+    const writer = SessionWriter.from(session, { writeV2: true });
+    try {
+      work(writer);
+    } finally {
+      writer.close();
+    }
+  }
+
+  private presentRun(run: RunDisplay | undefined, chat: Chat): RunDisplay | undefined {
+    return run?.status === "failed" && chat.lastError ? { ...run, error: chat.lastError } : run;
   }
 
   private async run(workspace: Workspace, chat: Chat, writer: SessionWriter, signal: AbortSignal,
     turn?: { turnId: string; requestId: string; reviewOnly?: boolean; reviewConfirmed?: boolean }): Promise<DesktopState> {
-    let dispatching: Pick<ActiveTool, "callId" | "summary"> | undefined;
+    let dispatching: Pick<ActiveTool, "callId" | "summary" | "toolName"> | undefined;
+    chat.lastError = undefined;
     try {
       if (turn) {
         const { turnId, requestId, reviewOnly, reviewConfirmed } = turn;
@@ -503,6 +678,10 @@ export class DesktopRuntime {
         workspace: workspace.root,
         user: { file: chat.config.settingsFile ?? "config.json", value: chat.config.permissions ?? [] },
       });
+      if (JSON.stringify(permissionRules.warnings) !== JSON.stringify(workspace.permissionWarnings)) {
+        workspace.permissionWarnings = [...permissionRules.warnings];
+        this.emit({ type: "permission-warnings", warnings: [...workspace.permissionWarnings] });
+      }
       for await (const event of runAgent({
         provider: chat.provider, model: chat.config.model, tools: workspace.tools,
         messages: chat.messages,
@@ -522,6 +701,8 @@ export class DesktopRuntime {
           })
           : undefined,
         contextBudget: chat.config.context, signal,
+        // Renderer appends reasoning deltas to an already-visible card with no segment reset.
+        retryAfterReasoning: false,
         useProviderEstimate: Boolean(chat.config.modelSelection?.tier),
         preserveFittingInitialHistory: chat.preserveFittingHistory,
         recoveryReadOnly: turn?.reviewOnly,
@@ -545,7 +726,7 @@ export class DesktopRuntime {
         if (event.type === "turn-start" && this.active) this.active.phase = "model";
         if (event.type === "retry-wait") this.emit({ ...event, type: "retry" });
         if (event.type === "tool-start") {
-          const tool = { callId: event.call.id, summary: event.summary };
+          const tool = { callId: event.call.id, summary: event.summary, toolName: event.call.name };
           if (turn) dispatching = tool;
           else this.startTool(tool);
         }
@@ -554,13 +735,19 @@ export class DesktopRuntime {
           if (this.active) this.active.phase = "storage";
           throw error;
         }
+        if (event.type === "context-compacted") {
+          this.emit({ type: "context-compacted", action: event.action, before: event.before, after: event.after });
+        }
+        if (event.type === "tool-approval") {
+          this.emit({ type: "session-grants", grants: [...chat.grants.list()] });
+        }
         if (event.type === "text-delta") this.emit({ type: "text", delta: event.delta });
         if (event.type === "assistant-done") this.emit({ type: "answer", text: event.content });
         if (event.type === "tool-end") {
           this.preparingTool = false;
           this.activeTool = undefined;
           const status = event.denied ? "denied" : signal.aborted && event.isError ? "stopped" : undefined;
-          this.emit({ type: "tool", callId: event.call.id, summary: event.summary, content: event.result.content,
+          this.emit({ type: "tool", callId: event.call.id, toolName: event.call.name, summary: event.summary, content: event.result.content,
             isError: event.isError, ...(!event.denied ? { durationMs: event.durationMs } : {}), ...(status ? { status } : {}) });
         }
         if (event.type === "max-turns") {
@@ -576,7 +763,10 @@ export class DesktopRuntime {
           (phase === "storage" ? "storage-error" : phase === "tool" ? "tool-error" : "provider-error"), phase);
         if (saveError) this.emit({ type: "draft-error", key: this.draftKey(workspace, chat), message: `Could not record run status: ${saveError.message}` });
       }
-      if (!signal.aborted) throw error;
+      if (!signal.aborted) {
+        chat.lastError = error instanceof Error ? error.message : String(error);
+        throw error;
+      }
     } finally {
       chat.preserveFittingHistory = false;
       this.preparingTool = false;
@@ -589,7 +779,7 @@ export class DesktopRuntime {
         // Refresh both the provider context and the saved UI metadata.
         const session = loadSession(writer.file);
         this.refresh(chat, session);
-        const run = projectRun(session);
+        const run = this.presentRun(projectRun(session), chat);
         if (run) this.emit({ type: "run", run });
       } catch (error) {
         this.emit({ type: "draft-error", key: this.draftKey(workspace, chat), message: `Could not refresh conversation history: ${String(error)}` });
@@ -601,7 +791,9 @@ export class DesktopRuntime {
   private requestApproval(request: ApprovalRequest): Promise<ApprovalOutcome> {
     return new Promise((resolve) => {
       const id = randomUUID();
-      const event: ApprovalEvent = { type: "approval", id, ...describeApproval(request) };
+      const event: ApprovalEvent = { type: "approval", id, ...describeApproval(request),
+        ...(request.previewChanged ? { previewChanged: true } : {}),
+        ...(request.allowSessionGrant !== undefined ? { allowSessionGrant: request.allowSessionGrant } : {}) };
       this.preparingTool = false;
       this.approval = { event, resolve };
       this.emit(event);
@@ -618,7 +810,7 @@ export class DesktopRuntime {
     pending.resolve(outcome);
   }
 
-  private startTool(tool: Pick<ActiveTool, "callId" | "summary">): void {
+  private startTool(tool: Pick<ActiveTool, "callId" | "summary" | "toolName">): void {
     this.preparingTool = false;
     this.activeTool = { ...tool, startedAt: Date.now() };
     this.emit({ type: "tool-start", ...this.activeTool });
@@ -642,6 +834,7 @@ export class DesktopRuntime {
   }
 
   async dispose(): Promise<void> {
+    this.budgetController?.abort();
     this.stop(undefined, "host-shutdown");
     await this.running?.catch(() => {});
     await this.opening?.catch(() => {});
@@ -687,7 +880,7 @@ export class DesktopRuntime {
   }
 
   private snapshot(workspace: Workspace, chat: Chat, stored = chat.saved): DesktopState {
-    let run = projectRun(stored);
+    let run = this.presentRun(projectRun(stored), chat);
     const ownRun = this.active?.writer.hasActiveRun && stored?.file === this.active.writer.file;
     if (stored && run && !ownRun) {
       try {
@@ -711,14 +904,33 @@ export class DesktopRuntime {
           const status: ToolDisplay["status"] = ui?.denied ? "denied" :
             ui?.recovery === "not-started" ? "not-started" :
             ui?.recovery ? "interrupted" : undefined;
-          return [{ role: "tool", summary, text: message.content,
+          return [{ role: "tool", toolName: ui?.toolName ?? calls?.find(({ id }) => id === message.toolCallId)?.name ?? "tool",
+            summary, text: message.content,
             isError: ui?.isError ?? message.isError ?? false,
             ...(ui && !ui.denied && !ui.recovery ? { durationMs: ui.durationMs } : {}),
             ...(status === undefined ? {} : { status }) }];
         }
-        return (message.role === "user" || message.role === "assistant") && !isRuntimeNotice(message) && message.content
-          ? [{ role: message.role, text: message.content }] : [];
+        if (message.role === "assistant") {
+          const rows: DesktopState["messages"] = message.displayReasoning
+            ? [{ role: "reasoning", text: message.displayReasoning }] : [];
+          if (message.content) rows.push({ role: "assistant", text: message.content });
+          return rows;
+        }
+        if (message.role === "user" && !message.runtime) {
+          const note = contextNoteFor(message.content);
+          if (note) return [note];
+        }
+        return message.role === "user" && !isRuntimeNotice(message) && message.content
+          ? [{ role: "user", text: message.content }] : [];
       });
+    const tiers = chat.config.modelTiers;
+    const modelTierOptions = tiers ? [
+      { value: "base", label: `Base · ${tiers.fallback.model}` },
+      ...(Object.keys(modelTierNames) as ModelTier[]).map((name) => ({
+        value: name,
+        label: `${modelTierNames[name]} · ${tiers.entries[name]?.selection.model ?? tiers.fallback.model}${tiers.entries[name] ? "" : " (fallback)"}`,
+      })),
+    ] : [];
     return {
       root: workspace.root,
       model: chat.config.model,
@@ -727,8 +939,14 @@ export class DesktopRuntime {
       sessionId: chat.sessionId,
       draft: this.readDraft(workspace, chat),
       run,
-      sessions: listSessions(sessionsDir(workspace.root, this.home)).map(({ id, preview }) => ({ id, title: preview })),
+      sessions: listSessions(sessionsDir(workspace.root, this.home))
+        .filter(({ preview }) => preview !== "(no messages)")
+        .map(({ id, preview, updatedAt }) => ({ id, title: preview, updatedAt })),
       messages: transcript,
+      sessionGrants: [...chat.grants.list()],
+      permissionWarnings: [...workspace.permissionWarnings],
+      modelTier: chat.config.modelSelection?.tier ?? "base",
+      modelTierOptions,
     };
   }
 }

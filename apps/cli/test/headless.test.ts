@@ -549,6 +549,23 @@ describe("runHeadless", () => {
     expect(err.text).not.toContain("let me think");
   });
 
+  it("persists completed display reasoning to sessions while keeping stdout and stderr clean", async () => {
+    const root = await makeWorkspace();
+    const out = collector();
+    const err = collector();
+    const session = SessionWriter.create({ cwd: root, home: root, model: config.model });
+    const code = await runHeadless({
+      config, root, instructions: noInstructions, showReasoning: false, mode: "ask", prompt: "hi",
+      provider: new ReasoningProvider(), out, err, session,
+    });
+    session.close();
+    expect(code).toBe(0);
+    expect(out.text).toBe("answer\n");
+    expect(err.text).not.toContain("let me think");
+    expect(loadSession(session.file).messages.find((m) => m.role === "assistant"))
+      .toMatchObject({ role: "assistant", content: "answer", displayReasoning: "let me think\n" });
+  });
+
   it("keeps the system prompt mode-neutral and appends a runtime notice", async () => {
     const root = await makeWorkspace();
     const provider = new CapturingProvider();

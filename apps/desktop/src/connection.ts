@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { modelTierNames, type ModelTier } from "@cooper/core";
 import {
   IncompleteConfigError, mergeOnboardingConfig, parseSettings, providerProtocols,
   readSettingsDocument, resolveConfig, selectModelTier, userConfigFile,
@@ -6,19 +7,28 @@ import {
 } from "@cooper/host";
 import type { ConnectionStatus } from "./ipc.js";
 
+const tierNames = Object.keys(modelTierNames) as ModelTier[];
+
 export class DesktopConnection {
   private edit?: { revision: string; document: SettingsDocument; settings: Settings };
 
   constructor(private readonly home?: string) {}
 
-  read(): ConnectionStatus {
+  read(currentTier?: ModelTier | null): ConnectionStatus {
     this.edit = undefined;
     try {
       const document = readSettingsDocument(this.home);
       const loaded = parseSettings(document.raw, document.file);
       let kind: "ready" | "incomplete" = "ready";
+      let activeTier: ModelTier | null = null;
+      let activeModel = "";
+      let hasTiers = false;
       try {
-        selectModelTier(resolveConfig(loaded, { home: this.home }));
+        const base = resolveConfig(loaded, { home: this.home });
+        hasTiers = Boolean(base.modelTiers);
+        const selected = selectModelTier(base, currentTier !== undefined ? currentTier : undefined);
+        activeTier = selected.modelSelection?.tier ?? null;
+        activeModel = selected.model;
       } catch (error) {
         if (!(error instanceof IncompleteConfigError)) throw error;
         kind = "incomplete";
@@ -27,7 +37,8 @@ export class DesktopConnection {
       const { protocol, baseURL, model, apiKey } = settings;
       const revision = randomUUID();
       this.edit = { revision, document, settings };
-      return { kind, revision, fields: { protocol, baseURL, model }, hasKey: apiKey !== undefined };
+      return { kind, revision, fields: { protocol, baseURL, model: activeModel || model },
+        hasKey: apiKey !== undefined, activeTier, activeModel: activeModel || (model ?? ""), hasTiers };
     } catch (error) {
       return { kind: "invalid", file: userConfigFile(this.home),
         message: error instanceof Error ? error.message : "Could not read the configuration." };
@@ -54,9 +65,22 @@ export class DesktopConnection {
     if (!apiKey) {
       throw new Error(settings.apiKey ? "Enter an API key for this protocol and address." : "Enter an API key.");
     }
+    const rawTier = input.tier;
+    if (rawTier !== undefined && rawTier !== null && !tierNames.includes(rawTier as ModelTier)) {
+      throw new Error("Unsupported model tier.");
+    }
+    const tier = rawTier === null ? null : rawTier as ModelTier | undefined;
     const values = mergeOnboardingConfig(document.raw, { protocol, model, baseURL, apiKey });
+    if (tier !== undefined && tier !== null) {
+      const rawTiers = (typeof document.raw.modelTiers === "object" && document.raw.modelTiers !== null
+        ? document.raw.modelTiers : {}) as Record<string, unknown>;
+      const previousEntry = (typeof rawTiers[tier] === "object" && rawTiers[tier] !== null
+        ? rawTiers[tier] : {}) as Record<string, unknown>;
+      values.model = settings.model ?? model;
+      values.modelTiers = { ...rawTiers, [tier]: { ...previousEntry, model } };
+    }
     const config = resolveConfig(parseSettings(values, document.file), { home: this.home });
-    selectModelTier(config);
-    return { document, values, config };
+    selectModelTier(config, tier !== undefined ? tier : undefined);
+    return { document, values, config, tier };
   }
 }

@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { writeSettingsDocument } from "@cooper/host";
+import { selectModelTier, writeSettingsDocument } from "@cooper/host";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { DesktopConnection } from "../src/connection.js";
 
@@ -75,4 +75,41 @@ it("detects configuration edits made after the form opens", async () => {
   await writeFile(file, changed);
   expect(() => writeSettingsDocument(document, values)).toThrow(/config.json changed/);
   await expect(readFile(file, "utf8")).resolves.toBe(changed);
+});
+
+it("edits the active tier model without clobbering the top-level model, and supports base model edits", async () => {
+  await writeFile(file, JSON.stringify({
+    ...input,
+    model: "base-model",
+    defaultTier: "sera",
+    context: { window: 300_000 },
+    modelTiers: {
+      sera: { model: "sera-v1", displayName: "Custom Sera", contextWindow: 300_000, maxOutputTokens: 4_096 },
+      thr: { model: "thr-v1", contextWindow: 300_000, maxOutputTokens: 4_096 },
+    },
+  }));
+  const status = connection.read();
+  expect(status).toMatchObject({ kind: "ready", hasTiers: true, activeTier: "sera", activeModel: "sera-v1" });
+  if (status.kind !== "ready") return;
+  expect(status.fields.model).toBe("sera-v1");
+
+  const tierEdit = connection.prepare(status.revision, {
+    protocol: input.protocol, baseURL: input.baseURL, model: "sera-v2", tier: status.activeTier,
+  });
+  expect(tierEdit.tier).toBe("sera");
+  expect(tierEdit.values.model).toBe("base-model");
+  expect(tierEdit.values.modelTiers).toMatchObject({
+    sera: { model: "sera-v2", displayName: "Custom Sera", contextWindow: 300_000, maxOutputTokens: 4_096 },
+    thr: { model: "thr-v1" },
+  });
+  expect(selectModelTier(tierEdit.config, "sera").model).toBe("sera-v2");
+
+  const baseEdit = connection.prepare(status.revision, {
+    protocol: input.protocol, baseURL: input.baseURL, model: "base-v2", tier: null,
+  });
+  expect(baseEdit.values.model).toBe("base-v2");
+  expect((baseEdit.values.modelTiers as Record<string, { model: string }>).sera!.model).toBe("sera-v1");
+
+  expect(() => connection.prepare(status.revision, { ...input, tier: "bogus" as never })).toThrow(/Unsupported model tier/);
+  expect(connection.read("thr")).toMatchObject({ activeTier: "thr", activeModel: "thr-v1" });
 });

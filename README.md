@@ -40,7 +40,7 @@ npm install -g @cooper-intelligence/cooper-code
 cooper --version
 ```
 
-需要 Node.js 22.12.0 或更高版本。切换 alpha 线执行 `npm install -g @cooper-intelligence/cooper-code@alpha`；安装指定旧版在包名后加 `@<版本号>`。
+需要 Node.js 22.13.0 或更高版本。切换 alpha 线执行 `npm install -g @cooper-intelligence/cooper-code@alpha`；安装指定旧版在包名后加 `@<版本号>`。
 
 ### 从源码运行
 

@@ -4,7 +4,7 @@ Cooper Code is an AI coding agent for your terminal. Ask it to explore a codebas
 
 ## Install
 
-Requires Node.js 22.12.0 or later.
+Requires Node.js 22.13.0 or later.
 
 ```bash
 npm install -g @cooper-intelligence/cooper-code

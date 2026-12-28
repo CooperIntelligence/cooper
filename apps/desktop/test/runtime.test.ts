@@ -1,13 +1,13 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createRunCommandTool, hasSessionLocks, SessionWriter, resumeSession, runCommandTool, sessionsDir, type AssistantMessage, type ChatRequest, type ProviderEvent, type Tool } from "@cooper/core";
+import { createRunCommandTool, hasSessionLocks, latestRuntimeNotice, SessionWriter, resumeSession, runCommandTool, sessionsDir, type AssistantMessage, type ChatRequest, type Message, type ProviderEvent, type Tool } from "@cooper/core";
 import { parseSettings, readSettingsDocument, resolveConfig } from "@cooper/host";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DraftStore } from "../src/drafts.js";
 import { DesktopConnection } from "../src/connection.js";
 import type { DesktopEvent } from "../src/ipc.js";
-import { DesktopRuntime } from "../src/runtime.js";
+import { DesktopRuntime, type CompactionConfirmRequest } from "../src/runtime.js";
 
 let replies: (AssistantMessage | Error)[];
 let reasoning: string[];
@@ -57,6 +57,16 @@ const edit: AssistantMessage = {
   content: "", toolCalls: [{ id: "edit", name: "edit", arguments: '{"path":"target.txt","old_string":"old","new_string":"new"}' }],
 };
 const done: AssistantMessage = { content: "Finished.", toolCalls: [] };
+const isModeNotice = (message: Message): boolean => message.role === "user" && message.runtime === "permission-mode";
+
+async function waitUntil<T>(check: () => T | undefined, label: string): Promise<T> {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const value = check();
+    if (value !== undefined) return value;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`Timed out waiting for ${label}`);
+}
 
 beforeEach(async () => {
   directory = await mkdtemp(path.join(os.tmpdir(), "cooper-desktop-test-"));
@@ -141,7 +151,7 @@ it("opens a new conversation and restores a saved one by command with independen
   if (fresh.kind !== "command") throw new Error("Expected a new conversation command result");
   expect(fresh).toMatchObject({
     kind: "command", resetConversation: true,
-    state: { sessionId: null, mode: "ask", draft: { text: "" }, messages: [], sessions: [{ id: saved.sessionId }] },
+    state: { sessionId: null, mode: "plan", draft: { text: "" }, messages: [], sessions: [{ id: saved.sessionId }] },
   });
 
   await expect(runtime.submit(saved.draft.key, "/clear")).rejects.toThrow("draft is no longer open");
@@ -150,10 +160,10 @@ it("opens a new conversation and restores a saved one by command with independen
   const restored = await runtime.submit(fresh.state.draft.key, resume);
   expect(restored).toMatchObject({
     kind: "command", resetConversation: true,
-    state: { sessionId: saved.sessionId, mode: "ask", draft: { text: "" }, messages: saved.messages },
+    state: { sessionId: saved.sessionId, mode: "plan", draft: { text: "" }, messages: saved.messages },
   });
   runtime.saveDraft(saved.draft.key, "Draft for the saved conversation");
-  const next = runtime.newChat();
+  const next = (await runtime.newChat())!;
   expect(next.draft.text).toBe("");
   expect(await runtime.submit(next.draft.key, "/resume " + saved.sessionId)).toMatchObject({
     state: { draft: { text: "Draft for the saved conversation" } },
@@ -172,7 +182,7 @@ it("applies saved connection settings to the next message without replacing the 
     ...status.fields, model: "new-model",
   });
 
-  const state = runtime.saveConnection(config, document, values);
+  const state = await runtime.saveConnection(config, document, values);
   expect(state).toMatchObject({ sessionId: previous.sessionId, model: "new-model", draft: { text: "Second message" } });
   expect(state?.messages).toEqual(previous.messages);
   await runtime.send("Second message");
@@ -187,16 +197,16 @@ it("uses default web search and applies an explicit opt-out to an open workspace
   const document = readSettingsDocument(home);
   const values = { ...document.raw, webSearch: false };
   const config = resolveConfig(parseSettings(values, document.file), { home });
-  runtime.saveConnection(config, document, values);
+  await runtime.saveConnection(config, document, values);
   await runtime.send("Second message");
   expect(requests[1]?.tools.map((tool) => tool.name)).not.toContain("web_search");
 });
 
-it.each(hasSessionLocks() ? [1, 2] : [1])("restores the tool results in a v%i conversation", async (version) => {
-  if (version === 1) {
-    const session = SessionWriter.create({ cwd: root, home, model: "test-model", version: 1 });
-    runtime.newChat(session.id);
-  }
+it.each(hasSessionLocks() ? ([1, 2, 3] as const) : ([1] as const))("restores the tool results in a v%i conversation", async (version) => {
+  const seeded = SessionWriter.create({ cwd: root, home, model: "test-model", version });
+  const seededId = seeded.id;
+  seeded.close();
+  expect((await runtime.newChat(seededId))!.sessionId).toBe(seededId);
   replies = [read, edit, done];
   const sending = runtime.send("Update the file");
   const pending = await approval;
@@ -208,6 +218,7 @@ it.each(hasSessionLocks() ? [1, 2] : [1])("restores the tool results in a v%i co
   runtime.approve(pending.id, "allow");
 
   const state = await sending;
+  expect(resumeSession({ cwd: root, home, id: state.sessionId! }).header.version).toBe(version);
   await expect(readFile(target, "utf8")).resolves.toBe("new\r\n");
   expect(requests[1]?.messages).toContainEqual({ role: "tool", toolCallId: "read", content: "1 | old\n2 | " });
   expect(events).toContainEqual({ type: "text", delta: "Finished." });
@@ -215,7 +226,7 @@ it.each(hasSessionLocks() ? [1, 2] : [1])("restores the tool results in a v%i co
   expect(state.sessionId).toBeTruthy();
   expect(events.flatMap((event) => event.type === "tool-start" ? [event.callId] : [])).toEqual(["read", "edit"]);
   const toolRows = events.flatMap((event) => event.type === "tool"
-    ? [{ role: "tool", summary: event.summary, text: event.content, isError: event.isError, durationMs: event.durationMs }] : []);
+    ? [{ role: "tool", toolName: event.toolName, summary: event.summary, text: event.content, isError: event.isError, durationMs: event.durationMs }] : []);
   expect(toolRows).toHaveLength(2);
   const transcript = [
     { role: "user", text: "Update the file" },
@@ -227,12 +238,12 @@ it.each(hasSessionLocks() ? [1, 2] : [1])("restores the tool results in a v%i co
   await runtime.dispose();
   runtime = new DesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
   const reopened = await runtime.openWorkspace(root);
-  expect(reopened.sessions).toContainEqual({ id: state.sessionId, title: "Update the file" });
-  expect(runtime.newChat(state.sessionId!).messages).toEqual(transcript);
+  expect(reopened.sessions).toContainEqual({ id: state.sessionId, title: "Update the file", updatedAt: expect.any(String) });
+  expect((await runtime.newChat(state.sessionId!))!.messages).toEqual(transcript);
   runtime.setMode("plan");
-  // The mode is a process choice: reopening the saved conversation does not
-  // restore the mode it was recorded with.
-  expect(runtime.newChat(state.sessionId!).mode).toBe("ask");
+  // Switching conversations in one window keeps the window mode; it never
+  // restores the mode recorded in the session's notices.
+  expect((await runtime.newChat(state.sessionId!))!.mode).toBe("plan");
 });
 
 it("asks only once for identical writes approved for the session", async () => {
@@ -257,14 +268,14 @@ it("asks only once for identical writes approved for the session", async () => {
   await expect(readFile(target, "utf8")).resolves.toBe("new\n");
 });
 
-it("restores a legacy tool result without display metadata", () => {
+it("restores a legacy tool result without display metadata", async () => {
   const session = SessionWriter.create({ cwd: root, home, model: "test-model", version: 1 });
   expect(session.appendMessage({ role: "user", content: "Show the file" })).toBeNull();
   expect(session.appendMessage({ role: "assistant", ...read })).toBeNull();
   expect(session.appendMessage({ role: "tool", toolCallId: "read", content: "Legacy output", isError: true })).toBeNull();
-  expect(runtime.newChat(session.id).messages).toEqual([
+  expect((await runtime.newChat(session.id))!.messages).toEqual([
     { role: "user", text: "Show the file" },
-    { role: "tool", summary: "read", text: "Legacy output", isError: true },
+    { role: "tool", toolName: "read", summary: "read", text: "Legacy output", isError: true },
   ]);
 });
 
@@ -309,6 +320,222 @@ it("auto mode reviews a command instead of asking the user", async () => {
   expect(state.mode).toBe("auto");
 });
 
+it("persists mode notices and keeps the first request as an exact prefix of the next turn", async () => {
+  replies = [done, { content: "Second answer.", toolCalls: [] }, done];
+  const first = await runtime.send("first question");
+  const req1 = requests[0]!.messages;
+  const firstSaved = resumeSession({ cwd: root, home, id: first.sessionId! });
+  expect(isModeNotice(firstSaved.messages[0]!)).toBe(true);
+  expect(firstSaved.messages.filter(isModeNotice)).toHaveLength(1);
+  expect(isModeNotice(req1[1]!)).toBe(true);
+
+  await runtime.send("second question");
+  const req2 = requests[1]!.messages;
+  expect(req2.slice(0, req1.length)).toEqual(req1);
+  expect(req2.at(-1)).toMatchObject({ role: "user", content: "second question" });
+  const secondSaved = resumeSession({ cwd: root, home, id: first.sessionId! });
+  expect(secondSaved.messages.filter(isModeNotice)).toHaveLength(1);
+  expect(secondSaved.messages.slice(0, -1)).toEqual(req2.slice(1));
+
+  const reopenedRuntime = new DesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
+  try {
+    await reopenedRuntime.openWorkspace(root);
+    expect((await reopenedRuntime.newChat(first.sessionId!))!.messages.map(({ text }) => text)).toEqual([
+      "first question", "Finished.", "second question", "Second answer.",
+    ]);
+  } finally {
+    await reopenedRuntime.dispose();
+  }
+});
+
+it("flushes multiple mode switches in append order and preserves them across reopen", async () => {
+  replies = [done, done, done];
+  const first = await runtime.send("first turn");
+  const req1 = requests[0]!.messages;
+  runtime.setMode("plan");
+  runtime.setMode("acceptEdits");
+  await runtime.send("second turn");
+  const req2 = requests[1]!.messages;
+  expect(req2.slice(0, req1.length)).toEqual(req1);
+  const addedNotices = req2.slice(req1.length).filter(isModeNotice);
+  expect(addedNotices.map(({ content }) => content)).toEqual([
+    expect.stringContaining('mode="plan"'),
+    expect.stringContaining('mode="acceptEdits"'),
+  ]);
+  const lastModeIndex = req2.findLastIndex(isModeNotice);
+  expect(req2[lastModeIndex + 1]).toMatchObject({ role: "user", content: "second turn" });
+
+  const reopenedRuntime = new DesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
+  try {
+    await reopenedRuntime.openWorkspace(root);
+    await reopenedRuntime.newChat(first.sessionId!);
+    const savedBefore = resumeSession({ cwd: root, home, id: first.sessionId! });
+    replies = [done];
+    await reopenedRuntime.send("third turn");
+    const lastRequest = requests.at(-1)!.messages;
+    expect(lastRequest.slice(1, 1 + savedBefore.messages.length)).toEqual(savedBefore.messages);
+    const disk = resumeSession({ cwd: root, home, id: first.sessionId! });
+    expect(disk.messages.slice(0, -1)).toEqual(lastRequest.slice(1));
+  } finally {
+    await reopenedRuntime.dispose();
+  }
+});
+
+it("writes only the unsaved notices on retry after a partial notice write failure", async () => {
+  const original = SessionWriter.prototype.appendMessage;
+  let failed = false;
+  const spy = vi.spyOn(SessionWriter.prototype, "appendMessage").mockImplementation(function (this: SessionWriter, message, ...rest) {
+    if (!failed && message.role === "user" && message.runtime === "permission-mode" && message.content.includes('mode="plan"')) {
+      failed = true;
+      return new Error("Notice write interrupted");
+    }
+    return original.call(this, message, ...rest);
+  });
+  try {
+    runtime.setMode("plan");
+    await expect(runtime.send("after partial failure")).rejects.toThrow("Notice write interrupted");
+  } finally {
+    spy.mockRestore();
+  }
+  expect(runtime.getState()?.draft.pending).toBe(false);
+
+  replies = [done];
+  const state = await runtime.send("after partial failure");
+  expect(requests).toHaveLength(1);
+  const saved = resumeSession({ cwd: root, home, id: state.sessionId! });
+  const notices = saved.messages.filter(isModeNotice);
+  expect(notices.map(({ content }) => content)).toEqual([
+    expect.stringContaining('mode="ask"'),
+    expect.stringContaining('mode="plan"'),
+  ]);
+  expect(requests[0]!.messages.slice(1)).toEqual(saved.messages.slice(0, -1));
+});
+
+it("writes real v1 sessions and reuses their writer across turns when durable runs are disabled", async () => {
+  await runtime.dispose();
+  runtime = new DesktopRuntime(() => {}, new DraftStore(draftDirectory), home, false);
+  await runtime.openWorkspace(root);
+  replies = [done, done];
+  const first = await runtime.send("v1 first");
+  const second = await runtime.send("v1 second");
+  const saved = resumeSession({ cwd: root, home, id: first.sessionId! });
+  expect(saved.header.version).toBe(1);
+  expect(saved.submissions.size).toBe(0);
+  expect(saved.messages.filter(isModeNotice)).toHaveLength(1);
+  expect(second.messages.map(({ text }) => text)).toEqual(["v1 first", "Finished.", "v1 second", "Finished."]);
+  expect(requests).toHaveLength(2);
+  expect(requests[1]!.messages.slice(0, requests[0]!.messages.length)).toEqual(requests[0]!.messages);
+});
+
+it("persists model selections so a resumed session keeps its tier after the default changes", async () => {
+  const configPath = path.join(home, "config.json");
+  const base = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
+  const withDefaultTier = (defaultTier: string) => JSON.stringify({
+    ...base,
+    defaultTier,
+    context: { window: 300_000 },
+    modelTiers: {
+      sera: { model: "model-sera", contextWindow: 300_000, maxOutputTokens: 4_096 },
+      thr: { model: "model-thr", contextWindow: 300_000, maxOutputTokens: 4_096 },
+    },
+  });
+  await writeFile(configPath, withDefaultTier("sera"));
+  await runtime.openWorkspace(root);
+  replies = [done];
+  const first = await runtime.send("use sera");
+  expect(requests.at(-1)?.model).toBe("model-sera");
+  const saved = resumeSession({ cwd: root, home, id: first.sessionId! });
+  expect(saved.modelSelection?.tier).toBe("sera");
+  expect(saved.modelSelection?.model).toBe("model-sera");
+
+  await writeFile(configPath, withDefaultTier("thr"));
+  await runtime.dispose();
+  runtime = new DesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
+  await runtime.openWorkspace(root);
+  replies = [done, done];
+  await runtime.send("new chat uses new default");
+  expect(requests.at(-1)?.model).toBe("model-thr");
+
+  expect((await runtime.newChat(first.sessionId!))!.model).toBe("model-sera");
+  await runtime.send("resumed chat keeps sera");
+  expect(requests.at(-1)?.model).toBe("model-sera");
+  expect(resumeSession({ cwd: root, home, id: first.sessionId! }).modelSelection?.tier).toBe("sera");
+});
+
+it("flushes queued mode notices during continueTurn after recovery and before the recovery instruction", async () => {
+  const writer = SessionWriter.create({ cwd: root, home, model: "test-model", version: 3 });
+  const turnId = "turn-pending-notice";
+  expect(writer.appendMessage({ role: "user", content: "Original prompt" }, undefined, undefined,
+    { kind: "submission", requestId: "request-pending-notice", turnId })).toBeNull();
+  writer.close();
+
+  expect((await runtime.newChat(writer.id))!.run).toMatchObject({ status: "pending", continuable: true });
+  runtime.setMode("plan");
+  replies = [done];
+  await runtime.continueTurn(turnId);
+
+  const lastRequest = requests.at(-1)!.messages;
+  const saved = resumeSession({ cwd: root, home, id: writer.id });
+  expect(lastRequest.slice(1)).toEqual(saved.messages.slice(0, -1));
+  expect(saved.messages[0]).toMatchObject({ role: "user", content: "Original prompt" });
+  const lastNoticeIndex = saved.messages.findLastIndex(isModeNotice);
+  const recoveryIndex = saved.messages.findIndex((message) => message.role === "user" && message.runtime === "recovery");
+  expect(saved.messages[lastNoticeIndex]?.content).toContain('mode="plan"');
+  expect(lastNoticeIndex).toBeGreaterThan(0);
+  expect(recoveryIndex).toBe(lastNoticeIndex + 1);
+});
+
+it("emits compaction events and renders summary and truncation stubs as context notes", async () => {
+  const configPath = path.join(home, "config.json");
+  const base = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
+  await writeFile(configPath, JSON.stringify({
+    ...base,
+    context: { window: 11_500, reserveOutputTokens: 1_500, compact: true },
+  }));
+  await runtime.openWorkspace(root);
+
+  const writer = SessionWriter.create({ cwd: root, home, model: "test-model", version: 3 });
+  const body = "x".repeat(1_200);
+  for (let index = 0; index < 28; index += 1) {
+    expect(writer.appendMessage({ role: "user", content: `${index}: ${body}` })).toBeNull();
+  }
+  writer.close();
+  await runtime.newChat(writer.id);
+
+  replies = [{ content: "Compacted earlier notes.", toolCalls: [] }, done];
+  const result = await runtime.send("final question");
+  expect(result.run?.status).toBe("completed");
+  expect(requests).toHaveLength(2);
+  expect(events).toContainEqual(expect.objectContaining({ type: "context-compacted", action: "summarize" }));
+
+  const mainRequest = requests[1]!.messages;
+  expect(mainRequest[1]?.content).toMatch(/^\[Earlier conversation summary/);
+  expect(mainRequest.some(isModeNotice)).toBe(true);
+  const saved = resumeSession({ cwd: root, home, id: writer.id });
+  expect(saved.messages.slice(0, -1)).toEqual(mainRequest.slice(1));
+
+  const reopened = (await runtime.newChat(writer.id))!;
+  const contextNotes = reopened.messages.filter((message) => message.role === "context-note");
+  expect(contextNotes).toHaveLength(1);
+  expect(contextNotes[0]).toMatchObject({ role: "context-note", text: expect.stringMatching(/^\[Earlier conversation summary/) });
+  expect(reopened.messages.some((message) => message.role === "user" && message.text.startsWith("[Earlier conversation summary"))).toBe(false);
+
+  const projectionWriter = SessionWriter.create({ cwd: root, home, model: "test-model", version: 3 });
+  const dropStub = "[10 earlier messages were dropped because the conversation exceeded the context window.]";
+  expect(projectionWriter.appendCheckpoint("truncate", [
+    { role: "user", content: "[Earlier conversation summary — the original messages were compacted to save context.]\n\nDetails" },
+    { role: "user", content: dropStub },
+  ])).toBeNull();
+  projectionWriter.close();
+  const projected = (await runtime.newChat(projectionWriter.id))!.messages;
+  expect(projected).toHaveLength(2);
+  expect(projected.map((message) => message.role)).toEqual(["context-note", "context-note"]);
+  expect(projected.map((message) => message.text)).toEqual([
+    "[Earlier conversation summary — the original messages were compacted to save context.]\n\nDetails",
+    dropStub,
+  ]);
+});
+
 it("exposes a running approved tool until its matching result is written", async () => {
   let entered!: () => void;
   let finish!: () => void;
@@ -351,14 +578,14 @@ it("exposes a running approved tool until its matching result is written", async
 });
 
 it("isolates drafts by session and workspace and flushes them on close", async () => {
-  const fresh = runtime.newChat();
+  const fresh = (await runtime.newChat())!;
   const text = "  unsent\nnotes  \n";
   runtime.saveDraft(fresh.draft.key, text);
   replies = [done];
   const first = await runtime.send("First conversation");
-  expect(runtime.newChat().draft.text).toBe("");
+  expect((await runtime.newChat())!.draft.text).toBe("");
   runtime.saveDraft(fresh.draft.key, text);
-  runtime.newChat(first.sessionId!);
+  await runtime.newChat(first.sessionId!);
   runtime.saveDraft(fresh.draft.key, "stale renderer event");
   runtime.saveDraft(first.draft.key, "First conversation draft");
 
@@ -371,12 +598,12 @@ it("isolates drafts by session and workspace and flushes them on close", async (
 
   runtime = new DesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
   expect((await runtime.openWorkspace(root)).draft.text).toBe(text);
-  expect(runtime.newChat(first.sessionId!).draft.text).toBe("First conversation draft");
+  expect((await runtime.newChat(first.sessionId!))!.draft.text).toBe("First conversation draft");
   expect((await runtime.openWorkspace(otherRoot)).draft.text).toBe("Other workspace draft");
 });
 
 it("retains the original draft when session creation fails before submission", async () => {
-  const state = runtime.newChat();
+  const state = (await runtime.newChat())!;
   const dir = sessionsDir(root, home);
   await mkdir(path.dirname(dir), { recursive: true });
   await writeFile(dir, "Blocks session directory creation");
@@ -388,36 +615,44 @@ it("retains the original draft when session creation fails before submission", a
 });
 
 it("acknowledges the persisted user message even when the provider fails", async () => {
-  const draft = runtime.newChat().draft;
+  const draft = (await runtime.newChat())!.draft;
   await expect(runtime.send("  adopted once  ")).rejects.toThrow("No response scripted");
   const accepted = events.find((event) => event.type === "accepted");
   expect(accepted?.message).toEqual({ role: "user", text: "adopted once" });
   expect(accepted?.draft).toMatchObject({ text: "", pending: false });
   expect(new DraftStore(draftDirectory).read(draft.key)).toEqual({ text: "", pending: false });
-  expect(runtime.newChat(accepted!.sessionId).messages).toEqual([{ role: "user", text: "adopted once" }]);
+  expect((await runtime.newChat(accepted!.sessionId))!.messages).toEqual([{ role: "user", text: "adopted once" }]);
 });
 
-it("streams display reasoning to the renderer without storing it in the session", async () => {
+it("persists completed display reasoning for transcript replay and restores it inline", async () => {
   reasoning = ["Inspect the environment.", " Check the tool versions."];
-  replies = [done];
+  replies = [read, done];
   const state = await runtime.send("Check the installation");
   expect(state.expandReasoning).toBe(false);
   expect(events.filter((event) => event.type === "reasoning")).toEqual([
     { type: "reasoning", delta: "Inspect the environment." },
     { type: "reasoning", delta: " Check the tool versions." },
   ]);
+  const fullReasoning = "Inspect the environment. Check the tool versions.";
   const saved = resumeSession({ cwd: root, home, id: state.sessionId! });
-  expect(await readFile(saved.file, "utf8")).not.toMatch(/Inspect the environment|Check the tool versions/);
-  expect(runtime.newChat(state.sessionId!).messages.map(({ text }) => text)).toEqual([
-    "Check the installation", "Finished.",
-  ]);
+  expect(saved.messages.find((message) => message.role === "assistant")).toMatchObject({
+    content: "", displayReasoning: fullReasoning,
+  });
+  const reopened = (await runtime.newChat(state.sessionId!))!;
+  expect(reopened.messages.map((message) => message.role)).toEqual(["user", "reasoning", "tool", "assistant"]);
+  expect(reopened.messages[1]).toEqual({ role: "reasoning", text: fullReasoning });
+
+  await runtime.dispose();
+  runtime = new DesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
+  await runtime.openWorkspace(root);
+  expect(((await runtime.newChat(state.sessionId!))!).messages.some((message) => message.role === "reasoning")).toBe(true);
 });
 
 it("preserves an unconfirmed v1 submission after reopening and waits for explicit editing", async () => {
   await runtime.dispose();
   runtime = new DesktopRuntime((event) => events.push(event), new DraftStore(draftDirectory), home, false);
   await runtime.openWorkspace(root);
-  const draft = runtime.newChat().draft;
+  const draft = (await runtime.newChat())!.draft;
   const appendMessage = SessionWriter.prototype.appendMessage;
   const append = vi.spyOn(SessionWriter.prototype, "appendMessage").mockImplementation(function (this: SessionWriter, message, ...rest) {
     const error = appendMessage.call(this, message, ...rest);
@@ -436,11 +671,12 @@ it("preserves an unconfirmed v1 submission after reopening and waits for explici
   const reopened = await runtime.openWorkspace(root);
   expect(reopened.draft).toEqual({ key: draft.key, text, pending: true });
   expect(reopened.sessions).toHaveLength(1);
+  expect(resumeSession({ cwd: root, home, id: reopened.sessions[0]!.id }).header.version).toBe(1);
   runtime.saveDraft(draft.key, "late autosave");
   await expect(runtime.send(text)).rejects.toThrow("Check the pending draft");
   expect(requests).toEqual([]);
   expect(runtime.keepEditingDraft(draft.key).draft).toEqual({ key: draft.key, text, pending: false });
-  expect(runtime.newChat(reopened.sessions[0]!.id).messages).toEqual([{ role: "user", text: text.trim() }]);
+  expect((await runtime.newChat(reopened.sessions[0]!.id))!.messages).toEqual([{ role: "user", text: text.trim() }]);
 });
 
 it.each(["deny", "stop"])("keeps the file intact when the approval is closed with %s", async (action) => {
@@ -476,7 +712,7 @@ itWithLocks("reattaches to a live approval and keeps a second runtime from recov
   const other = new DesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
   try {
     await other.openWorkspace(root);
-    const viewing = other.newChat(attached.sessionId!);
+    const viewing = (await other.newChat(attached.sessionId!))!;
     expect(viewing.run).toMatchObject({ status: "in-use", continuable: false });
     await expect(other.send("Cannot run concurrently")).rejects.toThrow("in use");
   } finally {
@@ -487,7 +723,7 @@ itWithLocks("reattaches to a live approval and keeps a second runtime from recov
 });
 
 itWithLocks("reconciles an acknowledged-on-disk v2 submission after the original reply is lost", async () => {
-  const draft = runtime.newChat().draft;
+  const draft = (await runtime.newChat())!.draft;
   const appendMessage = SessionWriter.prototype.appendMessage;
   const append = vi.spyOn(SessionWriter.prototype, "appendMessage").mockImplementation(function (this: SessionWriter, message, ...rest) {
     const error = appendMessage.call(this, message, ...rest);
@@ -504,7 +740,7 @@ itWithLocks("reconciles an acknowledged-on-disk v2 submission after the original
   const reopened = await runtime.openWorkspace(root);
   expect(reopened.draft).toMatchObject({ text: "", pending: false });
   expect(reopened.sessionId).toBe(reopened.sessions[0]!.id);
-  const state = runtime.newChat(reopened.sessions[0]!.id);
+  const state = (await runtime.newChat(reopened.sessions[0]!.id))!;
   expect(state.run).toMatchObject({ status: "pending", continuable: true });
   expect(state.messages).toEqual([{ role: "user", text: "Save exactly once" }]);
   expect(requests).toEqual([]);
@@ -525,7 +761,7 @@ itWithLocks("requires a read-only review and separate confirmation after an unce
   } finally {
     writer.close();
   }
-  expect(runtime.newChat(writer.id).run).toMatchObject({ status: "interrupted", needsReview: true });
+  expect((await runtime.newChat(writer.id))!.run).toMatchObject({ status: "interrupted", needsReview: true });
   await expect(runtime.send("Bypass the review")).rejects.toThrow("review");
   replies = [edit, done];
   const checked = await runtime.continueTurn("turn", true);
@@ -594,4 +830,245 @@ itWithLocks("stops after an approved edit when its result cannot be written", as
   } finally {
     record.mockRestore();
   }
+});
+
+it("keeps window mode on switches while a fresh window uses startup default instead of saved mode", async () => {
+  replies = [done];
+  const first = await runtime.send("first in ask");
+  runtime.setMode("plan");
+  expect((await runtime.newChat(first.sessionId!))!.mode).toBe("plan");
+  expect((await runtime.newChat())!.mode).toBe("plan");
+  expect(await runtime.submit(runtime.getState()!.draft.key, "/resume " + first.sessionId!)).toMatchObject({
+    kind: "command", state: { mode: "plan" },
+  });
+  replies = [done];
+  const planRun = await runtime.send("second in plan");
+  expect(latestRuntimeNotice(resumeSession({ cwd: root, home, id: planRun.sessionId! }).messages)?.content)
+    .toContain('mode="plan"');
+
+  await runtime.dispose();
+  runtime = new DesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
+  await runtime.openWorkspace(root);
+  expect((await runtime.newChat(planRun.sessionId!))!.mode).toBe("ask");
+});
+
+it("switches model tiers by selector and slash command and saves tier model edits", async () => {
+  const configPath = path.join(home, "config.json");
+  const base = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
+  await writeFile(configPath, JSON.stringify({
+    ...base,
+    model: "base-model",
+    defaultTier: "sera",
+    context: { window: 300_000 },
+    modelTiers: {
+      sera: { model: "model-sera", contextWindow: 300_000, maxOutputTokens: 4_096 },
+      thr: { model: "model-thr", contextWindow: 300_000, maxOutputTokens: 4_096 },
+    },
+  }));
+  await runtime.openWorkspace(root);
+
+  const switched = (await runtime.setModelTier("thr"))!;
+  expect(switched).toMatchObject({ model: "model-thr", modelTier: "thr" });
+  expect(switched.modelTierOptions.length).toBeGreaterThan(0);
+  expect(await runtime.submit(switched.draft.key, "/sera")).toMatchObject({
+    kind: "command", state: { model: "model-sera", modelTier: "sera" },
+  });
+  expect(await runtime.submit(switched.draft.key, "/sera extra")).toMatchObject({
+    kind: "command-error", message: expect.stringContaining("Usage: /sera"),
+  });
+
+  const connection = new DesktopConnection(home);
+  const status = connection.read("sera");
+  if (status.kind !== "ready") throw new Error("Expected ready connection");
+  const { config, document, values, tier } = connection.prepare(status.revision, {
+    protocol: status.fields.protocol!, baseURL: status.fields.baseURL!, model: "sera-edited", tier: "sera",
+  });
+  const saved = (await runtime.saveConnection(config, document, values, tier))!;
+  expect(saved).toMatchObject({ model: "sera-edited", modelTier: "sera" });
+  const onDisk = JSON.parse(await readFile(configPath, "utf8")) as { model: string; modelTiers: { sera: { model: string } } };
+  expect(onDisk.model).toBe("base-model");
+  expect(onDisk.modelTiers.sera.model).toBe("sera-edited");
+
+  replies = [done];
+  await runtime.send("use edited sera");
+  expect(requests.at(-1)?.model).toBe("sera-edited");
+});
+
+it("confirms and compacts an over-budget tier switch and leaves everything unchanged on cancel", async () => {
+  const configPath = path.join(home, "config.json");
+  const base = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
+  await writeFile(configPath, JSON.stringify({
+    ...base,
+    model: "base-model",
+    defaultTier: "sera",
+    context: { window: 300_000 },
+    modelTiers: {
+      sera: { model: "model-sera", contextWindow: 300_000, maxOutputTokens: 4_096 },
+      thr: { model: "thr-small", contextWindow: 256_000, maxOutputTokens: 210_000 },
+    },
+  }));
+  await runtime.dispose();
+  let confirmAnswer = false;
+  const confirmations: CompactionConfirmRequest[] = [];
+  runtime = new DesktopRuntime((event) => events.push(event), new DraftStore(draftDirectory), home, undefined,
+    async (request) => { confirmations.push(request); return confirmAnswer; });
+  await runtime.openWorkspace(root);
+
+  replies = [done];
+  const before = await runtime.send("history ".repeat(27_500));
+  expect(confirmations).toHaveLength(0);
+  expect(before.run?.status).toBe("completed");
+  const configBefore = await readFile(configPath, "utf8");
+
+  expect(await runtime.setModelTier("thr")).toBeNull();
+  expect(confirmations).toHaveLength(1);
+  expect(confirmations[0]!).toMatchObject({ kind: "tier", estimated: expect.any(Number), limit: expect.any(Number) });
+  expect(confirmations[0]!.estimated).toBeGreaterThan(confirmations[0]!.limit);
+  expect(runtime.getState()).toMatchObject({ model: "model-sera", modelTier: "sera", sessionId: before.sessionId });
+  expect(runtime.getState()!.messages).toEqual(before.messages);
+  expect(await readFile(configPath, "utf8")).toBe(configBefore);
+
+  confirmAnswer = true;
+  replies = Array.from({ length: 12 }, () => ({ content: "Compacted background.", toolCalls: [] }));
+  const switched = (await runtime.setModelTier("thr"))!;
+  expect(switched).toMatchObject({ model: "thr-small", modelTier: "thr" });
+  expect(switched.messages.some((message) => message.role === "context-note")).toBe(true);
+  expect(resumeSession({ cwd: root, home, id: before.sessionId! }).modelSelection?.tier).toBe("thr");
+
+  const after = await runtime.send("continue after confirmed switch");
+  expect(after.run?.status).toBe("completed");
+  expect(requests.at(-1)?.model).toBe("thr-small");
+  expect(requests.at(-1)?.messages.some((message) => message.content.startsWith("[Earlier conversation summary"))).toBe(true);
+});
+
+it("confirms and compacts over-budget resume and leaves current chat open on cancel", async () => {
+  const configPath = path.join(home, "config.json");
+  const base = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
+  const bigConfig = {
+    ...base,
+    defaultTier: "sera",
+    context: { window: 300_000 },
+    modelTiers: {
+      sera: { model: "model-sera", contextWindow: 300_000, maxOutputTokens: 4_096 },
+    },
+  };
+  await writeFile(configPath, JSON.stringify(bigConfig));
+  await runtime.openWorkspace(root);
+  replies = [done];
+  const seeded = await runtime.send("resume history ".repeat(20_000));
+
+  await writeFile(configPath, JSON.stringify({
+    ...bigConfig,
+    modelTiers: { sera: { model: "model-sera", contextWindow: 256_000, maxOutputTokens: 210_000 } },
+  }));
+  await runtime.dispose();
+  let confirmAnswer = false;
+  runtime = new DesktopRuntime((event) => events.push(event), new DraftStore(draftDirectory), home, undefined,
+    async () => confirmAnswer);
+  const fresh = await runtime.openWorkspace(root);
+  expect(fresh.sessionId).toBeNull();
+
+  expect(await runtime.newChat(seeded.sessionId!)).toBeNull();
+  expect(runtime.getState()!.sessionId).toBeNull();
+
+  confirmAnswer = true;
+  replies = Array.from({ length: 12 }, () => ({ content: "Resume summary notes.", toolCalls: [] }));
+  const resumed = (await runtime.newChat(seeded.sessionId!))!;
+  expect(resumed.sessionId).toBe(seeded.sessionId);
+  expect(resumed.messages.some((message) => message.role === "context-note")).toBe(true);
+  expect(resumeSession({ cwd: root, home, id: seeded.sessionId! }).modelSelection?.tier).toBe("sera");
+});
+
+
+it("surfaces permission rule warnings on state and events", async () => {
+  await mkdir(path.join(root, ".cooper"), { recursive: true });
+  await writeFile(path.join(root, ".cooper", "permissions.json"), JSON.stringify({
+    permissions: [{ action: "fs.write", resource: "**", effect: "allow" }],
+  }));
+  replies = [done];
+  const state = await runtime.send("check permission rules");
+  expect(state.permissionWarnings.some((warning) => warning.includes("Ignored allow"))).toBe(true);
+  expect(events).toContainEqual({ type: "permission-warnings", warnings: state.permissionWarnings });
+});
+
+it("marks re-requested approvals with previewChanged and honours allowSessionGrant", async () => {
+  const write = { content: "", toolCalls: [{ id: "w1", name: "write", arguments: '{"path":"target.txt","content":"approved content\\n"}' }] };
+  replies = [write, done];
+  const sending = runtime.send("Edit with external interference");
+  const first = await waitUntil(() => events.find((event) => event.type === "approval"), "first approval");
+  if (first.type !== "approval") throw new Error("Expected approval event");
+  expect(first.allowSessionGrant).toBe(true);
+  expect(first.previewChanged).toBeFalsy();
+
+  await writeFile(target, "external change before approval\n");
+  runtime.approve(first.id, "allow");
+  const second = await waitUntil(() => events.filter((event) => event.type === "approval")[1], "re-preview approval");
+  if (second.type !== "approval") throw new Error("Expected second approval");
+  expect(second.previewChanged).toBe(true);
+  expect(second.preview).toContain("external change before approval");
+  runtime.approve(second.id, "deny");
+  await sending;
+  await expect(readFile(target, "utf8")).resolves.toBe("external change before approval\n");
+});
+
+it("exposes active session grants and re-asks after grants are cleared", async () => {
+  const write = { name: "write", arguments: '{"path":"target.txt","content":"granted\\n"}' };
+  replies = [
+    { content: "", toolCalls: [{ ...write, id: "grant-one" }] },
+    { content: "first done", toolCalls: [] },
+    { content: "", toolCalls: [{ ...write, id: "grant-two" }] },
+    { content: "second done", toolCalls: [] },
+  ];
+  const first = runtime.send("write once with session grant");
+  const firstApproval = await waitUntil(() => events.filter((event) => event.type === "approval")[0], "first grant approval");
+  if (firstApproval.type !== "approval") throw new Error("Expected approval");
+  runtime.approve(firstApproval.id, "allow-session");
+  await first;
+  expect(runtime.getState()!.sessionGrants.some((key) => key.startsWith("fs.write:"))).toBe(true);
+
+  expect(runtime.clearGrants().sessionGrants).toEqual([]);
+  expect(events).toContainEqual({ type: "session-grants", grants: [] });
+
+  const second = runtime.send("write again after clearing grants");
+  const secondApproval = await waitUntil(() => events.filter((event) => event.type === "approval")[1], "approval after clear");
+  if (secondApproval.type !== "approval") throw new Error("Expected approval");
+  runtime.approve(secondApproval.id, "allow");
+  await second;
+});
+
+it("keeps the failure message on the run display until the next run", async () => {
+  replies = [new Error("Provider quota exhausted details")];
+  await expect(runtime.send("fail visibly")).rejects.toThrow("Provider quota exhausted details");
+  expect(runtime.getState()?.run).toMatchObject({ status: "failed", error: "Provider quota exhausted details" });
+  expect(events).toContainEqual(expect.objectContaining({ type: "run", run: expect.objectContaining({ error: "Provider quota exhausted details" }) }));
+
+  replies = [done];
+  await runtime.send("succeed after failure");
+  expect(runtime.getState()?.run?.status).toBe("completed");
+  expect(runtime.getState()?.run?.error).toBeUndefined();
+});
+
+it("hides header-only session stubs from the sidebar list", async () => {
+  const emptySession = SessionWriter.create({ cwd: root, home, model: "test-model", version: 3 });
+  emptySession.close();
+  replies = [done];
+  const real = await runtime.send("a real conversation");
+  const ids = runtime.getState()!.sessions.map(({ id }) => id);
+  expect(ids).toContain(real.sessionId);
+  expect(ids).not.toContain(emptySession.id);
+});
+
+it("persists drafts typed during a run and does not overwrite them when the run settles", async () => {
+  replies = [edit, done];
+  const sending = runtime.send("start waiting run");
+  const pending = await approval;
+  const key = runtime.getState()!.draft.key;
+  runtime.saveDraft(key, "pre-written next draft");
+  expect(runtime.getState()!.draft.text).toBe("pre-written next draft");
+
+  runtime.approve(pending.id, "allow");
+  const settled = await sending;
+  expect(settled.draft.text).toBe("pre-written next draft");
+  await runtime.dispose();
+  expect(new DraftStore(draftDirectory).read(key).text).toBe("pre-written next draft");
 });

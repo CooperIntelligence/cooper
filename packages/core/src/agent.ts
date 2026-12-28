@@ -69,12 +69,14 @@ export type AgentEvent =
   | { type: "model-attempt"; turn: number; attempt: number; estimatedInputTokens: number }
   | { type: "retry-wait"; attempt: number; maxAttempts: number; delayMs: number }
   | { type: "text-delta"; delta: string }
-  /** Ephemeral reasoning summary. Never added to `messages`. */
+  /** Live display reasoning delta. Completed turns also carry `assistant-done.displayReasoning`. */
   | { type: "reasoning-delta"; delta: string }
   | {
       type: "assistant-done";
       content: string;
       toolCalls: ToolCall[];
+      /** Display reasoning accumulated for the completed attempt only; reset on retry. */
+      displayReasoning?: string;
       usage?: TokenUsage;
       /** Cost exactly as the provider reported it, when the body carried one. */
       cost?: ProviderCost;
@@ -159,6 +161,12 @@ export type RunAgentOptions = {
   useProviderEstimate?: boolean;
   preserveFittingInitialHistory?: boolean;
   retryModelRequests?: boolean;
+  /**
+   * Retry transport/service failures after display reasoning but before answer
+   * text. Defaults to true; surfaces that render live reasoning into an
+   * append-only card without a segment reset can opt out.
+   */
+  retryAfterReasoning?: boolean;
   recoveryReadOnly?: boolean;
   requireCompleteResponse?: boolean;
   beforeTool?: (call: ToolCall, mutable: boolean) => void;
@@ -485,12 +493,14 @@ async function* runAgentLoop(
     }
 
     let content = "";
+    let displayReasoningText = "";
     let toolCalls: ToolCall[] = [];
     let usage: TokenUsage | undefined;
     let cost: ProviderCost | undefined;
     let continuation: Continuation | undefined;
     let providerData: ProviderData | undefined;
-    let emittedText = false;
+    let emittedAnswerText = false;
+    let emittedReasoning = false;
     let retried = false;
     let attempt = 0;
     let waitedMs = 0;
@@ -502,12 +512,14 @@ async function* runAgentLoop(
       options.signal?.throwIfAborted();
       attempt += 1;
       content = "";
+      displayReasoningText = "";
       toolCalls = [];
       usage = undefined;
       cost = undefined;
       continuation = undefined;
       providerData = undefined;
-      emittedText = false;
+      emittedAnswerText = false;
+      emittedReasoning = false;
       finishReason = null;
       firstTokenAt = undefined;
 
@@ -534,13 +546,16 @@ async function* runAgentLoop(
         })) {
           options.signal?.throwIfAborted();
           if (event.type === "text") {
-            emittedText = true;
+            if (event.delta.length > 0) emittedAnswerText = true;
             firstTokenAt ??= Date.now();
             content += event.delta;
             yield { type: "text-delta", delta: event.delta };
           } else if (event.type === "reasoning") {
-            emittedText = true;
+            // Display reasoning is attached only if this attempt completes;
+            // failed attempts are discarded on the next attempt reset.
+            emittedReasoning = true;
             firstTokenAt ??= Date.now();
+            displayReasoningText += event.delta;
             yield { type: "reasoning-delta", delta: event.delta };
           } else if (event.type === "done") {
             if ((options.requireCompleteResponse || event.message.toolCalls.length) &&
@@ -570,12 +585,13 @@ async function* runAgentLoop(
         break;
       } catch (error) {
         options.signal?.throwIfAborted();
+        const canRetryStream = !emittedAnswerText && (options.retryAfterReasoning !== false || !emittedReasoning);
         // The window we assumed may be larger than the real one. Compact hard
         // and retry once; only safe before any text reached the user.
         if (
           !retried &&
           attempt < 3 &&
-          !emittedText &&
+          canRetryStream &&
           contextConfig &&
           isContextLengthError(error)
         ) {
@@ -592,7 +608,7 @@ async function* runAgentLoop(
           }
           continue;
         }
-        if (options.retryModelRequests !== false && !emittedText && !isContextLengthError(error) && attempt < 3) {
+        if (options.retryModelRequests !== false && canRetryStream && !isContextLengthError(error) && attempt < 3) {
           const delayMs = providerRetryDelay(error, attempt, 15_000 - waitedMs);
           if (delayMs !== undefined) {
             waitedMs += delayMs;
@@ -616,6 +632,7 @@ async function* runAgentLoop(
               : providerData !== undefined
                 ? { providerData }
                 : {}),
+            ...(displayReasoningText ? { displayReasoning: displayReasoningText } : {}),
           }
         : {
             role: "assistant",
@@ -625,6 +642,7 @@ async function* runAgentLoop(
               : providerData !== undefined
                 ? { providerData }
                 : {}),
+            ...(displayReasoningText ? { displayReasoning: displayReasoningText } : {}),
           },
     );
     const durationMs = Date.now() - requestStartedAt;
@@ -639,6 +657,7 @@ async function* runAgentLoop(
       durationMs,
       ...(ttftMs === undefined ? {} : { ttftMs }),
       attempt,
+      ...(displayReasoningText ? { displayReasoning: displayReasoningText } : {}),
       ...(continuation !== undefined ? { continuation } : {}),
       ...(providerData !== undefined ? { providerData } : {}),
     };

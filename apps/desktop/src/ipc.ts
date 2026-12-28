@@ -1,14 +1,17 @@
-import type { ApprovalOutcome, ModeName } from "@cooper/core";
+import type { ApprovalOutcome, ModelTier, ModeName } from "@cooper/core";
 import type { OnboardingResult } from "@cooper/host";
 
-export type ConnectionInput = Omit<OnboardingResult, "apiKey" | "contextWindow"> & { apiKey?: string };
+export type ConnectionInput = Omit<OnboardingResult, "apiKey" | "contextWindow"> & { apiKey?: string; tier?: ModelTier | null };
 export type ConnectionStatus =
   | { kind: "invalid"; file: string; message: string }
   | {
     kind: "ready" | "incomplete";
     revision: string;
-    fields: Partial<Omit<ConnectionInput, "apiKey">>;
+    fields: Partial<Omit<ConnectionInput, "apiKey" | "tier">>;
     hasKey: boolean;
+    activeTier: ModelTier | null;
+    activeModel: string;
+    hasTiers: boolean;
   };
 export type ConnectionTest = { ok: true } | { ok: false; error: string };
 
@@ -16,13 +19,16 @@ export type DesktopMode = ModeName;
 export type ChatMessage = { role: "user" | "assistant"; text: string };
 export type ToolDisplay = {
   role: "tool";
+  toolName?: string;
   summary: string;
   text: string;
   isError: boolean;
   durationMs?: number;
   status?: "denied" | "stopped" | "interrupted" | "not-started";
 };
-export type ActiveTool = { callId: string; summary: string; startedAt: number };
+export type ActiveTool = { callId: string; summary: string; startedAt: number; toolName?: string };
+export type ContextNoteDisplay = { role: "context-note"; summary: string; text: string };
+export type ReasoningDisplay = { role: "reasoning"; text: string };
 export type RunDisplay = {
   sessionId: string;
   requestId: string;
@@ -34,23 +40,35 @@ export type RunDisplay = {
   continuable: boolean;
   needsReview: boolean;
   reviewed?: boolean;
+  error?: string;
 };
 export type DesktopDraft = { key: string; text: string; pending: boolean; warning?: string };
-export type ApprovalEvent = { type: "approval"; id: string; title: string; preview: string };
+export type ApprovalEvent = {
+  type: "approval";
+  id: string;
+  title: string;
+  preview: string;
+  previewChanged?: boolean;
+  allowSessionGrant?: boolean;
+};
 export type DesktopState = {
   root: string;
   model: string;
   expandReasoning: boolean;
   mode: DesktopMode;
   sessionId: string | null;
-  sessions: { id: string; title: string }[];
-  messages: (ChatMessage | ToolDisplay)[];
+  sessions: { id: string; title: string; updatedAt: string }[];
+  messages: (ChatMessage | ToolDisplay | ContextNoteDisplay | ReasoningDisplay)[];
   draft: DesktopDraft;
   run?: RunDisplay;
   approval?: ApprovalEvent;
   preparingTool?: boolean;
   activeTool?: ActiveTool;
   running?: boolean;
+  sessionGrants: string[];
+  permissionWarnings: string[];
+  modelTier: string;
+  modelTierOptions: { value: string; label: string }[];
 };
 
 export type DesktopCommandResult = {
@@ -77,11 +95,14 @@ export type DesktopEvent =
   | { type: "run-settled" }
   | { type: "retry"; attempt: number; maxAttempts: number; delayMs: number }
   | { type: "answer"; text: string }
+  | { type: "context-compacted"; action: string; before: number; after: number }
   | ({ type: "tool-start" } & ActiveTool)
   | ({ type: "tool"; callId: string; content: string } & Omit<ToolDisplay, "role" | "text">)
   | { type: "tool-interrupted"; callId: string }
   | ApprovalEvent
-  | { type: "approval-closed"; id: string; preparing?: boolean };
+  | { type: "approval-closed"; id: string; preparing?: boolean }
+  | { type: "session-grants"; grants: string[] }
+  | { type: "permission-warnings"; warnings: string[] };
 
 export type DesktopApi = {
   windowsTitlebar: boolean;
@@ -92,9 +113,11 @@ export type DesktopApi = {
   saveConnection(revision: string, input: ConnectionInput): Promise<DesktopState | null>;
   openConfigFolder(): Promise<void>;
   openWorkspace(): Promise<DesktopState | null>;
-  newChat(): Promise<DesktopState>;
-  restoreSession(id: string): Promise<DesktopState>;
+  newChat(): Promise<DesktopState | null>;
+  restoreSession(id: string): Promise<DesktopState | null>;
   setMode(mode: DesktopMode): Promise<DesktopState>;
+  setModelTier(tier: string): Promise<DesktopState | null>;
+  clearGrants(): Promise<DesktopState>;
   saveDraft(key: string, text: string): Promise<void>;
   keepEditingDraft(key: string): Promise<DesktopState>;
   submit(key: string, input: string): Promise<DesktopSubmission>;

@@ -8,7 +8,7 @@ Desktop、TUI 和 headless 共享会话文件，可能同时向同一个会话�
 
 ## Proposal
 
-所有 v2 会话写入走 Core 提供的独占会话句柄。Core 按规范化目录定位 JSONL 同目录的 SQLite 文件，用 Node 内置的 SQLite 申请独占事务。SQLite 文件只承载锁，会话继续存为 JSONL。锁保持到事务关闭或进程退出。该入口要求启用了 `node:sqlite` 的运行时和本地文件系统。 [Node SQLite](https://nodejs.org/api/sqlite.html) · [SQLite transactions](https://sqlite.org/lang_transaction.html)
+所有 v2 会话写入走 Core 提供的独占会话句柄。Core 按规范化目录定位 JSONL 同目录的 SQLite 文件，用 Node 内置的 SQLite 申请独占事务。SQLite 文件只承载锁，会话继续存为 JSONL。锁保持到事务关闭或进程退出。该入口要求默认开启 `node:sqlite` 的 Node.js >= 22.13.0 运行时和本地文件系统；无可用 `node:sqlite` 时抛出 `SessionUnavailableError`（CLI 提示升级 Node 或使用 `--no-session`）。 [Node SQLite](https://nodejs.org/api/sqlite.html) · [SQLite transactions](https://sqlite.org/lang_transaction.html)
 
 | 场景 | 处理 |
 | --- | --- |

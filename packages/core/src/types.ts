@@ -57,6 +57,12 @@ export type Message =
       continuation?: Continuation;
       /** Legacy continuation data read from older sessions. */
       providerData?: ProviderData;
+      /**
+       * Display-only reasoning from the completed attempt, persisted for session
+       * transcript replay. Adapters must not send it on the wire; it never acts
+       * as continuation and is not counted in wire token estimates.
+       */
+      displayReasoning?: string;
     }
   | {
       role: "tool";

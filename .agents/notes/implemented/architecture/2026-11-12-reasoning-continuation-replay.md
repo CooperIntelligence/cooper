@@ -83,13 +83,14 @@ Cooper 把“展示用 reasoning”和“协议续传数据（continuation）”
 
 | 概念 | 载体 | 生命周期 | 谁能读 | 是否持久化 |
 |---|---|---|---|---|
-| 展示推理 display reasoning | `reasoning-delta` 事件 | 仅当前进程的实时展示 | TUI / headless 的显示层 | 否 |
+| 展示推理 display reasoning | `reasoning-delta` 事件（实时）+ `Message.displayReasoning`（持久展示字段） | 实时增量当次展示；`assistant-done` 携带完整 attempt 的展示文本并持久化，跟随所属 assistant 消息保留或删除 | TUI / Desktop 的转录显示层（headless 仅显式 `--show-reasoning` 打 stderr 实时增量） | 是（仅完成回合的 `displayReasoning`；会话与 checkpoint） |
 | 协议续传 continuation | `Message.continuation` | 跟随所属 assistant 消息，直到消息被删除或 payload 失效 | 产生它的适配器 | 是（会话与 checkpoint） |
 
-边界规则：
+边界规则（含展示推理持久化修订）：
 
-- display reasoning 永远不进入 `messages`、会话文件、headless stdout。`--show-reasoning` 仍只写 stderr。
-- continuation 永远不作为对话内容渲染，不进入用户可见的 session view，不进入摘要请求。
+- 实时 `reasoning-delta` 不落盘；只有完成的 assistant 消息把该次成功 attempt 的展示推理挂在 `Message.displayReasoning` 上随消息落盘（字段在 `message` JSON 内，v1/v2/v3 读取端忽略未知字段，无需升版本）。重试每次 attempt 重置累计，失败 attempt 的半截思考不写入有效历史。
+- 适配器必须显式构造 wire 请求字段，绝不把 `displayReasoning` 发到模型 API，也不把它计入 wire token 估算（`messageAnchor` 只哈希 `content`/`toolCalls`，不受展示字段影响）。展示推理不进入摘要请求或 token 估算；headless 默认 stdout 仍只有答案，metrics 不含展示推理，stderr 只在显式 `--show-reasoning` 时输出实时增量。
+- continuation 永远不作为对话内容渲染，不进入用户可见的 session view，不进入摘要请求。恢复转录中的思考行只读 `Message.displayReasoning`，绝不读 `continuation`。
 - 核心（`packages/core` 中除适配器外的部分）不解析 continuation 的 payload；它只透传 `protocol`、`scope`、`messageAnchor` / `historyAnchor` 和消息归属，校验由拥有 payload 的适配器完成。
 - 适配器只读写自己 `protocol` 的 payload；看到别的协议一律忽略。
 - continuation 可以包含推理文本（DeepSeek/Kimi），也可以包含签名或密文（Anthropic/Responses/Gemini）；“是否签名”不是分类依据。
@@ -219,7 +220,7 @@ export type Continuation = {
 
 - 收到 `done` 后，把 `event.message.continuation` 原样挂到新的 assistant 消息上；有 toolCalls 和没有 toolCalls 的分支都要挂。
 - `assistant-done` 事件带上 `continuation`，供 session recorder 持久化；TUI / headless 不渲染它。
-- `reasoning` 事件继续只产生 `reasoning-delta`，绝不写入 `messages`。
+- `reasoning` 事件实时产生 `reasoning-delta` 供当次渲染，并累计到当前 attempt 的展示缓冲；只有该 attempt 完成（收到有效 `done`）才把累计文本作为 `displayReasoning` 挂到 assistant `Message` 与 `assistant-done` 事件上，写入 `messages` 供持久化与 UI 回放（wire 适配器不发送该字段）。重试在 attempt 起点清空该缓冲，失败 attempt 的思考不会进入下一轮或落盘。
 - 任何情况下都不把 continuation 传给 `summarizeMessages` 的摘要请求。
 - context-length 重试只应针对真正的上下文错误。continuation 校验失败（例如 invalid signature）不属于 context error，不能触发“压缩后再试”，否则会把一个协议错误变成反复重试。
 - provider / model 切换不需要 loop 做特殊处理：适配器会在下一次请求时按 `protocol` / `endpoint` / `model` / `messageAnchor` / `historyAnchor` 丢弃不匹配的 payload。loop 不应替适配器“清洗” continuation，否则会重新引入 vendor 逻辑。
@@ -253,7 +254,7 @@ continuation 的失效边界由 `scope` 决定。实现采用保守策略：只�
 - 这是安全默认：不匹配就只保留可见的 text/tool_use 块、丢弃 thinking，不把旧块发给新 prefix。代价是 resume 后模型失去之前的推理连续性；这比 400 或跨端点重放更可取。
 - 如果希望 resume 保留推理连续性，需要把生成时的 system prompt / tools 指纹一并持久化，并在 resume 时逐字节复用；这与当前“system prompt 每次运行重新生成”的规则冲突，应作为独立决策，不要在本笔记里偷偷改变。
 - checkpoint 必须包含 `continuation`，否则压缩后的 resume 会丢失正在进行的工具循环所需的续传数据。
-- session view、`--resume` 的对话回放只读 `content` / `toolCalls`，不读 `continuation`。
+- session view、`--resume` 的对话回放读 `content` / `toolCalls`，展示思考行只读 `Message.displayReasoning`，绝不读 `continuation`。Desktop 恢复视图把 `displayReasoning` 投影为 `Think` 折叠预览行；TUI 在 `showReasoning` 关闭时显示压缩后的单行预览、开启时显示完整行。
 
 #### token 预算
 
@@ -276,31 +277,14 @@ continuation 的失效边界由 `scope` 决定。实现采用保守策略：只�
 | `packages/core/src/types.ts:12-18` | `ProviderData` 注释以 Anthropic 为例，暗示它是 Anthropic 专属 | 实际是所有协议的通用槽位 | 改为 `Continuation`，说明协议、端点、模型、scope、两个 anchor 的边界 |
 | `packages/core/src/provider/types.ts:26-27` | “Display-only reasoning text. The adapter handles protocol continuation data.” | 对 `openai-chat` 适配器不成立 | 明确区分 display event 与 `continuation` 字段；适配器必须实现后者 |
 
-规则 15/16 的替换文本：
+展示推理持久化修订（后续决定，取代本节原先“禁止持久化 display reasoning”的表述）：
 
-```text
-15. Display reasoning and protocol continuation are different data.
-    - Display reasoning (`reasoning-delta`) is ephemeral: never in `messages`,
-      session files, or headless stdout. Headless stdout carries only the answer.
-    - Protocol continuation is the exact payload the provider requires on the
-      next request. It includes unsigned `reasoning_content` (DeepSeek, Kimi,
-      GLM, Qwen), OpenRouter `reasoning_details`, Anthropic signed thinking
-      blocks, OpenAI Responses reasoning items, and Gemini thought signatures.
-      It lives in `Message.continuation`, is persisted, and is replayed only to
-      the same protocol / endpoint / model. It is never rendered as
-      conversation history.
-    - Display reasoning must never be used as continuation, and continuation
-      must never be shown to the user.
-```
+原规则把“展示推理不进会话文件”定成绝对禁令，但有两处自相矛盾：第一，主流编码 agent 本就把思考块存进会话记录——Anthropic 官方上下文管理文档用 `clear_thinking` 策略管理历史中的 thinking 块，Claude Code 的 JSONL transcript 在本机抽样（Claude Code `2.1.346` / `2.1.348` 的 5 份近期文件，仅检查字段名与块类型、未读正文）5/5 都含 `thinking` 块，DSH 在 `9e7a0955611d0ce6ad198b8b750cbb90ee1d120b` 的 [`estimate.ts`](https://github.com/deepseek-ai/deepseek-harness/blob/9e7a0955611d0ce6ad198b8b750cbb90ee1d120b/packages/llm/token-meter/src/estimate.ts) 也把 `reasoning` 作为消息块计价。第二，Cooper 自己为了协议续传早已把 `reasoning_content` / thinking 块写进 `Message.continuation` 并落盘——原规则只拦住了展示字段，没拦住同一份推理字节，却让恢复后的界面看不到推理过程，无法在重开会话后回看“为什么调了这些工具”。
 
-```text
-16. Session files are append-only JSONL... Never persist user-facing display
-    reasoning or in-session "always allow" state. Protocol continuation
-    payloads — including unsigned `reasoning_content` and encrypted or signed
-    blocks — are protocol data and may be persisted so a resumed session can
-    replay them. Validate their owner and both anchors before replay; never send
-    a payload to a different protocol, endpoint, or model.
-```
+修订后规则 15/16 的核心（以仓库根 `AGENTS.md` 现行文本为准）：
+
+- 实时 `reasoning-delta` 只做当次显示；完整 assistant 回合的展示推理持久化为消息上的 `displayReasoning`，供 Desktop 与 TUI 恢复时渲染为思考项。
+- `displayReasoning` 永不发给 provider、不计 wire token、不当 continuation 使用；continuation 永不作为展示文本渲染。压缩只保留仍在有效历史中的 assistant 消息上的展示字段，摘要/截断占位不携带旧思考。默认 headless stdout 只有答案，metrics 不含展示推理，stderr 只在显式 `--show-reasoning` 时输出实时增量。
 
 ### 8. 实施结果
 
@@ -332,6 +316,12 @@ continuation 的失效边界由 `scope` 决定。实现采用保守策略：只�
 
 **继续只持久化 Anthropic 签名块，把未签名 `reasoning_content` 当作展示数据。** “签名”不是协议数据的判据；DeepSeek 的未签名字段同样必须回传。这个例外正是当前 bug 的来源。
 
+**展示推理持久化修订时评估的替代方案（真实评估记录）：**
+
+- **维持只落 `continuation`、不落展示字段、恢复不显示思考。** 被否：恢复后的历史只剩工具调用、丢失推理脉络，无法对齐同类 agent 的会话回看体验；且 `continuation` 里的明文推理早已落盘，禁令只造成显示断层。
+- **恢复时直接从 `continuation.payload` 提取推理文本显示。** 被否：各协议 payload 结构不同且可能含加密块；`scope: "prefix"` 的 continuation 在压缩或前缀变动后会被标 stale，展示数据不应绑死在协议续传的有效期上，也破坏“continuation 不用于显示”的边界。独立 `displayReasoning` 字段让展示与协议各自演进。
+- **流式按增量逐条落盘，或把中断/失败 attempt 的半截思考也写进正式历史。** 被否：重试和断流会留下碎片或与成功 attempt 重复的思考段。选择只在 `assistant-done` 时携带完整 attempt 的展示文本原子落盘，attempt 起点重置缓冲。
+
 **保留 `allowLegacyThinking: true` 作为默认值。** 它会把来源 endpoint/model 不明的 thinking 块发给新的端点，既可能 400，也可能泄露思维链。默认必须是丢弃，legacy 只能显式开启。
 
 **把 continuation 截断或摘要以节省会话体积。** 签名/加密块被截断后无法通过校验，明文 reasoning 被改写也会破坏 DeepSeek / Kimi 的连续性。要节省体积只能删除整条消息或整组，不能裁剪 payload。
@@ -341,7 +331,8 @@ continuation 的失效边界由 `scope` 决定。实现采用保守策略：只�
 - `packages/core/test/continuation.test.ts`：canonical JSON 稳定性、`messageAnchor` / `historyAnchor` 对内容变化敏感、`invalidatePrefixContinuations` 保留 message-scope 并标记 prefix/response-scope。
 - `packages/core/test/openai-compatible.test.ts`：`reasoning_content` 流式累计、assistant 消息回传、跨 endpoint/model 不重放。
 - `packages/core/test/anthropic.test.ts`：完整 `content`（thinking + text + tool_use）原样保存与回放、endpoint/model 不匹配丢弃。
-- `packages/core/test/agent.test.ts` 与 `session.test.ts`：continuation 穿过 agent loop、session 和 checkpoint 的 round-trip。
+- `packages/core/test/agent.test.ts` 与 `session.test.ts`：continuation 穿过 agent loop、session 和 checkpoint 的 round-trip；完整 attempt 的 `displayReasoning` 落盘与 checkpoint 保留、失败重试不串 attempt、三个适配器 wire 输出与 token 估算不含 `displayReasoning`。
+- `apps/cli/test/session-view.test.ts`、`apps/cli/test/headless.test.ts`、`apps/cli/test/responses.test.ts`、`apps/desktop/test/runtime.test.ts`：Desktop 与 TUI 恢复展示 `displayReasoning`（默认预览/展开全文），不读 continuation 展示；headless 落盘但 stdout/stderr/metrics 不含展示推理。
 - `apps/cli/test/responses.test.ts`：通过 HTTP SSE 测试端点验证 Responses 工具循环、会话恢复和前缀校验。
 - `npm run typecheck` 与 `npm test`：core 155 个测试、CLI 123 个测试全部通过。
 
@@ -349,7 +340,7 @@ continuation 的失效边界由 `scope` 决定。实现采用保守策略：只�
 
 这次改动换来了可用的思考工具循环：DeepSeek / Kimi / GLM / Qwen 的 `reasoning_content` 能跨轮续传，Claude 的 thinking 块按原顺序回放，压缩/resume 后不会再把失效签名发给 API，也不会把来源不明的 payload 发到另一个 endpoint。代价是下面这些，均已接受：
 
-**隐私：会话文件会包含明文思维链。** DeepSeek / Kimi / GLM 的续传要求意味着 `reasoning_content` 必须持久化，否则 resume 或跨轮工具循环会断。这是为了可用性付出的代价。只持久化 continuation，不持久化 display reasoning；文档明确会话文件包含模型推理；如果未来要求静态加密，应在 session 层统一做，而不是裁剪 payload。
+**隐私：会话文件会包含明文思维链。** DeepSeek / Kimi / GLM 的续传要求意味着 `reasoning_content` 必须持久化，否则 resume 或跨轮工具循环会断。这是为了可用性付出的代价。`continuation`（协议续传）与 `displayReasoning`（完整回合的展示回放）分别持久化，文档明确会话文件包含模型推理；`displayReasoning` 绝不进 wire 请求。如果未来要求静态加密，应在 session 层统一做，而不是裁剪 payload。
 
 **成本：续传的 reasoning 会计入输入 token。** DeepSeek 明确说会把历史 `reasoning_content` 拼进上下文；Kimi / GLM 也按输入计费。长工具循环的 token 成本会明显上升。缓解：依赖各模型的 `thinking.keep` / `clear_thinking` 设置；压缩时删除整条旧消息而不是保留其 reasoning；不要把 reasoning 计入摘要请求。不要为了省 token 而裁剪 payload，那会破坏协议。
 

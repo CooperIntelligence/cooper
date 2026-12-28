@@ -14,13 +14,13 @@ Seraphina、Cherubina 和 Thronia 是同一供应商连接上的三个可选档�
 
 显式 `--tier` 优先于保存的档位，其次是 `defaultTier` 和隐式 Cherubina。没有档位定义或其他选择时直接使用顶层模型。档位及兜底的有效总窗口至少为 256,000 tokens。兜底模型沿用同一个下限，所以选择缺失的档位时仍能使用顶层模型。单模型配置沿用原有窗口规则。启用档位后，总窗口扣除有效输出预留，再应用现有安全阈值。输出上限显式大于默认预留时仍要为它保留空间。 [档位配置与协议字段](../../../../docs/providers.md#实验性模型档位)
 
-TUI 空闲时可用 `/sera`、`/cher`、`/thr` 切换。重载配置会按当前档位重新解析。通过 `/clear` 开启新会话时，按当前配置重新选择默认档位。请求字段由对应适配器生成。显式配置的摘要模型使用基础请求参数。兼容端点的服务能力由端点校验，错误显示档位、模型和请求参数。 [配置重载](2026-11-12-reload-user-config.md) · [单一供应商配置](../architecture/2026-11-11-single-provider-configuration-source.md) · [Provider routes 提案](../../proposed/architecture/2026-11-13-provider-routes-key-the-llm-adapter.md)
+TUI 空闲时可用 `/sera`、`/cher`、`/thr` 切换；Desktop 提供输入框旁的档位下拉与同名斜杠命令（另有 `base` 档表示 `tier: null` 的顶层模型）。重载配置会按当前档位重新解析。Desktop 的模型设置弹窗显示当前生效模型：在档位生效时修改 Model ID 会更新 `modelTiers.<tier>.model`（保留其他档位字段和顶层兜底 `model`），在基础模型生效时修改顶层 `model`。通过 `/clear` 开启新会话时，按当前配置重新选择默认档位。请求字段由对应适配器生成。显式配置的摘要模型使用基础请求参数。兼容端点的服务能力由端点校验，错误显示档位、模型和请求参数。 [配置重载](2026-11-12-reload-user-config.md) · [单一供应商配置](../architecture/2026-11-11-single-provider-configuration-source.md) · [Provider routes 提案](../../proposed/architecture/2026-11-13-provider-routes-key-the-llm-adapter.md)
 
 ### 有效历史与缩窗
 
-切换前按目标适配器实际会重放的输入估算预算。已有历史能装入目标窗口时直接应用。超限时 TUI 显示当前估算和目标上限，用户可确认压缩或取消。压缩使用历史副本，保留最近的可见消息组及工具调用和结果配对。持久会话在确认、预算校验和追加式 checkpoint 写入成功后才应用新档位。关闭持久化时，在内存中同时应用档位和有效历史。取消、压缩停用或压缩后仍超限时，原档位和有效历史仍可用。恢复与重载涉及档位历史的变更时同样检查目标预算。Headless 在发送请求和追加会话记录前报告超限。
+切换前按目标适配器实际会重放的输入估算预算。已有历史能装入目标窗口时直接应用。超限时 TUI 和 Desktop 都向用户显示估算与目标上限并询问确认压缩（TUI 用面板确认，Desktop 由主进程弹原生确认框，取消按钮或非确认回调默认视为不压缩）。取消时保留原对话、原模型与草稿，不改写 `config.json`；用户确认后压缩副本并持久化成功才提交新档位/模型。压缩使用历史副本，保留最近的可见消息组及工具调用和结果配对。持久会话在确认、预算校验和追加式 checkpoint 写入成功后才应用新档位。关闭持久化时，在内存中同时应用档位和有效历史。取消、压缩停用或压缩后仍超限时，原档位和有效历史仍可用。恢复与重载涉及档位历史的变更时同样检查目标预算。Headless 在发送请求和追加会话记录前报告超限。
 
-直接切档追加 `model-selection` 记录，压缩切档使用包含有效历史和选择的同一条 checkpoint。选择中的 `tier: null` 表示使用顶层模型，旧会话缺少整条选择记录时才按启动默认值解析。恢复会话时以当前配置解析已保存的档位。如果该档位的定义被移除，继续使用该档位名称并回退到顶层模型。请求模型或预算发生变化时，宿主显示该变化。会话保存模型选择和预算，API key 留在用户配置中。 [会话记录与恢复](../../../../docs/context-and-sessions.md#持久化与恢复)
+直接切档追加 `model-selection` 记录，压缩切档使用包含有效历史和选择的同一条 checkpoint。Desktop 在切档/改模型（`setModelTier`/`saveConnection`）时若未压缩立即写 `model-selection`、若压缩则写含选择的 `model-switch` checkpoint；此外每次 `send` 和 `continueTurn` 也写入当前 `modelSelection`（若已配置档位）。Desktop 恢复会话超预算同样先弹原生确认框，确认后压缩并写 `model-switch` checkpoint 才打开目标会话，取消则留在原对话。会话因此总能从 `saved.modelSelection.tier` 恢复实际用过的档位。选择中的 `tier: null` 表示使用顶层模型，旧会话缺少整条选择记录时才按启动默认值解析。恢复会话时以当前配置解析已保存的档位。如果该档位的定义被移除，继续使用该档位名称并回退到顶层模型。请求模型或预算发生变化时，宿主显示该变化。会话保存模型选择和预算，API key 留在用户配置中。 [会话记录与恢复](../../../../docs/context-and-sessions.md#持久化与恢复)
 
 ### 请求前缀与续传
 
@@ -42,4 +42,4 @@ TUI 空闲时可用 `/sera`、`/cher`、`/thr` 切换。重载配置会按当前
 
 ## Verification
 
-[档位测试](../../../../apps/cli/test/model-tiers.test.tsx)覆盖默认与回退、256K 窗口下限、三个协议的参数、摘要模型隔离、300K → 256K 的确认与取消、压缩后切回大档、无法缩窗时保留末尾可见组、无头超限保持会话文件，以及中断后恢复最后一份完整档位和有效历史。测试通过模拟端点检查请求字段。
+[档位测试](../../../../apps/cli/test/model-tiers.test.tsx)覆盖默认与回退、256K 窗口下限、三个协议的参数、摘要模型隔离、300K → 256K 的确认与取消、压缩后切回大档、无法缩窗时保留末尾可见组、无头超限保持会话文件，以及中断后恢复最后一份完整档位和有效历史。测试通过模拟端点检查请求字段。[Desktop 运行时测试](../../../../apps/desktop/test/runtime.test.ts) 另覆盖 `modelSelection` 落盘与默认档变更后恢复原档、档位下拉与 `/sera` 切换、档位模型编辑不改顶层 `model`、超预算切档与恢复在取消时不改模型/配置/当前对话，确认后压缩成 `model-switch` checkpoint 并继续对话；[连接测试](../../../../apps/desktop/test/connection.test.ts) 覆盖 tier 级 Model ID 与顶层 Model ID 编辑分流。

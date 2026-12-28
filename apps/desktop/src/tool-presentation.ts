@@ -1,0 +1,87 @@
+export type ToolIconKind =
+  | "terminal" | "read" | "write" | "edit" | "search" | "list"
+  | "globe" | "image" | "job" | "skill" | "git" | "tool" | "reasoning";
+
+export type ToolTone = "running" | "ok" | "error" | "denied" | "muted";
+
+export type ToolRowInput = {
+  summary: string;
+  text?: string;
+  toolName?: string;
+  isError?: boolean;
+  status?: "denied" | "stopped" | "interrupted" | "not-started";
+  durationMs?: number;
+  running?: boolean;
+};
+
+export type ToolRowModel = {
+  icon: ToolIconKind;
+  label: string;
+  detail: string;
+  statusText: string;
+  tone: ToolTone;
+};
+
+export function toolIconKind(toolName?: string, summary = ""): ToolIconKind {
+  const source = (toolName || summary).toLowerCase();
+  if (source.includes("shell") || source.includes("command") || source.startsWith("run")) return "terminal";
+  if (source.includes("edit")) return "edit";
+  if (source.includes("write")) return "write";
+  if (source.includes("grep") || source.includes("search")) return "search";
+  if (source.includes("glob") || source.includes("list") || source.includes("find")) return "list";
+  if (source.includes("web") || source.includes("fetch") || source.includes("http")) return "globe";
+  if (source.includes("image")) return "image";
+  if (source.includes("job")) return "job";
+  if (source.includes("skill")) return "skill";
+  if (source.includes("git")) return "git";
+  if (source.includes("read")) return "read";
+  return "tool";
+}
+
+export function presentToolRow(input: ToolRowInput): ToolRowModel {
+  const icon = toolIconKind(input.toolName, input.summary);
+  const rawLines = input.summary.replace(/\r\n/g, "\n").split("\n");
+  const firstLine = (rawLines[0] ?? "").replace(/\s+/g, " ").trim();
+  const isShell = icon === "terminal";
+
+  let label = firstLine;
+  if (isShell) {
+    label = firstLine.replace(/\s+·\s+\[[^\]]*\]\s*$/, "").trim() || firstLine;
+  }
+  if (!label) label = input.toolName || "Tool";
+
+  const extra = rawLines.slice(1).join("\n").trim();
+  const result = (input.text ?? "").replace(/\s+$/, "");
+  const parts: string[] = [];
+  if (extra) parts.push(extra);
+  if (result && result !== extra && !extra.includes(result)) parts.push(result);
+  const detail = parts.join("\n\n").trim();
+
+  if (input.running) return { icon, label, detail, statusText: "Running", tone: "running" };
+  if (input.status === "denied") return { icon, label, detail, statusText: "Denied", tone: "denied" };
+  if (input.status === "stopped") return { icon, label, detail, statusText: "Stopped", tone: "muted" };
+  if (input.status === "interrupted") return { icon, label, detail, statusText: "Result unknown", tone: "denied" };
+  if (input.status === "not-started") return { icon, label, detail, statusText: "Not run", tone: "muted" };
+  if (input.isError) return { icon, label, detail, statusText: "Failed", tone: "error" };
+  return { icon, label, detail, statusText: "", tone: "ok" };
+}
+
+export function reasoningPreview(text: string, maxChars = 160): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > maxChars ? `${flat.slice(0, maxChars - 1)}…` : flat;
+}
+
+export function formatRelativeTime(iso: string, nowMs = Date.now()): string {
+  const time = Date.parse(iso);
+  if (!Number.isFinite(time)) return "";
+  const seconds = Math.max(0, Math.floor((nowMs - time) / 1000));
+  if (seconds < 45) return "now";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days}d`;
+  const date = new Date(time);
+  return `${date.getMonth() + 1}/${date.getDate()}`;
+}

@@ -399,7 +399,9 @@ describe("AnthropicProvider", () => {
     ]);
     const messages: Message[] = [{ role: "user", content: "go" }];
     await run(messages);
-    expect(messages.at(-1)).toEqual({ role: "assistant", content: "partial answer" });
+    // Display reasoning is stored on the message for transcript replay, but the
+    // wire below never replays it as continuation.
+    expect(messages.at(-1)).toEqual({ role: "assistant", content: "partial answer", displayReasoning: "unfinished" });
 
     messages.push({ role: "user", content: "continue" });
     await run(messages);
