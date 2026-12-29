@@ -202,6 +202,44 @@ jobs:
             echo "rollback unexpectedly succeeded without a previous version" >&2
             exit 1
           fi
+      - name: Check installer rejects PATH and HOME conflicts before side effects
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./apps/cli/package.json').version")
+          base_home="$RUNNER_TEMP/precheck-home"
+          mkdir -p "$base_home"
+          HOME="$base_home" ./scripts/install-native-cli.sh --from dist --version "$version" --skip-path
+          install_root="$base_home/.local/share/cooper"
+          before_sum=$(sha256sum "$install_root/current.json" | awk '{print $1}')
+          mkdir -p "$base_home/.local/bin"
+          printf 'other tool\n' > "$base_home/.local/bin/cooper"
+          if HOME="$base_home" ./scripts/install-native-cli.sh --from dist --version "$version" > "$RUNNER_TEMP/precheck-conflict.log" 2>&1; then
+            echo "installer unexpectedly succeeded with a conflicting ~/.local/bin/cooper" >&2
+            exit 1
+          fi
+          grep -q "is not a symlink" "$RUNNER_TEMP/precheck-conflict.log"
+          test ! -L "$base_home/.local/bin/cooper"
+          test "$(cat "$base_home/.local/bin/cooper")" = "other tool"
+          test "$(sha256sum "$install_root/current.json" | awk '{print $1}')" = "$before_sum"
+          fresh_root="$RUNNER_TEMP/precheck-fresh-root"
+          if HOME="$base_home" ./scripts/install-native-cli.sh --from dist --version "$version" --install-root "$fresh_root" > "$RUNNER_TEMP/precheck-fresh.log" 2>&1; then
+            echo "fresh install unexpectedly succeeded with a conflicting symlink path" >&2
+            exit 1
+          fi
+          test ! -e "$fresh_root"
+          rm -f "$base_home/.local/bin/cooper"
+          ln -s "$RUNNER_TEMP/nonexistent-target" "$base_home/.local/bin/cooper"
+          HOME="$base_home" ./scripts/install-native-cli.sh --from dist --version "$version" --install-root "$fresh_root"
+          test "$(readlink "$base_home/.local/bin/cooper")" = "$fresh_root/bin/cooper"
+          no_home_root="$RUNNER_TEMP/precheck-no-home-root"
+          if env -u HOME ./scripts/install-native-cli.sh --from dist --version "$version" --install-root "$no_home_root" > "$RUNNER_TEMP/precheck-home.log" 2>&1; then
+            echo "installer unexpectedly succeeded without HOME" >&2
+            exit 1
+          fi
+          grep -q "HOME" "$RUNNER_TEMP/precheck-home.log"
+          test ! -e "$no_home_root"
+          env -u HOME ./scripts/install-native-cli.sh --from dist --version "$version" --install-root "$no_home_root" --skip-path
+          test -x "$no_home_root/bin/cooper"
       - name: Smoke the runtime tarball
         run: |
           set -euo pipefail

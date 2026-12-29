@@ -18,7 +18,7 @@ alpha.4 起，Linux x64 提供原生启动器（launcher）：安装根是 `~/.l
 curl -fsSL https://github.com/CooperIntelligence/cooper/releases/download/v0.2.0-rc.1/install.sh | sh -s -- --version 0.2.0-rc.1
 ```
 
-脚本需要 `curl`（或 `wget`）、`tar`、`sha256sum` 与 `flock`（util-linux）；下载该版本的运行时 tarball 和 launcher，对照同版本 Release 的 `SHA256SUMS` 校验，资产缺失或校验不匹配会拒绝安装，不留半装状态。重跑安装脚本会修复安装文件，`--version <版本>` 可安装并激活指定版本；安装与运行中的 CLI 通过 `run.lock` 互斥，有会话运行时安装会立即报占用。`cooper rollback` 回滚到上一个已安装版本（只切换二进制：`0.2.0-alpha.4` 起新会话使用 v3 格式，回滚到 alpha.4 可正常读取，回滚到 alpha.3 或更早版本会拒绝打开这些会话并报 `Unsupported session version`，此时请在旧版中另开新会话）；`cooper update` 当前不可用。卸载删除安装根与 `~/.local/bin/cooper` 软链即可，配置和会话仍在 `~/.cooper`。目前只发布并测试 x64，不发布 arm64；后续预览版请替换命令中的版本号。
+脚本需要 `curl`（或 `wget`）、`tar`、`sha256sum` 与 `flock`（util-linux）；下载该版本的运行时 tarball 和 launcher，对照同版本 Release 的 `SHA256SUMS` 校验，资产缺失或校验不匹配会拒绝安装，不留半装状态。重跑安装脚本会修复安装文件，`--version <版本>` 可安装并激活指定版本；安装与运行中的 CLI 通过 `run.lock` 互斥，有会话运行时安装会立即报占用。如果 `HOME` 未设置且未显式传 `--install-root`，或 `~/.local/bin/cooper` 已存在但不是软链接（或 `~/.local/bin` 不是目录）且未传 `--skip-path`，脚本会在下载和改动安装目录之前直接报错退出，不会留下已切换的版本。`cooper rollback` 回滚到上一个已安装版本（只切换二进制：`0.2.0-alpha.4` 起新会话使用 v3 格式，回滚到 alpha.4 可正常读取，回滚到 alpha.3 或更早版本会拒绝打开这些会话并报 `Unsupported session version`，此时请在旧版中另开新会话）；`cooper update` 当前不可用。卸载删除安装根与 `~/.local/bin/cooper` 软链即可，配置和会话仍在 `~/.cooper`。目前只发布并测试 x64，不发布 arm64；后续预览版请替换命令中的版本号。
 
 ### macOS Native Setup (not prepared)
 

@@ -63,7 +63,7 @@ npm run package && npm run package:linux     # SEA + 运行时 tarball
 (cd assets-dir && sha256sum -t CooperSetup-*-windows-x64.exe cooper-*-linux-x64.tar.gz cooper-launcher-* install.sh > SHA256SUMS)
 ```
 
-`-t` 固定输出双空格的文本格式；安装脚本的 `verify_checksum` 同时兼容双空格和 Git Bash 默认的 `*文件名` 二进制格式。在线运行 `install.sh` 必须传 `--version`：缺省时脚本在下载和创建目录前直接报错退出，不会回退请求 GitHub `/releases/latest`。
+`-t` 固定输出双空格的文本格式；安装脚本的 `verify_checksum` 同时兼容双空格和 Git Bash 默认的 `*文件名` 二进制格式。在线运行 `install.sh` 必须传 `--version`：缺省时脚本在下载和创建目录前直接报错退出，不会回退请求 GitHub `/releases/latest`。PATH 冲突（`~/.local/bin/cooper` 已存在且不是软链接，或 `~/.local/bin` 不是目录）在下载和改动安装目录之前预检失败，不会留下“报错失败但版本已切换”的状态；`--skip-path` 跳过软链检查。`HOME` 未设置时若未传 `--install-root` 或开启了默认 PATH 软链管理（未加 `--skip-path`），也会在预检阶段直接报错。
 
 ## 发版执行（维护者）
 
