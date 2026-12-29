@@ -6,7 +6,7 @@
 
 ### Windows x64 Setup
 
-运行对应版本的 `CooperSetup-<版本>-windows-x64.exe`。安装使用当前 Windows 账户。完成后打开新的终端，用 `cooper --version` 检查版本，再运行 `cooper`。
+从 [GitHub Releases](https://github.com/CooperIntelligence/cooper/releases) 下载对应版本的 `CooperSetup-<版本>-windows-x64.exe`（例如 [`0.2.0-rc.1`](https://github.com/CooperIntelligence/cooper/releases/download/v0.2.0-rc.1/CooperSetup-0.2.0-rc.1-windows-x64.exe)）并运行。安装使用当前 Windows 账户。完成后打开新的终端，用 `cooper --version` 检查版本，再运行 `cooper`。公开 Release 只提供 Windows CLI 安装包；Cooper Desktop 仍在打磨 UI 与交互，暂不提供公开安装包，可用 `npm run dev:desktop` 从源码预览。
 
 重跑安装包可以修复安装文件和用户 `PATH`。如果 Cooper CLI 正在运行，先退出相应实例。卸载入口在 Windows「已安装的应用」里的 **Cooper CLI**，重装后仍可使用 `~/.cooper` 下的配置和会话。
 
@@ -26,14 +26,14 @@ Loading... or you can send us a MacBook :)
 
 ### npm
 
-需要 Node.js >= 22.13.0。`rc` 候选版通过 npm 默认的 `latest` 指针分发，直接安装即可拿到最新 rc；`alpha` 实验线用 `@alpha`：
+需要 Node.js >= 22.13.0。预览期 `latest` 是默认通道，指向已验收提升的 `rc` 候选版（不是正式稳定版承诺）；刚上传待验收的 rc 先进入 `next` 指针，验收后才会被提升为 `latest`。独立推进的 `alpha` 实验线用 `@alpha`：
 
 ```bash
 npm install -g @cooper-intelligence/cooper-code
 cooper --version
 ```
 
-切换实验线或指定版本：`npm install -g @cooper-intelligence/cooper-code@alpha` 或 `npm install -g @cooper-intelligence/cooper-code@<版本>`。在线更新尚未接入，升级或降级到另一版本通过重新执行对应版本的 `npm install -g` 完成；使用 npm 包时配置、会话和 `view_image` 附件仍在 `~/.cooper` 下。
+切换实验线、查看暂存 rc 或指定精确版本：`npm install -g @cooper-intelligence/cooper-code@alpha`、`@next` 或 `@<版本>`（包名后拼接对应后缀；`@<版本>` 不受指针切换时机影响）。用 `npm view @cooper-intelligence/cooper-code dist-tags` 查看当前指针。在线更新尚未接入，升级或降级到另一版本通过重新执行对应版本的 `npm install -g` 完成；使用 npm 包时配置、会话和 `view_image` 附件仍在 `~/.cooper` 下。
 
 ### 从源码运行
 

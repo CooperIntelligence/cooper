@@ -333,8 +333,11 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-installers
-          path: |
-            dist/native-setup/*.exe
-            dist/desktop-setup/*.exe
+          name: cli-windows-installer
+          path: dist/native-setup/*.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows-installer
+          path: dist/desktop-setup/*.exe
           if-no-files-found: error

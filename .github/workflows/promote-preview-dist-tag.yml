@@ -1,0 +1,60 @@
+name: Promote preview npm dist-tag
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Published -rc. version to point npm latest at (e.g. 0.2.0-rc.2)"
+        required: true
+        type: string
+      mode:
+        description: "plan only, or apply after npm-stage approval"
+        required: true
+        default: "plan"
+        type: choice
+        options:
+          - plan
+          - apply
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-latest-dist-tag
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.13.0"
+      - name: Show promote dry-run plan
+        env:
+          TARGET_VERSION: ${{ inputs.version }}
+        run: node scripts/publish-release.mjs promote "$TARGET_VERSION"
+
+  apply:
+    needs: plan
+    if: inputs.mode == 'apply'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    environment: npm-stage
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.13.0"
+          registry-url: "https://registry.npmjs.org"
+      - name: Apply promote and verify other pointers stay unchanged
+        env:
+          TARGET_VERSION: ${{ inputs.version }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_STAGE_TOKEN }}
+        run: node scripts/publish-release.mjs promote "$TARGET_VERSION" --apply

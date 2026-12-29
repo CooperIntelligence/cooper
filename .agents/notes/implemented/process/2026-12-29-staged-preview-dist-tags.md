@@ -1,0 +1,93 @@
+# Agent Note: Staged Preview Dist-tags and Release Promotion
+
+Status: implemented
+
+## Problem
+
+`0.2.0-rc.1` 发布后暴露出三件事同时成立、却没有一个统一流程承载它们：
+
+1. **alpha 是持续存在的并行实验线，rc 是面向默认预览用户的候选线，但旧两指针规则把 rc 上传直接绑定到 `latest`。** 发 rc 时 npm 默认指针在 GitHub Release 草稿、Windows/Linux 原生资产和公网冒烟完成之前就已经移动；上传失败重跑与发布后被提升成了同一个动作。
+2. **版本号顺序与通道别名此前没有分开讲清楚。** `latest` 是 npm 的默认安装别名，不等于“稳定版”；`0.2.0`（无预发布后缀）在 SemVer 里也是非预发布版本，不要求等到 `1.0.0`。如果 alpha 在同一 base 进入 rc 后继续发 `0.2.0-alpha.5`，SemVer 会把它排在 `0.2.0-rc.1` 前面（更小），用户切 `@alpha` 反而拿到按版本号排序更旧的构建。Cooper 发完 rc.1 后 `origin/main` 的 `apps/cli/package.json` 仍停在 `0.2.0-rc.1`，main 也没有声明下一个实验 base。
+3. **执行链分裂。** Tag Discipline R6 写“先 publish 后推 commit/tag”，脚本 `--push` 却要求 tag commit 已在 `origin/main` 上；release-strategy Note 写发布用 CI 的 `package-npm` 产物，脚本却在发布者本机目录 `npm publish` 并触发 `prepack` 二次构建；`audit` 只核对 npm 与 git tag，不核对 GitHub Release、5 个资产、`SHA256SUMS` 或 Desktop 是否混入。rc.1 实际出现过 GitHub Release 已公开、资产尚未传完的窗口。Windows CI 还把 CLI 和 Desktop 安装包打进同一个 `windows-installers` artifact，而 README 把尚未达到对外质量要求的 `CooperDesktopSetup` 列进公开安装表。
+
+参考对象 DeepSeek Harness 的公开事实（读取于 2026-12-29，代码固定在 commit [`c66d0951286d8351e85186dc50d660ae2703ba4c`](https://github.com/deepseek-ai/deepseek-harness/tree/c66d0951286d8351e85186dc50d660ae2703ba4c)）：npm `dist-tags` 当时为 `latest=0.4.0-rc.2`、`next=0.4.0-rc.2`、`alpha=0.4.1-alpha.1`、`stage=0.0.0-stage.1`；[`families.ts`](https://github.com/deepseek-ai/deepseek-harness/blob/c66d0951286d8351e85186dc50d660ae2703ba4c/scripts/release/families.ts#L386-L392) 让 alpha 落同名 `alpha`、rc 落 `next`，[`npm-dist-tag.yml`](https://github.com/deepseek-ai/deepseek-harness/blob/c66d0951286d8351e85186dc50d660ae2703ba4c/.github/workflows/npm-dist-tag.yml) 再单独移动 `latest`；[`publish.ts`](https://github.com/deepseek-ai/deepseek-harness/blob/c66d0951286d8351e85186dc50d660ae2703ba4c/scripts/release/publish.ts#L192-L213) 用 registry `dist.integrity` 做“缺则发、同则跳、异则败”的三态判定；[`release.yml`](https://github.com/deepseek-ai/deepseek-harness/blob/c66d0951286d8351e85186dc50d660ae2703ba4c/.github/workflows/release.yml) 注释规定本地 bump、合入后人工打 tag、CI 不写仓库。Cooper 只借与自身约束吻合的部分：Cooper 只有一个公开 npm 包，却多一条 Windows/Linux 原生安装资产链，也没有近期发布无后缀版本的计划。
+
+## Decision
+
+本 Note 拥有**预览版本列车、npm dist-tag 分配与提升分离、tarball 完整性幂等发布、CI 分阶段发布流水线**。git tag 命名与不可变性、annotated tag 和 Note 先行纪律仍由 [Release Tag Discipline](2026-11-10-tag-discipline.md) 拥有（其对 npm 指针规则的部分决策由本 Note 取代）；x64 范围、Linux 原生安装显式 `--version`、alpha.3 不回填与 Desktop 暂不公开边界见 [Preview Release Channels](2026-12-23-preview-release-channels.md)。
+
+### 预览版本列车与 alpha base
+
+- 公开版本语法保持 `X.Y.Z-alpha.N`、`X.Y.Z-rc.N`，git tag 为同名加 `v` 的 annotated tag。带 `-alpha.` / `-rc.` 的版本一律是 SemVer 预发布版本，GitHub Release 一律 `prerelease: true`。
+- **任何无预发布后缀的版本（无论 `0.x.0` 还是 `1.0.0`）都不在近期计划内**，脚本与规则继续拒绝。决定引入无后缀版本前另写新 Note 重审指针与发布策略；不把 `0.x.0` 和 `1.0.0` 混为一谈，也不把 `latest` 解释为正式稳定承诺。
+- **base 列车规则**：常规迭代 base 递增 patch（如 `0.2.0` → `0.2.1`），里程碑级变化递增 minor（如 `0.3.0`）。一个 base 一旦在 npm 出现任何 `-rc.` 版本，后续新上传的 alpha 的 base 必须严格大于所有已发布 rc 的 base（`0.2.0` 进入 rc 后，下一条 alpha 从 `0.2.1-alpha.1` 或更高 base 开始，不再发 `0.2.0-alpha.5`）。发 alpha 时版本必须按 SemVer 严格高于当前 `alpha` 指针目标；同一 base 内 N 递增。跨通道指针（`latest` 与 `alpha`）之间互不比较大小，各自独立移动。
+- `prepare <version>` 负责在干净工作区把 `apps/cli/package.json` 与 `package-lock.json` 的 `packages["apps/cli"].version` 改成目标版本（不自动 git commit、不打 tag），校验目标版本高于当前版本、npm 上未占用、alpha base 满足上述规则。默认 README/USAGE 的安装说明跟踪已提升的 `latest`（rc）线；alpha 版本的安装命令由该 Release 的 notes 与脚本输出给出（`@alpha`）。
+- tag 指向的 commit 其 `apps/cli/package.json` 版本必须等于 tag 版本，并且该 commit 必须已经在远端 `origin/main` 或 `origin/release/*` 分支上（发布前校验，避免 npm 已发布而源码 commit 还只在某台机器上）。串行期 rc 修复合入 `main`；当 `main` 已推进到下一个 alpha base 而又需维护旧 rc base 时，可从对应 tag 切 `release/<base>` 分支发布后续 rc，再把修复同步回 `main`。
+
+### 三个 npm dist-tag 与提升分离
+
+预览期使用三个 npm dist-tag，各自含义固定：
+
+| dist-tag | 含义 | 移动方式 |
+|---|---|---|
+| `alpha` | 当前实验线最新 alpha | 发布 alpha 时由脚本/CI 显式 `npm publish <tgz> --tag alpha` 移动，只动 `alpha` |
+| `next` | 已上传、尚未完成全部发布验收的最新 rc | 发布 rc 时显式 `--tag next` 移动，只动 `next`，**不动 `latest`** |
+| `latest` | 完成发布验收后推荐给默认预览用户的版本（预览期指向 `-rc.` 版本，非稳定版承诺） | 只由 `promote <version>`（脚本或专用 workflow）移动 |
+
+- `promote <version>` 默认是 **dry-run plan**，打印当前 `latest`、目标版本和动作（`forward` / `rollback` / `noop`），不改 registry；加 `--apply` 才执行 `npm dist-tag add`。目标必须是已在 npm 发布的 `-rc.` 版本，不允许把 `latest` 指向 alpha。`--apply` 校验并断言 `alpha` 与 `next` 指针未被改动。`promote` 允许回拨 `latest` 到更旧的已发布 rc，用于回滚。
+- 上传后的发布审计断言：本次上传只移动了本线上传指针（alpha → `alpha`，rc → `next`），其余指针快照保持不变；所有存在的 `latest`/`alpha`/`next` 指针都必须指向已发布且后缀匹配的版本（`next` 在首次 rc 上传到 `next` 之前允许不存在）。
+
+### 精确 tarball、`dist.integrity` 三态与发布幂等
+
+- **发布步骤永远发布一个确切的 `.tgz` 文件，不发布目录**：本地 `publish`（不带 `--tarball`）预检只执行一次 `npm pack` 生成临时 `.tgz`，校验四文件（`LICENSE`、`README.md`、`dist/cooper.mjs`、`package.json`）、解压运行 `--version` 后直接发布该文件；`publish --tarball <path>` 直接校验并发布调用者给定的 `.tgz`（例如 CI 产物），不在本机重打包。这样避免了“预检打包一次、publish 时 `prepack` 再打包一次”的字节不一致。
+- 实测 npm 12.2.3 对 `npm publish <tarball>` 不执行 `prepack` 与 `prepublishOnly`（本地 dry-run 探针记录），因此发布护栏完全由脚本、CI 审批和 npm 权限承担；`prepublishOnly` 的 `AUTHORIZED` 环境变量检查只继续拦截直接的目录发布。R3 禁止在脚本/CI 之外裸跑 `npm publish`。
+- 上传前用 `npm view <pkg>@<version> dist.integrity` 读取 registry 状态，**只有明确 E404/404 才算未发布**（网络错误直接失败，不误判为可发布）：
+  - 未发布 → 上传本地/CI tarball；
+  - 已存在且 `dist.integrity` 等于本地 `.tgz` 的 `sha512-<base64>` → 视为同一批产物重跑，跳过上传且**不强改指针**（若上传指针当前不指向该版本，则只核对版本与 integrity，不回拨已被更新版本占用的指针）；
+  - 已存在但 integrity 不同 → 立即失败，提示版本号对应内容已变，禁止重发。
+- `npm publish` 返回非零但版本已在 registry 出现时，重查 `dist.integrity`：与本次 tarball 一致按已发布继续对账，不一致报错。发布成功后核对 registry `dist.integrity` 与本地 tarball 一致，并下载 registry 真实 tarball 再次校验其 sha512 与 `--version`。
+- 本地模式预检继续要求 `npm whoami` 为包 maintainer、跑完整 `npm run typecheck` 与 `npm test`；`--ci` 模式跳过 `npm whoami` 和重复测试（CI validate job 已在 tag commit 上跑过 typecheck 和测试），因为 OIDC trusted publishing 的令牌是在 `npm publish` 内部交换的，发布前调 `npm whoami` 反而会失败。
+
+### CI 分阶段流水线、promote 入口与跨侧 audit
+
+- **CLI 发布 workflow** `.github/workflows/release.yml` 支持 `push` 到 `v*` tag，以及 `workflow_dispatch` 传入已有 `tag`（用于不删除、不重打 tag 地恢复失败发布；`concurrency` 不取消进行中的发布）。只构建 CLI 公开交付面：npm `.tgz`（一次 `npm pack`）、Linux x64 runtime tarball、Linux x64 launcher、`install.sh`、Windows x64 `CooperSetup`。Desktop 不在该 workflow 构建，更不上传。
+  1. `validate`：checkout 指定 tag commit，校验 annotated tag、`tag^{} == HEAD`、manifest 版本等于 tag 去掉 `v`、commit 在远端 `origin/main` 或 `origin/release/*` 上，跑 typecheck 与 CI 测试集（同 `package-validation` 排除慢速 model-tier TUI），执行 `check --ci`。
+  2. 并行构建 job 从该 tag commit 产出各自产物并做冒烟：npm tarball 在 Linux 隔离 prefix 安装验证 `--version`/`--help`；Linux native 产物经 shellcheck 和 `--from` 安装验证；Windows job 构建 `CooperSetup` 并做静默安装/卸载验证，不调用 `build-desktop-setup.ps1`。
+  3. `stage-release`：汇总恰好 4 个负载资产（Windows Setup、Linux tar.gz、Linux launcher、`install.sh`）和由它们生成的 `SHA256SUMS`（`sha256sum -t`，双空格文本格式），本地 `sha256sum -c` 复核并写候选 `release-manifest.json`（版本、git tag、commit、npm tarball sha512 integrity、各资产 sha256）。生成与版本线匹配的 Release notes（alpha 默认安装写 `@alpha`，rc 写裸包名并说明 `latest` 在 promote 后更新；Node 版本直接取 `engines.node`），上传到 **draft** GitHub Release。重跑时复用已有 draft 并覆盖同名资产，不重新创建 tag。
+  4. `publish-npm`：job 级 `concurrency: npm-publish` 串行化 npm 写入，`environment: npm-publish`，`id-token: write` + `--provenance`（固定安装 npm `12.2.3` 保证 trusted publishing 支持），调用 `node scripts/publish-release.mjs publish --tarball <tgz> --ci --provenance` 完成三态发布与 registry 对账。
+  5. `publish-github-release`：npm 对账通过后才把已挂齐资产的 draft Release 一次性改为 `draft=false`、`prerelease=true`，随后运行完整 `npm run release -- audit <version>` 和从 GitHub 公网 URL 下载 `install.sh` 的真实一行安装冒烟。**此 workflow 不移动 `latest`**：alpha 已由上传移动 `alpha`；rc 在 summary 里给出 `promote <version> --apply` 的提升提示。
+- **指针提升 workflow** `.github/workflows/promote-preview-dist-tag.yml` 只接受 `workflow_dispatch`，输入 `version`（`-rc.` 版本）与 `mode`（默认 `plan`）。`plan` job 无凭据执行 dry-run plan；`apply` job 在 `mode == 'apply'` 时运行，挂在 `npm-stage` environment 后，使用 `NODE_AUTH_TOKEN`（GitHub secret `NPM_STAGE_TOKEN`）执行 `promote <version> --apply`。npm 的 `dist-tag` 修改不走 `npm publish`，不能用 publish 的 OIDC trusted publishing 代替该 token；本地等价路径是 maintainer `npm login` 后运行 `npm run release -- promote <version>` 再 `promote <version> --apply`。
+- **外部配置前提（当前远端尚未配置）**：截至本决策落地，GitHub 仓库还没有任何 environment。CI 自动路径首次使用前，维护者必须在 npm 包设置里配置绑定 `release.yml` 与 `npm-publish` environment 的 trusted publisher，并在 GitHub 建 `npm-publish` environment（必须配 required reviewers 或等效部署限制，否则能推 `v*` tag 的账号可不经审批触发发布）；若要用 `promote-preview-dist-tag.yml` 的 `apply` job，还要建 `npm-stage` environment 并放入 `NPM_STAGE_TOKEN` secret。未配置时 tag 触发的流水线只会安全地停在草稿 Release 或发布前失败，不会移动 `latest`；本地 `publish --tarball` / `promote --apply` 用 maintainer 登录即可独立完成同样动作。
+- **`audit [version]` 跨侧对账**：默认核对 npm 版本与 `dist.integrity` 存在、三个 dist-tag 形状合法（`latest`/`next` 为 `-rc.`、`alpha` 为 `-alpha.` 且都在 `versions` 中，不要求历史版本仍是指针尖端）、`origin` 上同名 annotated tag 存在且与本地同名 tag（若有）同 commit、GitHub Release 存在且非 draft、`prerelease: true`、`tag_name` 匹配、资产集合恰好为当前版本对应的 5 个公开 CLI 资产（拒绝任何 `CooperDesktopSetup` 资产或多余文件）。`audit` 只下载几百字节的 `SHA256SUMS` 资产，并校验其自身 SHA-256 等于 GitHub 资产元数据的 `digest`；随后解析 4 行校验和并与 GitHub 各资产的 `digest`（`sha256:...`）逐项比对，再用 tag commit 上的 `scripts/install-native-cli.sh` 内容哈希核对 `install.sh` 资产 digest，因此无需下载几十 MB 的安装包就能发现资产错配或漏传。`audit --npm-only` 只核对 npm 与远端/本地 tag（供发布中间态或早于 5 资产契约的历史版本使用）。`0.2.0-alpha.3` 缺 npm 版本是 [Preview Release Channels](2026-12-23-preview-release-channels.md) 已决定不回填的例外，`audit` 不会把它伪装成通过。
+
+## Alternatives considered
+
+**维持两指针，rc 上传直接 `--tag latest`。** 少一个 dist-tag、脚本分支少，但默认安装指针会在原生安装资产未验收前先移动，失败后只能事后拨回。选择 `next` 承接 rc 上传、`latest` 显式提升，成本只是多一个主要作暂存用的指针。
+
+**保持旧两指针但把 `latest` 也改成上传后手工 `npm dist-tag add` 移动。** 同样能解耦提升，但需要 publish 用一个临时 tag 上传；`next` 名字直接表达“已上传待推广的预览候选”，且与 DSH 的 rc 上传去向一致。`next` 在 promote 后与 `latest` 同指最新已验收 rc，下一次 rc 上传时再前进。
+
+**alpha 继续留在当前 rc 的同一 base（如 `0.2.0-rc.1` 后再发 `0.2.0-alpha.5`）。** 实现上不用算新 base，但违反“同 base 内 alpha 早于 rc”的直觉顺序：`0.2.0-alpha.5 < 0.2.0-rc.1`，且 alpha 与 rc 在同一代码基线上角色重叠。改用严格大于所有已发布 rc base 的规则。
+
+**继续在本机目录 `npm publish` 或发布时重新 `prepack`。** 预检通过的是第一次 pack 的字节，真正上传的是第二次构建的字节；本机 Node/esbuild/未跟踪文件状态也会影响产物。改为一次 pack 后发布确切 `.tgz`，跨机重跑用 sha512 对账。
+
+**在 `release.yml` 末尾自动把 `latest` 切到新 rc。** 少一次人工点击，但公网 `install.sh` 冒烟或人工验收发现问题时，`latest` 已经被改动；保留显式 `promote` 给维护者一个清晰的放行闸门，并天然支持回滚拨针。
+
+**照抄 DSH 的 `dsh-v*` tag 前缀与多包 plan/apply 指针脚本。** Cooper 只有一条公开 npm 包序列，没有 vendor/native 多版本序列共用仓库 tag 的冲突，也没有多包分次移动指针的中间不一致问题；单包一次 `npm dist-tag add` 已是原子操作。故只保留 `v{version}`。
+
+**为了 CI 重跑而允许删除、移动或重打远端 tag。** 与 R5 不可变纪律直接冲突，也会改变已经公开链接指向的 commit；`workflow_dispatch` 传入已有 tag 加上基于 integrity 和 draft 状态的幂等步骤，不需要动 tag。
+
+**`audit` 每次都下载全部 Release 资产重新算 SHA-256。** 最强但也最慢（每次约 85 MB），早期实测下载 CI 大 artifact 多次超时。GitHub Release 资产 API 已提供服务端计算的 `digest` 字段（在 rc.1 实测 5 个资产均存在且与 `SHA256SUMS` 一致），用其交叉核对校验清单可把常规审计控制在秒级；公网冒烟阶段仍会真实下载安装运行。
+
+## Consequences
+
+- npm 上会一直保留 `next` 指针；rc 上传后到 `promote --apply` 之前，裸 `npm install -g` 仍安装上一个已提升的 `latest`，`@next` 安装的是刚上传待验收的 rc。文档必须如实区分这两个指针，不再把 `latest` 描述成随每次 rc 上传自动更新。
+- 规则代码集中在 `scripts/release-lib.mjs`（纯函数）与 `scripts/publish-release.mjs`（命令执行器），命令集合为 `prepare <version>`、`check [--tarball <tgz>] [--ci]`、`publish [--tarball <tgz>] [--push] [--otp <code>] [--ci] [--provenance]`、`promote <version> [--apply] [--otp <code>]`、`audit [version] [--npm-only] [--tarball <tgz>]`。
+- `audit` 对 GitHub 侧的检查依赖 runner/本机可用且已登录的 `gh` CLI；`0.2.0-alpha.1`/`alpha.2` 等早于当前 5 资产约定的历史 Release 若资产集合不同，完整 `audit` 会如实报错，核对它们应使用 `--npm-only`。
+- CI trusted publishing 与 `npm-stage` token 属于 GitHub/npm 网页侧配置，不在仓库内自动创建；配置前本地脚本发布精确 tarball 与本地 `promote` 是可用兜底。
+- `main` 当前停在 `0.2.0-rc.1` 的版本号需要由下一次 `prepare`（例如 `0.2.1-alpha.1` 或下一个 `0.2.0-rc.N`）显式推进，不由发布 workflow 自动回写仓库。
+
+## Testing
+
+`apps/cli/test/release-lib.test.mjs` 覆盖：alpha→`alpha`、rc→`next` 映射与无后缀版本拒绝；预览版本 SemVer 比较与 base 比较（含 `alpha.10 > alpha.2`、跨 base 比较）；alpha base 大于所有已发布 rc base 且高于旧 `alpha` 指针（含 registry `0.0.0-stage` 等非列车版本不误解析）；alpha/rc 上传只动对应上传指针、其余指针快照不变；`latest` 提升 plan 的前进/回滚/noop、`--apply` 后只动 `latest` 的结果校验、禁止把 alpha promote 到 `latest`；`sha512` integrity 计算与三态判定（missing 发布、同 integrity 跳过、异 integrity 拒绝、缺 integrity 拒绝）；tag commit 远端分支归属（`origin/main` 与 `origin/release/*` 通过、普通 feature 分支拒绝）；`prepare` 同步改 manifest 与 lockfile 且不修改原对象；5 个预期公开资产集合与 Desktop/额外资产拒绝、`SHA256SUMS` 双空格与 `*文件名` 解析、校验和与资产 `digest` 对账、重复/畸形校验和行拒绝、`install.sh` 与 tag 源脚本哈希核对、GitHub Release `tag_name`/`draft`/`prerelease` 校验。
+
+本机另做了两项一次性机制验证（未写入仓库测试）：GitHub API 上 rc.1 的 5 个资产 `digest` 与其 `SHA256SUMS` 完全一致；npm 12.2.3 对 `npm publish <tarball> --dry-run` 不执行探针包的 `prepack` / `prepublishOnly`。
