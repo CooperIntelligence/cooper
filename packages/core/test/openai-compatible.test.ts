@@ -83,12 +83,13 @@ describe("OpenAICompatibleProvider", () => {
                 index: 0,
                 id: "call_1",
                 type: "function",
-                function: { name: "echo", arguments: '{"text":' },
+                function: { name: "echo", arguments: "" },
               },
             ],
           }),
         ),
       );
+      response.write(sse(chunk({ tool_calls: [{ index: 0, function: { arguments: '{"text":' } }] })));
       response.write(
         sse(
           chunk({
@@ -410,7 +411,34 @@ describe("OpenAICompatibleProvider", () => {
     ]);
   });
 
-  it("captures reasoning_content and replays it on the assistant message", async () => {
+  it.each([
+    { defect: "missing arguments", calls: [{ id: "call_1", function: { name: "echo" } }] },
+    { defect: "missing id", calls: [{ function: { name: "echo", arguments: "" } }] },
+    { defect: "missing name", calls: [{ id: "call_1", function: { arguments: "" } }] },
+    { defect: "duplicate id", calls: [
+      { id: "call_1", function: { name: "echo", arguments: "" } },
+      { id: "call_1", function: { name: "echo", arguments: "{}" } },
+    ] },
+  ])("rejects tool calls with $defect", async ({ calls }) => {
+    const delta = { tool_calls: calls.map((call, index) => ({ index, type: "function", ...call })) };
+    vi.stubGlobal("fetch", async () => new Response(
+      sse(chunk(delta, "tool_calls")) + "data: [DONE]\n\n",
+      { headers: { "content-type": "text/event-stream" } },
+    ));
+    const provider = new OpenAICompatibleProvider({ apiKey: "test" });
+    const stream = provider.stream({
+      model: "test-model",
+      messages: [{ role: "user", content: "hi" }],
+      tools: [],
+    });
+    await expect(stream[Symbol.asyncIterator]().next()).rejects.toThrow("incomplete");
+  });
+
+  it.each([
+    ['{"text":"hi"}', '{"text":"hi"}'],
+    ["", "{}"],
+    ["  ", "{}"],
+  ])("replays reasoning_content with normalized tool arguments %j", async (args, expected) => {
     const bodies: Array<Record<string, unknown>> = [];
     const server = createServer((request, response) => {
       const chunks: Buffer[] = [];
@@ -434,7 +462,7 @@ describe("OpenAICompatibleProvider", () => {
                     index: 0,
                     id: "call_1",
                     type: "function",
-                    function: { name: "echo", arguments: '{"text":"hi"}' },
+                    function: { name: "echo", arguments: args },
                   },
                 ],
               }),
@@ -504,7 +532,7 @@ describe("OpenAICompatibleProvider", () => {
         {
           id: "call_1",
           type: "function",
-          function: { name: "echo", arguments: '{"text":"hi"}' },
+          function: { name: "echo", arguments: expected },
         },
       ],
     });
