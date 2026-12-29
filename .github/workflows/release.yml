@@ -1,0 +1,471 @@
+name: CLI preview release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing annotated tag (vX.Y.Z-alpha.N or vX.Y.Z-rc.N) to build and release"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+
+jobs:
+  validate:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.13.0"
+          cache: npm
+      - run: npm ci
+      - name: Verify tag, version, and remote branch ancestry
+        run: |
+          set -euo pipefail
+          case "$RELEASE_TAG" in
+            v*) ;;
+            *) echo "Release tag must start with v: $RELEASE_TAG" >&2; exit 1 ;;
+          esac
+          version="${RELEASE_TAG#v}"
+          test "$(git cat-file -t "$RELEASE_TAG")" = "tag"
+          test "$(git rev-parse "$RELEASE_TAG^{}")" = "$(git rev-parse HEAD)"
+          pkg_version=$(node -p "require('./apps/cli/package.json').version")
+          test "$pkg_version" = "$version"
+          git fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*'
+          git branch -r --contains HEAD --format='%(refname:short)' | grep -Eq '^(origin/main|origin/release/[^/]+)$'
+      - name: Check release preflight in CI mode
+        run: npm run release -- check --ci
+      - run: npm run typecheck
+      - name: Test (excluding the slow model-tier TUI on CI)
+        run: |
+          npm test --workspace @cooper/core
+          npm test --workspace @cooper/desktop
+          npm test --workspace @cooper-intelligence/cooper-code -- --exclude "**/model-tiers.test.tsx"
+      - name: Check Agent Notes contract
+        run: npm run check:notes
+
+  pack-npm:
+    needs: validate
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.13.0"
+          cache: npm
+      - run: npm ci
+      - name: Pack once and smoke the exact npm tarball
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./apps/cli/package.json').version")
+          test "$version" = "${RELEASE_TAG#v}"
+          export COOPER_BUILD_VERSION="$version"
+          pack_dir="$RUNNER_TEMP/npm-pack"
+          prefix="$RUNNER_TEMP/npm-prefix"
+          mkdir -p "$pack_dir"
+          npm pack --workspace @cooper-intelligence/cooper-code --pack-destination "$pack_dir"
+          tgz=$(find "$pack_dir" -maxdepth 1 -name '*.tgz' -type f)
+          npm install -g --prefix "$prefix" "$tgz"
+          test "$("$prefix/bin/cooper" --version)" = "$version"
+          "$prefix/bin/cooper" --help >/dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-npm
+          path: ${{ runner.temp }}/npm-pack/*.tgz
+          if-no-files-found: error
+
+  build-linux-native:
+    needs: validate
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.13.0"
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux build and smoke dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck
+      - run: npm ci --workspace @cooper-intelligence/cooper-code --include-workspace-root
+      - name: Build SEA, runtime tarball, and launcher
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./apps/cli/package.json').version")
+          test "$version" = "${RELEASE_TAG#v}"
+          commit=$(git rev-parse HEAD)
+          export COOPER_BUILD_VERSION="$version"
+          export COOPER_BUILD_COMMIT="$commit"
+          npm run package
+          npm run package:linux
+          case "$version" in
+            *-alpha.*) channel=alpha ;;
+            *-rc.*) channel=rc ;;
+            *) echo "Unsupported preview version: $version" >&2; exit 1 ;;
+          esac
+          export COOPER_LAUNCHER_BUILD_VERSION="$version"
+          export COOPER_LAUNCHER_BUILD_CHANNEL="$channel"
+          cargo test --manifest-path apps/cli/launcher/Cargo.toml --locked
+          cargo build --manifest-path apps/cli/launcher/Cargo.toml --locked --release
+          launcher=apps/cli/launcher/target/release/cooper
+          test "$("$launcher" --launcher-version)" = "$version"
+
+          out=dist/linux-release-assets
+          mkdir -p "$out"
+          test -f "dist/cooper-$version-linux-x64.tar.gz"
+          cp "dist/cooper-$version-linux-x64.tar.gz" "$out/"
+          cp "$launcher" "$out/cooper-launcher-$version-linux-x64"
+          cp scripts/install-native-cli.sh "$out/install.sh"
+          chmod +x "$out/cooper-launcher-$version-linux-x64" "$out/install.sh"
+      - name: Lint installer and smoke local native install
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./apps/cli/package.json').version")
+          shellcheck scripts/install-native-cli.sh
+          home="$RUNNER_TEMP/linux-native-home"
+          mkdir -p "$home"
+          HOME="$home" ./scripts/install-native-cli.sh --from dist/linux-release-assets --version "$version"
+          root="$home/.local/share/cooper"
+          test "$("$root/bin/cooper" --launcher-version)" = "$version"
+          test "$("$root/bin/cooper" --version)" = "$version"
+          test "$(readlink "$home/.local/bin/cooper")" = "$root/bin/cooper"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-native
+          path: dist/linux-release-assets/*
+          if-no-files-found: error
+
+  build-windows-cli:
+    needs: validate
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.13.0"
+          cache: npm
+      - run: npm ci
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Use a non-8.3 temp directory
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path 'C:\Temp' -Force | Out-Null
+          "TEMP=C:\Temp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "TMP=C:\Temp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Install Inno Setup 7
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe'
+          $expected = '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup-7.1.1-x64.exe'
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $installer
+          $actual = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -cne $expected) { throw 'Inno Setup download hash mismatch.' }
+          Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait
+          $iscc = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 7\ISCC.exe'),
+            'C:\Program Files\Inno Setup 7\ISCC.exe',
+            'C:\Program Files (x86)\Inno Setup 7\ISCC.exe'
+          ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $iscc) { throw 'ISCC.exe was not found after installing Inno Setup 7.' }
+          "ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Build and smoke the CLI Windows installer only
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content apps/cli/package.json -Raw | ConvertFrom-Json).version
+          if ($version -cne $env:RELEASE_TAG.Substring(1)) { throw "Package version $version does not match tag $env:RELEASE_TAG" }
+          ./scripts/build-native-setup.ps1 -Version $version -InnoCompiler $env:ISCC
+          $setup = Join-Path (Get-Location) "dist/native-setup/CooperSetup-$version-windows-x64.exe"
+          if (-not (Test-Path -LiteralPath $setup)) { throw "Expected CLI installer not found: $setup" }
+          $install = Join-Path $env:RUNNER_TEMP 'cooper-release-cli-install'
+          Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$install") -Wait
+          $launcher = Join-Path $install 'bin\cooper.exe'
+          if (-not (Test-Path -LiteralPath $launcher)) { throw 'Installed CLI launcher is missing.' }
+          if ((& $launcher --launcher-version) -cne $version -or $LASTEXITCODE -ne 0) { throw 'Installed launcher version mismatch.' }
+          if ((& $launcher --version) -cne $version -or $LASTEXITCODE -ne 0) { throw 'Installed CLI version mismatch.' }
+          $uninstall = Join-Path $install 'unins000.exe'
+          if (Test-Path -LiteralPath $uninstall) {
+            Start-Process -FilePath $uninstall -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-cli
+          path: dist/native-setup/CooperSetup-*-windows-x64.exe
+          if-no-files-found: error
+
+  stage-release:
+    needs: [pack-npm, build-linux-native, build-windows-cli]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.13.0"
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-npm
+          path: ${{ runner.temp }}/candidate/npm
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-linux-native
+          path: ${{ runner.temp }}/candidate/assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-windows-cli
+          path: ${{ runner.temp }}/candidate/assets
+      - name: Assemble exact CLI bundle, checksums, manifest, and notes
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/candidate"
+          version=$(node -p "require('./apps/cli/package.json').version")
+          test "$version" = "${RELEASE_TAG#v}"
+          cp scripts/install-native-cli.sh "$stage/assets/install.sh"
+          chmod +x "$stage/assets/install.sh"
+
+          expected=$(printf '%s\n' \
+            "CooperSetup-$version-windows-x64.exe" \
+            "cooper-$version-linux-x64.tar.gz" \
+            "cooper-launcher-$version-linux-x64" \
+            "install.sh" | sort)
+          actual=$(cd "$stage/assets" && ls -A1 | sort)
+          if [ "$actual" != "$expected" ]; then
+            echo "Staged public assets mismatch:" >&2
+            printf '%s\n' "$actual" >&2
+            exit 1
+          fi
+          test "$(find "$stage/npm" -maxdepth 1 -name '*.tgz' -type f | wc -l)" -eq 1
+
+          (
+            cd "$stage/assets"
+            sha256sum -t \
+              "CooperSetup-$version-windows-x64.exe" \
+              "cooper-$version-linux-x64.tar.gz" \
+              "cooper-launcher-$version-linux-x64" \
+              "install.sh" > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+
+          STAGE_DIR="$stage" node --input-type=module <<'EOF'
+          import { readFileSync, writeFileSync, readdirSync } from "node:fs";
+          import { execFileSync } from "node:child_process";
+          import path from "node:path";
+          import { sha256Hex, sha512Integrity, releaseInfoFromVersion } from "./scripts/release-lib.mjs";
+
+          const stage = process.env.STAGE_DIR;
+          const assetsDir = path.join(stage, "assets");
+          const pkg = JSON.parse(readFileSync("apps/cli/package.json", "utf8"));
+          const info = releaseInfoFromVersion(pkg.version);
+          const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+          const npmFiles = readdirSync(path.join(stage, "npm")).filter((name) => name.endsWith(".tgz"));
+          if (npmFiles.length !== 1) throw new Error("Expected one npm tarball.");
+          const npmIntegrity = sha512Integrity(readFileSync(path.join(stage, "npm", npmFiles[0])));
+          const assetHashes = {};
+          for (const name of readdirSync(assetsDir).sort()) {
+            const bytes = readFileSync(path.join(assetsDir, name));
+            assetHashes[name] = `sha256:${sha256Hex(bytes)}`;
+          }
+          writeFileSync(path.join(stage, "release-manifest.json"), `${JSON.stringify({
+            schemaVersion: 1,
+            version: info.version,
+            gitTag: info.gitTag,
+            commit,
+            npmIntegrity,
+            uploadDistTag: info.npmTag,
+            movesLatestOnPublish: false,
+            assetSha256: assetHashes,
+          }, null, 2)}\n`);
+
+          const exe = `CooperSetup-${info.version}-windows-x64.exe`;
+          const baseUrl = `https://github.com/CooperIntelligence/cooper/releases/download/${info.gitTag}`;
+          const npmChannel = info.line === "alpha"
+            ? `本版本的 npm 上传指针为 \`alpha\`（已随上传移动）；\`latest\` 不受影响。也可直接用精确版本号安装。`
+            : `本版本先上传到 npm 的 \`next\` 暂存指针；\`latest\` 需等发布验收后由维护者执行 \`promote\` 才移动，当前裸包名安装的仍是上一个已提升版本。`;
+          const npmCommand = info.line === "alpha"
+            ? `npm install -g @cooper-intelligence/cooper-code@alpha`
+            : `npm install -g @cooper-intelligence/cooper-code@${info.version}`;
+          const notes = [
+            `# Cooper Code ${info.gitTag}`,
+            "",
+            `预览版本（line=${info.line}），仅发布并测试 x64；Desktop 仍在内部打磨阶段，本 Release 不含 Desktop 安装包。`,
+            "",
+            "## 安装与升级",
+            "",
+            `npm（要求 Node.js ${pkg.engines.node}）：${npmChannel}`,
+            "",
+            "```bash",
+            npmCommand,
+            "cooper --version",
+            "```",
+            "",
+            "Linux x64 原生安装（显式版本，支持回滚）：",
+            "",
+            "```bash",
+            `curl -fsSL ${baseUrl}/install.sh | sh -s -- --version ${info.version}`,
+            "```",
+            "",
+            `Windows x64 CLI：下载并运行 [${exe}](${baseUrl}/${exe})。在线 \`cooper update\` 尚未接入，升级请重跑对应版本安装命令或安装包。`,
+            "",
+          ].join("\n");
+          writeFileSync(path.join(process.env.RUNNER_TEMP, "release-notes.md"), notes);
+          EOF
+      - name: Create or update draft GitHub Release without touching published releases
+        run: |
+          set -euo pipefail
+          release_json="$RUNNER_TEMP/release-before.json"
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > "$release_json" 2>/dev/null; then
+            if [ "$(node -p "JSON.parse(require('fs').readFileSync('$release_json','utf8')).draft")" = "true" ]; then
+              gh release edit "$RELEASE_TAG" --title "Cooper Code $RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
+              gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/candidate/assets/"* --clobber
+            else
+              echo "Release $RELEASE_TAG is already public; verifying assets match and leaving them untouched."
+              gh release download "$RELEASE_TAG" --pattern SHA256SUMS --dir "$RUNNER_TEMP/remote-sums" --clobber
+              diff -u "$RUNNER_TEMP/candidate/assets/SHA256SUMS" "$RUNNER_TEMP/remote-sums/SHA256SUMS"
+            fi
+          else
+            gh release create "$RELEASE_TAG" \
+              --draft \
+              --prerelease \
+              --title "Cooper Code $RELEASE_TAG" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
+              --target "$(git rev-parse HEAD)"
+            gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/candidate/assets/"* --clobber
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/candidate
+          if-no-files-found: error
+
+  publish-npm:
+    needs: stage-release
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    environment: npm-publish
+    concurrency:
+      group: npm-publish
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.13.0"
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-npm
+          path: ${{ runner.temp }}/npm-pack
+      - name: Pin npm with trusted publishing support
+        run: npm install -g npm@12.2.3
+      - name: Publish exact CI tarball to derived upload dist-tag with OIDC and provenance
+        run: |
+          set -euo pipefail
+          tgz=$(find "$RUNNER_TEMP/npm-pack" -maxdepth 1 -name '*.tgz' -type f)
+          test -n "$tgz"
+          node scripts/publish-release.mjs publish --tarball "$tgz" --ci --provenance
+
+  publish-github-release:
+    needs: publish-npm
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.13.0"
+      - name: Verify remote tag and publish staged Release atomically
+        run: |
+          set -euo pipefail
+          remote_peeled=$(git ls-remote origin "refs/tags/$RELEASE_TAG^{}" | awk '{print $1}')
+          local_peeled=$(git rev-parse "$RELEASE_TAG^{}")
+          test -n "$remote_peeled"
+          test "$local_peeled" = "$remote_peeled"
+
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json"
+          if [ "$(node -p "JSON.parse(require('fs').readFileSync('$RUNNER_TEMP/release.json','utf8')).draft")" = "true" ]; then
+            id=$(node -p "JSON.parse(require('fs').readFileSync('$RUNNER_TEMP/release.json','utf8')).id")
+            node -e 'require("fs").writeFileSync(process.env.RUNNER_TEMP+"/patch.json", JSON.stringify({draft:false, prerelease:true}))'
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" --input "$RUNNER_TEMP/patch.json" >/dev/null
+          fi
+      - name: Run full cross-side audit and public registry/GitHub smoke
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./apps/cli/package.json').version")
+          node scripts/publish-release.mjs audit "$version"
+
+          npm install -g --prefix "$RUNNER_TEMP/public-npm-prefix" "@cooper-intelligence/cooper-code@$version"
+          test "$("$RUNNER_TEMP/public-npm-prefix/bin/cooper" --version)" = "$version"
+
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/install.sh" -o "$RUNNER_TEMP/public-install.sh"
+          home="$RUNNER_TEMP/public-linux-home"
+          mkdir -p "$home"
+          HOME="$home" sh "$RUNNER_TEMP/public-install.sh" --version "$version"
+          root="$home/.local/share/cooper"
+          test "$("$root/bin/cooper" --launcher-version)" = "$version"
+          test "$("$root/bin/cooper" --version)" = "$version"
+      - name: Report promotion status
+        run: |
+          version=$(node -p "require('./apps/cli/package.json').version")
+          {
+            echo "### Cooper preview release $RELEASE_TAG published"
+            echo "- GitHub Release is public (\`prerelease=true\`) and all 5 CLI assets passed cross-side audit."
+            case "$version" in
+              *-rc.*)
+                echo "- npm upload moved \`next\` only. To move default \`latest\` to \`$version\` after review, run:"
+                echo '  ```'
+                echo "  npm run release -- promote $version"
+                echo "  npm run release -- promote $version --apply"
+                echo '  ```'
+                echo "  or dispatch the **Promote preview npm dist-tag** workflow in \`apply\` mode."
+                ;;
+              *)
+                echo "- npm \`alpha\` moved on upload; \`latest\` was not changed."
+                ;;
+            esac
+          } >> "$GITHUB_STEP_SUMMARY"

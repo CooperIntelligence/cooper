@@ -11,6 +11,8 @@ npm install -g @cooper-intelligence/cooper-code
 cooper
 ```
 
+During preview, `latest` is the default channel and points to a verified release candidate (`rc`), not a stable-release promise. Use `@alpha` for the experimental alpha line, `@next` for the latest uploaded `rc` awaiting promotion, or an exact `@<version>` to pin a build. Only x64 preview builds are published; Cooper Desktop does not have a public installer yet.
+
 On first launch, choose a protocol and enter your model ID, endpoint, and API key. Cooper supports OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages. The setup wizard saves your settings to `~/.cooper/config.json`.
 
 ## Usage

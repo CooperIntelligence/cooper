@@ -14,12 +14,11 @@ Cooper Code 是 AI 编码助手，跑在终端和 Windows 桌面里。你用自�
 
 ### Windows x64
 
-| 入口 | 安装包 | 启动方式 |
-| --- | --- | --- |
-| CLI | `CooperSetup-<版本>-windows-x64.exe` | 在新终端运行 `cooper` |
-| Desktop | `CooperDesktopSetup-<版本>-windows-x64.exe` | 从开始菜单打开 **Cooper Desktop** |
+公开安装包只提供 CLI：下载并运行 [`CooperSetup-0.2.0-rc.1-windows-x64.exe`](https://github.com/CooperIntelligence/cooper/releases/download/v0.2.0-rc.1/CooperSetup-0.2.0-rc.1-windows-x64.exe)（其他版本见 [GitHub Releases](https://github.com/CooperIntelligence/cooper/releases)），装好后在新终端运行 `cooper`。
 
-两个安装包都不内嵌 PowerShell：Windows 上默认使用系统 Windows PowerShell，`shell` 配置在所有入口生效，可配置 `pwsh`、`cmd`、`git-bash` 等。首次启动时选择 API 协议，填写模型 ID、服务地址和 API 密钥；Desktop 随后会让你选择工作区。安装、修复与卸载见 [使用参考](USAGE.md#windows-x64-setup)。
+CLI 安装包不内嵌 PowerShell：Windows 上默认使用系统 Windows PowerShell，`shell` 配置在所有入口生效，可配置 `pwsh`、`cmd`、`git-bash` 等。首次启动时选择 API 协议，填写模型 ID、服务地址和 API 密钥。安装、修复与卸载见 [使用参考](USAGE.md#windows-x64-setup)。
+
+**Cooper Desktop 暂不提供公开安装包**：桌面端的 UI 与交互仍在打磨，目前只支持源码预览（`npm run dev:desktop`，见下文）或内部测试构建；公开 Release 不包含 `CooperDesktopSetup`。
 
 ### Linux x64 原生安装
 
@@ -33,14 +32,14 @@ curl -fsSL https://github.com/CooperIntelligence/cooper/releases/download/v0.2.0
 
 ### npm
 
-`rc` 候选版通过 npm 的 `latest` 指针分发，默认安装即可拿到最新 rc；`alpha` 实验线用 `@alpha`：
+预览期 `latest` 是默认安装通道，指向已验收提升的 `rc` 候选版（不是正式稳定版承诺）。新上传的 rc 先落在 `next` 暂存指针，验收后再由维护者把 `latest` 提升过去；`alpha` 是独立推进的实验线（基线比当前 rc 更新），用 `@alpha` 获取：
 
 ```bash
 npm install -g @cooper-intelligence/cooper-code
 cooper --version
 ```
 
-需要 Node.js 22.13.0 或更高版本。切换 alpha 线执行 `npm install -g @cooper-intelligence/cooper-code@alpha`；安装指定旧版在包名后加 `@<版本号>`。
+需要 Node.js 22.13.0 或更高版本。切换实验线执行 `npm install -g @cooper-intelligence/cooper-code@alpha`；安装指定版本（不受指针提升时机影响）在包名后加 `@<版本号>`；用 `npm view @cooper-intelligence/cooper-code dist-tags` 查看当前各指针指向。
 
 ### 从源码运行
 

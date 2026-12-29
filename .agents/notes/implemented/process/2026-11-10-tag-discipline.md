@@ -4,172 +4,83 @@ Status: implemented
 
 ## Problem
 
-发布要在 GitHub 和 npm 两侧各留标签，而两侧都没有内建的纪律：git tag 可以
-随手乱命名、npm 的 `latest` 默认跟随每次裸发布。没有成文规则时，指针会在
-某次手滑后指向实验版本、tag 会漏打或打错名、事后无人说得清某个版本该从
-哪里获得。本 Note 规定**标签体系是什么、指针怎么分配、用什么规则维持** ——
-纪律是唯一事实源，发布脚本是纪律的执行器。
+发布要在 GitHub 和 npm 两侧各留标签，而两侧都没有内建的纪律：git tag 可以随手乱命名、npm 的默认 `latest` 指针会跟随上传方式漂移。没有成文规则时，指针会在某次手滑后指向实验版本、tag 会漏打或打错名、版本号会被不同字节复用，事后无人说得清某个版本该从哪个 commit 来。
+
+本 Note 现在只拥有**公开版本语法、git tag 命名与不可变性、版本号与 tag 纪律（R1/R2/R5/R6/R7 的 tag 部分）以及规则先行原则（R8）**；npm dist-tag 的具体分配（`alpha` / `next` / `latest`）、上传与提升分离、指针快照审计与分阶段发布流水线的决策由 [Staged Preview Dist-tags and Release Promotion](2026-12-29-staged-preview-dist-tags.md) 拥有（部分取代本 Note 原先的 npm 指针分配与直接 `--tag latest` 规则）。包名、bundle 形态与演进路线见 [npm Release Strategy](2026-11-10-release-strategy.md)，x64 原生安装、alpha.3 空档与 Desktop 公开边界见 [Preview Release Channels](2026-12-23-preview-release-channels.md)。
 
 ## Decision
-
-本 Note 只管标签纪律；包名、发布形态、演进路线与首发时机见
-[npm Release Strategy](2026-11-10-release-strategy.md)。
-Windows 内部安装包的编号和安装身份另见 [Windows 内部构建](2026-11-22-internal-windows-builds.md)，沿用此处的公开产品版本语法。
 
 ### 版本语法（两侧共同的连接键）
 
 ```
-{base}-{train}.{N}        train ∈ { alpha | rc }，正式版无后缀
-例：0.1.0-alpha.1   0.1.0-rc.1   0.1.0（首个正式版出现前不存在）
+{base}-{train}.{N}        train ∈ { alpha | rc }
+例：0.2.1-alpha.1   0.2.0-rc.1
 ```
 
-同一 base 内 semver 强制 `alpha < rc < 正式`；跨 base 按 base 比较。
-版本列车：bump base → `alpha.1..N` 迭代 → `rc.1..N` 迭代 →（正式版
-另议，见 Consequences 的重审触发条件）。
+- 同一 base 内 SemVer 强制 `alpha < rc`（`alpha.10 > alpha.2`，数字段按数值比较）；跨 base 先按 `major.minor.patch` 数值比较，因此 `0.2.1-alpha.1 > 0.2.0-rc.1`。
+- **当前只发布带 `-alpha.N` 或 `-rc.N` 的版本**。任何无后缀 `X.Y.Z`（包括 `0.2.0` 这种普通非预发布版本，不要求等到 `1.0.0`）都需要先另立 Note 重审指针规则并扩展脚本；在那之前 `release-lib.mjs` 一律拒绝。
+- base 推进与 alpha/rc 并行规则（含“某 base 一旦有已发布 rc，就不再给该 base 发新 alpha”）由 [Staged Preview Dist-tags](2026-12-29-staged-preview-dist-tags.md) 定义。
 
 ### GitHub 侧：git tag 体系
 
-- **命名**：`v` + 完整版本号，annotated —— `v0.1.0-alpha.1`、
-  `v0.1.0-rc.1`。alpha/rc 的通道身份**编码在版本号里**，不另设标签名。
-- **一一对应**：每个已发布到 npm 的版本（含每个 alpha、rc）恰好一个
-  同名 git tag，指向发布该版本的 commit（bump 独立成 commit，形如
-  `chore(release): 0.1.0-rc.1`）。
-- **git tag 只做锚点，不承担通道语义**。GitHub 侧不设可移动的通道
-  tag（如名为 `alpha`/`rc` 的浮动标签）—— 通道只存在于 npm 指针；
-  git tag 推送后永不移动、永不删除。
-- （阶段 2 起）GitHub Release 挂在同一个 `v` tag 上，资产必须由该
-  tag 的 commit 构建；Release 的 prerelease 勾选仅是展示标记，不构成
-  通道。
+- **命名**：`v` + 完整版本号，annotated —— `v0.2.1-alpha.1`、`v0.2.0-rc.1`。alpha/rc 的通道身份编码在版本号里。
+- **一一对应**：每个已发布到 npm 的版本（含每个 alpha、rc）恰好一个同名 git tag，指向 `apps/cli/package.json` 的 `version` 恰好等于该版本号的 commit（可以是 bump commit 本身，也可以是包含该版本号的 release PR merge commit；rc.1 的 tag 就指在 merge commit `47e3867` 上）。
+- **tag 只做不可变锚点，不承担 npm 指针语义**。GitHub 侧不设可移动的 `alpha` / `latest` 标签；已推送到 origin 的 tag 永不移动、永不删除。
+- **tag commit 必须在远端发布分支上**：打 tag 的目标 commit 必须已能从 `origin/main` 或某个 `origin/release/*` 分支到达（本地与 CI 预检都会核对远端分支祖先关系）。串行期 tag commit 在 `origin/main`；当 `main` 已推进到下一个 alpha base 而需要在 `release/<base>` 分支维护旧 rc 时，tag 可打在 `release/<base>` 分支的发布 commit 上，发布后把修复同步回 `main`。
+- GitHub Release 挂在同一个 `v` tag 上，`prerelease: true`，公开资产必须由该 tag 的 commit 在 CI 构建；先上传完整资产到 draft，验收后再转为公开（机制见 [Staged Preview Dist-tags](2026-12-29-staged-preview-dist-tags.md)）。
 
-### npm 侧：dist-tag 指针分配
+### npm 侧：dist-tag 指针规则归属
 
-```
-latest → 最新 rc 版本       裸 npm install 获得的推荐版（预览期推荐 = rc）
-alpha  → 最新 alpha 版本     实验线，仅显式 @alpha 获得
-```
-
-- **每次发布恰好移动本线一个指针**：
-  - 发 alpha：`npm publish --tag alpha`（只动 `alpha`）
-  - 发 rc：`npm publish --tag latest`（只动 `latest`；等价于默认值，
-    但必须显式写出，脚本强制 tag 参数存在）
-- **alpha 永不触碰 `latest`**：两条线的发布命令在脚本中物理分离，
-  不存在一条能同时动两个指针的路径。
-- 指针可随时向后拨（见 R5 回滚），但向前推进只随发布发生。
+npm 的 `alpha`、`next`、`latest` 三个指针的含义、上传 tag 映射（alpha → `alpha`，rc → `next`）、`promote` 提升/回滚与快照校验全部由 [Staged Preview Dist-tags and Release Promotion](2026-12-29-staged-preview-dist-tags.md) 定义，本 Note 不重复维护另一份指针表。核心不变量是：alpha 上传只动 `alpha`，rc 上传只动 `next`，`latest` 只由显式 `promote` 移动到已发布的 `-rc.` 版本。
 
 ### 纪律规则
 
-- **R1** 公开版本唯一事实源：`apps/cli/package.json` 的 `version`；bump
-  独立 commit。
-- **R2** 每个发布版本一个 `v{version}` git tag，与 npm 版本一一对应
-  （含每个 alpha/rc）。
-- **R3** 禁止裸 `npm publish`：发布必须经 `scripts/publish-release.mjs`，tag
-  参数由脚本按版本线显式传给 `npm publish`（alpha 线 `--tag alpha`，rc 线
-  `--tag latest`），拒绝调用者手传 `--tag`。
-- **R4** alpha 线与 `latest` 指针操作物理分离（见上）。
-- **R5** 不可变纪律：版本号不复用；已推送的 tag 不移动、不删除；已发布
-  版本不删除。回滚 = `npm dist-tag add` 把指针拨回旧版本，不删任何东西。
-- **R6** 发布顺序：当前本地手动期 = 干净工作区 → bump commit → **本地打
-  annotated tag** → `check` / `publish`（publish → registry audit）→ **向远端
-  推送 commit 与 tag**（“先发后推”指远端推送在 publish 之后；本地 tag 先打
-  是 R7 预检的前提）。带 `--push` 时脚本只自动推 tag，推前必须 `git fetch origin main`
-  并确认 `tag^{}` 已是 `origin/main` 的祖先，否则拒绝推送 tag。未来若启用 CI 期自动发布，
-  须先按 R8 修订本节 = 推 `v*` tag → CI 校验 version == tag 名 → publish。
-- **R7** 校验：发布前断言（工作区干净、`v{version}` 为 annotated tag 且
-  `tag^{}` == HEAD、registry 指向官方源（以 `apps/cli` 为 cwd 解析 npm 配置中的
-  `registry` 与 `@cooper-intelligence:registry`，并检查包内 `publishConfig.registry`）、
-  `npm whoami` 为包 maintainer、目标
-  版本尚未在 npm 发布、完整 `npm run typecheck` 与 `npm test`、`npm pack`
-  恰含 4 个预期文件，且打包环境固定 `COOPER_BUILD_VERSION` 为目标版本、构建出的
-  `cooper.mjs --version` 等于目标版本，由脚本预检执行）；发布后 audit
-  （`verifyRegistryAudit`）——目标版本 ∈ npm `versions`；`latest` 目标必须带
-  `-rc.` 后缀；`alpha` 目标必须带 `-alpha.` 后缀；两指针目标 ∈ 已发布版本；
-  `publish` 内还会对比发布前快照，断言另一条线的指针未被改动，并下载已发布
-  tarball 校验 `--version`。独立 `audit [version]` 子命令不要求本线指针停在目标版本
-  （兼容历史版本），校验版本已发布、dist-tag 格式与归属合法、`origin` 上存在 annotated
-  tag 且本地同名 tag（若存在）指向同一 commit；本地缺 tag 不报错，远端缺 tag 报错并给出补推命令。
-- **R8** 纪律变更先改本 Note、再改脚本：指针分配、命名、顺序的任何
-  改动以本 Note 为准，脚本永远是纪律的执行器而非事实源。
+- **R1** 公开版本唯一事实源：`apps/cli/package.json` 的 `version`；`package-lock.json` 的 `packages["apps/cli"].version` 与之同步（`npm run release -- prepare <version>` 一并修改），版本 bump 独立成 commit（`chore(release): <version>`）。
+- **R2** 每个发布到 npm 的版本对应一个 `v{version}` annotated git tag。tag 可以提前作为发布预留打在候选 commit 上（允许“有 tag 但发布未完成”的窗口），但绝不能把同一个 tag 改指别的 commit；历史例外 `v0.2.0-alpha.3` 有 tag 与 GitHub Release 而按决策不回填 npm，见 [Preview Release Channels](2026-12-23-preview-release-channels.md)。
+- **R3** 禁止裸 `npm publish`（目录或 tarball）：上传必须经 `scripts/publish-release.mjs` 或其驱动的 CI workflow 执行，发布的是预先校验过的确切 `.tgz` 文件，调用者手传 `--tag` 一律拒绝，dist-tag 由脚本按版本线推导。`promote` 命令只负责移动 `latest`，不上传包。
+- **R4** 通道指针隔离：alpha 上传只动 `alpha`，rc 上传只动 `next`，`latest` 只由 `promote` 移动且目标必须是已发布 `-rc.` 版本。快照前后断言见 [Staged Preview Dist-tags](2026-12-29-staged-preview-dist-tags.md)。
+- **R5** 不可变纪律：npm 版本号不复用；已推送到 origin 的 tag 不移动、不删除；已发布版本不删除。指针回滚 = 用 `promote`（或 `npm dist-tag add` 恢复被误改的实验指针）把指针拨回旧的已发布版本，不删任何版本或 tag。
+- **R6** tag 与发布顺序分两条受控路径（tag commit 的版本号都必须匹配 tag，且 commit 已在远端 `main` 或 `release/*` 分支上）：
+  - **CI 主路径**：本地 `prepare` bump → PR 合入 `main`（或 `release/<base>` 分支）→ 在该 commit 打 annotated tag 并 `git push origin refs/tags/v...` → tag 触发 `.github/workflows/release.yml`（也允许用 `workflow_dispatch` 对同一已有 tag 重跑）→ CI 校验 tag/版本/远端分支祖先关系 → draft Release 与资产验收 → npm 上传与 registry audit → Release 转公开与公网冒烟 → 需要时另行 `promote` 移动 `latest`。
+  - **本地脚本兜底路径**：bump PR 已合入远端 `main`（或 `release/<base>`）→ 在该 commit 的干净 checkout 上打本地 annotated tag → `npm run release -- check` → `npm run release -- publish [--tarball <ci-tgz>]`（脚本内预检先确认 tag commit 已在远端 `main`/`release/*` 分支，npm 上传后做 registry integrity/tarball 冒烟）→ 加 `--push` 时脚本在 npm audit 通过后执行 `git push origin refs/tags/<tag>` → 用 CI 产物补齐并发布 GitHub Release（`prerelease: true`）→ `audit` 跨侧对账 → 需要时 `promote`。
+  - 本地兜底路径的 `--push` 只推 tag 本身，绝不自动推分支；tag 未在本地 HEAD 或与远端同名 tag 冲突时拒绝推送。
+- **R7** 校验分三层：
+  - **tag 与提交预检**（`publish-release.mjs`）：工作区干净；`refs/tags/v{version}` 存在且 object type 为 annotated `tag`；`tag^{} == HEAD`；manifest version 与 tag 对应；fetch 远端分支后确认 `tag^{}` 在 `origin/main` 或 `origin/release/*` 的祖先链内；registry 与 `@cooper-intelligence:registry` 配置及包内 `publishConfig.registry` 均指向官方 `registry.npmjs.org`。本地非 `--ci` 模式额外检查 `npm whoami` 成功且为包 maintainer，并在非“同 integrity 已上传”的情况下要求目标版本尚未在 npm 发布（查不到明确 404 不视为未发布）。
+  - **产物与 npm 校验**：精确 `.tgz` 只含 4 个预期文件（`LICENSE`、`README.md`、`dist/cooper.mjs`、`package.json`），manifest 版本正确，解压后 `cooper.mjs --version` 等于目标版本；本地模式固定 `COOPER_BUILD_VERSION` 只执行一次 `npm pack`，本地跑完整 `npm run typecheck` 与 `npm test`。发布后按 `dist.integrity` 与 dist-tag 快照对账并下载真实 tarball 复核 sha512 与 `--version`（详细规则见 [Staged Preview Dist-tags](2026-12-29-staged-preview-dist-tags.md)）。
+  - **跨侧 `audit [version]`**：默认对账 npm 版本与三个 dist-tag 格式归属、origin annotated tag 与本地（若有）一致、GitHub Release 非 draft 且 `prerelease: true`、恰好 5 个当前版本公开 CLI 资产（无 Desktop 资产）、`SHA256SUMS` 自身哈希与各资产 GitHub `digest` 全部一致、`install.sh` 资产哈希等于 tag commit 的源脚本哈希。`audit --npm-only` 跳过 GitHub Release 检查。
+- **R8** 规则变更先改 Note、再改脚本：tag 命名、不可变性与 tag/commit 顺序先改本 Note；npm dist-tag 分配、`promote` 规则与分阶段发布流水线先改 [Staged Preview Dist-tags](2026-12-29-staged-preview-dist-tags.md)。脚本永远是纪律的执行器而非事实源。
 
 ### 机制事实（纪律的依据）
 
 两侧系统完全独立，以下为准确陈述，规则均由此推导：
 
-- **npm 不读 git**。`npm publish` 只读工作区 `package.json`，不校验
-  commit、tag、工作区干净与否 —— 从脏工作区可以发布任何 commit 都不含
-  的版本号，漂移在机制上可能，只能靠流程约束。
-- **dist-tag 与仓库历史正交**。`npm dist-tag add` 移动指针时不产生任何
-  commit；指针可指向任意旧新版本（Claude Code 的 `stable` 落后于
-  `latest` 即实例），与 git tag 不存在一一对应。
-- **git tag ≠ GitHub Release**。前者是仓库内 commit 引用；后者是挂在
-  tag 上携带 notes 与资产的 UI/API 对象，两者可独立存在。
-- **`gitHead` 不是同步机制**。npm 发布时客户端可能记录 HEAD 哈希
-  （实测 `ink@8.0.0` 有；DeepSeek Harness、Claude Code 近期版本没有），
-  客户端提供、服务端不验证，不证明工作区干净、不绑定 tag。
-- **三个事件彼此独立**：push git tag、npm publish、（阶段 2 起）Release
-  资产上传 —— 任何两个成功不蕴含第三个，两两之间都有失败窗口。
-- **漂移的五种形态**：① tag 已推、publish 失败；② 已发布、tag 漏推；
-  ③ 脏工作区发布（任何 commit 都不含该版本）；④ 指针指错线（默认安装
-  拿到 alpha）；⑤（阶段 2）Release 资产与 tag 的 commit 不符。
-  R1–R7 逐条对应压制这些形态；R7 的事后 audit 兜底 ①②。
+- **npm 不读 git**。`npm publish` 不校验 commit、tag、工作区干净与否 —— 从脏工作区或未推送 commit 发布任何版本号在机制上可行，只能靠 R6/R7 在发布前强制检查 commit 已在远端分支。
+- **`npm publish <tarball>` 与目录发布的生命周期不同**：对 tarball 文件直接 publish 不会执行包内 `prepack` / `prepublishOnly`（npm 12.2.3 dry-run 实测）。这消除了二次重打包，也意味着不能依赖 `prepublishOnly` 拦 tarball 直发，必须靠 R3 与脚本/CI 边界。
+- **dist-tag 与 git tag 正交**。npm dist-tag 是可变别名，`npm dist-tag add` 移动指针不产生任何 commit；`latest` 只是用户省略 tag 时的默认别名，机制上不表示“稳定版”。OIDC trusted publishing 只在 `npm publish` 时交换发布令牌，不能用来预先 `npm whoami` 或移动 dist-tag（移动 dist-tag 仍需 maintainer 会话或专门的 stage token）。
+- **git tag ≠ GitHub Release**。前者是 commit 引用；后者是挂在 tag 上的对象与资产集合。draft Release 转为公开（`draft=false`）是一个 API 更新，若先把 `draft=false` 再逐个上传资产，就会暴露“公开 Release 缺资产”的窗口。
+- **三态 registry 判定是可恢复重跑的前提**。npm 写入报错可能实际已经落库；只看退出码决定是否重发会误报失败或撞不可变版本。只有明确 E404/404 表示版本不存在，重试前必须重查 `dist.integrity`。
+- **版本排序必须用 SemVer 而不是 git 版本排序**。`git tag --sort=version:refname` 会把 `X.Y.Z-rc.1` 排在 `X.Y.Z` 前面，且字符串段排序可能违背 `rc.10 > rc.2`；Cooper 规则代码只对受支持的 `alpha`/`rc` 语法按数值段比较。
 
 ## Alternatives considered
 
-- **三指针制（`latest` / `rc` / `alpha`，Claude Code 式再加 `stable`）**：
-  预览期 `latest` 与 rc 同物，第三个指针零信息量；`stable` 需要正式版
-  才有意义。两指针是当前最小完备集；首个正式版出现前重审（见
-  Consequences）。
-- **独立 `rc` 指针**（`npm i pkg@rc` 与 `@latest` 分开）：预览期两者
-  必然同目标，徒增一次指针维护；保留为正式版出现后的候选方案。
-- **GitHub 侧浮动通道 tag**（名为 `alpha`/`rc` 的可移动 git tag 镜像
-  npm 指针）：git tag 约定不可变，移动即破坏已 fetch 副本；且指针移动
-  不产生 commit，映射无定义。通道语义只放 npm 一侧。
-- **用 `npm version` 一条命令完成 bump+commit+tag**：官方工具、原子性
-  好；但顺序固化为先 tag 后 publish，且不带显式 dist-tag 与护栏编排，
-  需要的是一条统一批发布脚本（其 bump 规范可借用）。
-- **只给 rc 与正式版打 git tag，alpha 不打**：更干净；但 npm 版本发布
-  即永久，每个版本都应有 commit 锚点，几十个 ref 成本可忽略。
-- **以 npm 为事实源**（从 registry 回拉版本写入仓库）：构建需要版本在
-  仓库内，离线/私有构建时 registry 不可达，方向不成立。
-- **独立 `audit` 在远端缺 tag 时只警告不报错，或本地缺 tag 也一律报错**：只警告会让
-  “已发布但 tag 漏推”返回退出码 0，违背事后对账兜底漂移②的目的；本地缺 tag 报错则会在
-  换机器或没拉 tag 的克隆上误报失败。选择远端 annotated tag 必须存在且与本地（若有）一致。
-- **带 `--push` 时连 `main` 一起自动推送**：bump commit 按 R1/R6 应已合入 `main`，
-  本地分支历史未必等同于远端 `main`；只验证祖先关系而不替用户推分支，避免误推本地 `main`
-  历史，未满足时明确报错让用户先合入。
-- **只靠 provenance 不打 tag**：provenance 依赖公开仓库与 CI（开源后
-  才有），此前等于零关联；tag 同时服务人类阅读与 Release 资产锚点。
-- **首发走 alpha、`latest` 暂指 alpha**：默认安装应拿到最好的构建
-  （rc），实验线必须显式请求；首发即按纪律发 rc。
+非指针类的保留替代方案（指针替代方案与两指针直接 `latest` 规则由 [Staged Preview Dist-tags](2026-12-29-staged-preview-dist-tags.md) 的 Alternatives 承接并部分取代）：
+
+- **用 `npm version` 一条命令完成 bump+commit+tag**：官方工具，但把 commit 与 tag 绑在同一步且不能执行 alpha base 与 registry 占用预检。脚本 `prepare` 只改 manifest 与 lockfile，commit 与 tag 留在 PR 流程之后。
+- **只给 rc 与正式版打 git tag，alpha 不打**：alpha 同样发布到 npm 并对外分发，缺 tag 就没有源码锚点，因此 alpha 也打 tag。
+- **以 npm 为事实源（从 registry 回拉版本写入仓库）**：构建需要版本在仓库内，离线/内部构建时 registry 不可达；版本事实源保持在 `apps/cli/package.json`。
+- **独立 `audit` 在远端缺 tag 时只警告不报错，或本地缺 tag 也一律报错**：只警告会让“已发布但 tag 漏推”返回退出码 0；本地缺 tag 报错则会在换机器或新克隆上误报。选择远端 annotated tag 必须存在且与本地（若有）一致。
+- **`--push` 同时自动推本地分支或本地 `main`**：本地分支历史未必等于远端历史；脚本只推已验证在远端 `main`/`release/*` 祖先链内的 commit 所对应的 tag。
+- **只靠 npm provenance 不打 git tag**：provenance 证明 CI 构建来源，但原生 Windows/Linux 安装资产不来自 npm，且 git tag 是 GitHub Release、安装脚本 URL 和源码归档的共同锚点，二者互补。
+- **允许失败后删除已推送 tag 再重打同名 tag 触发 CI**：能复用版本号假象，但破坏 R5 不可变承诺；改用 `workflow_dispatch` 指定原 tag 重跑与基于 integrity 的幂等步骤。
 
 ## Consequences
 
-- **R3/R7 本地强制脚本已落地**：`scripts/publish-release.mjs`（纯规则在
-  `scripts/release-lib.mjs`），根 `package.json` 暴露 `npm run release`。
-  `check` 只跑预检不发任何东西；`publish` 先完整重跑预检再发布并自动重试
-  registry audit 与远端 tarball 冒烟；`audit [version]` 只做对账（版本参数可选，默认
-  取 `package.json`；不要求本线指针指向目标版本，额外核对 `origin` 远端 annotated tag
-  与本地一致，从而覆盖远端漏推 tag 的漂移）。正式版（无 `-alpha.` /
-  `-rc.` 后缀）会被脚本拒绝——首个正式版前重审指针规则的重审触发条件保持
-  不变。`publish` 在 npm 命令发出后若 audit 或后续推送失败（含 `--push` 时 tag commit
-  不在 `origin/main`），脚本明确报“切勿重发同版本号”并以退出码 2 退出。CI tag 触发自动发布仍未实现。
-- **npm 登录凭证与 CI 外部政策变化（已核实的官方事实，2025-12）**：自
-  2025-12-09 起，`npm login`（含网页登录）签发的是 **2 小时会话 token**，不再
-  是长效 token；会话 token 不出现在网页或旧 `npm token list`（旧接口只返回
-  classic/granular 记录），会话期间发布强制 2FA。来源：[GitHub Changelog
-  2025-12-09](https://github.blog/changelog/2025-12-09-npm-classic-tokens-revoked-session-based-auth-and-cli-token-management-now-available/)
-  及本机 `npm@12.2.3` 的 `npm-profile` `loginWeb` 代码。因此发布者必须在 `npm
-  login` 后 2 小时内执行发布，发布时通过终端交互输入 OTP 或传 `--otp`。另外
-  npm 官方已宣布 2027-01 起弃用 granular token 的直接发布权限、并推荐 CI 采用
-  OIDC trusted publishing（[npm access tokens 文档](https://docs.npmjs.com/about-access-tokens)）——
-  未来做 CI 自动发布时应优先评估 trusted publishing，而不是长期 `NPM_TOKEN`。
-- **重审触发条件**：任何正式版发布前必须重审本纪律 —— 正式版出现时
-  `latest` 是否从 rc 切到正式、rc 线是否需要独立指针，本 Note 只覆盖
-  预览期（当前 reality：零正式版）。
-- **先发后推的窗口**：手动期"publish 成功、推送失败"之间 npm 与 git
-  无事务，靠 R7 事后 audit 发现；窗口期版本对任何 npm 读者可见但尚无
-  公开 git 锚点。
-- **alpha 列车使 git ref 持续累积**（R2 的代价，已评估可接受；变更
-  须先改本 Note）。
-- **多包边界**：将来发布第二个包（如 core）时，一个 git tag 对多个
-  npm 版本，需锁步 bump —— 本 Note 按单包（`apps/cli`）设计，多包时
-  须重审。
+- **R3/R7 由本地脚本强制并延伸到 CI**：`scripts/publish-release.mjs`（纯规则在 `scripts/release-lib.mjs`）提供 `prepare`、`check`、`publish`、`promote`、`audit`。`check` 不发不推；本地 `publish` 一次 pack 后发布同一 `.tgz`；发布或 audit/推送失败以退出码 2 明确提示切勿重发不同字节，并以三态 integrity 保证重跑安全。
+- **tag 预留与发布完成之间的窗口**：CI 主路径先推远端 tag 再上传 npm，tag 存在不蕴含 npm 已有该版本（DSH 的 Note 也记录了同类窗口）；靠 `audit` 对账，alpha.3 这种最终不回填 npm 的已知例外由文档明确记录。反过来本地兜底路径要求源码 commit 已在远端分支、npm 发布成功后才推 tag，消除了“npm 有版本但 commit 不在任何远端分支”的窗口。
+- **并行 rc 维护分支的同步责任**：tag 允许落在 `origin/release/*` 分支 commit 上，发布脚本不会自动把 release 分支合回 `main`；维护者须在发布该 rc 后把修复同步回 `main`，避免后续 `prepare` 在 main 丢失修复。
+- **npm 登录凭证（2025-12 官方变更）**：自 2025-12-09 起，`npm login` 签发 **2 小时会话 token** 且发布强制 2FA（来源：[GitHub Changelog 2025-12-09](https://github.blog/changelog/2025-12-09-npm-classic-tokens-revoked-session-based-auth-and-cli-token-management-now-available/)）。本地脚本上传与本地 `promote --apply` 仍受此约束（可终端交互 OTP 或传 `--otp`）；CI npm 上传走 OIDC trusted publishing + `--provenance`，不受 2 小时会话限制。npm 官方宣布 2027-01 起弃用 granular token 直接发布权限并推荐 OIDC（[npm access tokens 文档](https://docs.npmjs.com/about-access-tokens)），这也是 CI 上传优先用 OIDC 的原因；`promote` 的 dist-tag 修改因不走 `npm publish` 仍需 stage token 或本地会话。
+- **多包边界**：本纪律按单一公开 npm 包（`apps/cli`）设计；将来若发布第二个公开包需重审 tag 前缀与锁步版本规则。
+
+## Testing
+
+`apps/cli/test/release-lib.test.mjs` 覆盖 R1–R7 中的纯规则：版本→上传 dist-tag 与 git tag 推导、无后缀版本拒绝、SemVer/base 数值比较、远端分支祖先归属判断、annotated 远端 tag 与可选本地 tag 对账、tarball 四文件断言、三态 integrity 判定、三个 dist-tag 形状与指针隔离快照、`promote` plan/apply 校验、`SHA256SUMS` 与 Release 资产 `digest` 交叉核对。

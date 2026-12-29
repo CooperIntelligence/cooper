@@ -15,8 +15,9 @@ Cooper 目前没有任何分发渠道：用户只能 clone 仓库自己构建。
 
 发行策略分三层：**包名、首发形态、演进路线**。三层参照 Anthropic 发布
 Claude Code 的实际做法（拆包核对过 0.2.x、1.0.x、2.1.322 三个阶段的 tarball）。
-标签体系与指针纪律另立一篇：
-[Release Tag Discipline](2026-11-10-tag-discipline.md)。
+git tag 与不可变纪律见
+[Release Tag Discipline](2026-11-10-tag-discipline.md)；npm 三指针、分阶段 CI 发布与 `promote` 提升规则见
+[Staged Preview Dist-tags and Release Promotion](2026-12-29-staged-preview-dist-tags.md)。
 
 ### 包名与命令
 
@@ -64,21 +65,9 @@ Claude Code 的实际做法（拆包核对过 0.2.x、1.0.x、2.1.322 三个阶�
 
 ### 发布流程
 
-- npm 发布包由 Linux x64 构建任务生成，产物只有 SEA 入口 `dist/cooper.mjs`。CI 安装该包验证 Linux CLI，再用同一个包验证 Windows CLI。发布时使用这个 `package-npm` 产物。
-- **本地脚本发布（现行）**：发布者 `npm login`（2 小时会话内有效）→ 在干净
-  commit 打 annotated tag → `npm run release -- check`（预检 + 完整测试 +
-  `npm pack` 四文件检查 + 构建产物 `--version` 断言，不发布）→
-  `npm run release -- publish`（脚本内部以跨平台环境变量传 `AUTHORIZED=true`、
-  通过 `releaseBuildEnv` 把 `COOPER_BUILD_VERSION` 固定为 `apps/cli/package.json`
-  的 `version` 并显式带 `--tag`，发布后自动对账 registry 并下载真实 tarball
-  校验 `--version`）。各指针与 tag 顺序纪律见
-  [Release Tag Discipline](2026-11-10-tag-discipline.md)。
-- 未来 CI 自动化：优先考虑 npm 官方推荐的 OIDC trusted publishing（可带
-  `--provenance`），不再默认依赖长期 `NPM_TOKEN`（npm 已宣布 2027-01 起弃用
-  granular token 直接发布，见上篇纪律 Note 引用的官方来源与日期）。
-- 标签体系与指针纪律（GitHub tag 命名、npm `latest`→rc / `alpha`→alpha
-  分配、发布与校验规则）见
-  [Release Tag Discipline](2026-11-10-tag-discipline.md)，本 Note 不重复。
+- **CI 主路径（`.github/workflows/release.yml`）**：tag 推送或手动 dispatch 触发后，从 tag commit 的 Linux 构建任务生成唯一的 npm `.tgz`（`package-npm` 同类产物，在 Linux 隔离 prefix 安装验证后，CI Windows 验证与正式发布不再重新打包它），并由 Linux 与 Windows job 分别产出 Linux 原生资产和 `CooperSetup`。候选资产先进入 draft GitHub Release；npm 上传通过 OIDC trusted publishing（`--provenance`）发布同一个 `.tgz` 到版本对应的**上传指针**（alpha → `alpha`，rc → `next`），registry 对账通过后才把 Release 转公开并做公网冒烟。
+- **`latest` 与 `promote`**：rc 发布不再自动移动 `latest`；验收通过后由 `npm run release -- promote <version> --apply`（本地 maintainer 会话）或 `promote-preview-dist-tag.yml` workflow（`npm-stage` environment + `NPM_STAGE_TOKEN`）显式提升 `latest`。alpha 发布只移动 `alpha`。完整三指针与列车规则由 [Staged Preview Dist-tags](2026-12-29-staged-preview-dist-tags.md) 拥有。
+- **本地脚本兜底（`scripts/publish-release.mjs`）**：支持 `prepare <version>` 改 manifest 与 lockfile、`check`/`publish` 本地模式（固定 `COOPER_BUILD_VERSION` 只做一次 `npm pack`，本地完整 typecheck/test，随后把该确切 `.tgz` 传给 `npm publish <tarball>`，不再二次触发 `prepack`）以及 `publish --tarball <ci-tgz>`（直接发布已构建的 CI tarball，不重打包）。`publish --ci` 用于 CI OIDC job（跳过 `npm whoami` 与重复测试）。发布后核对 registry `dist.integrity` 与上传 tarball 一致、下载真实 tarball 复核 sha512 和 `--version`，`--push` 只推已在远端 `main`/`release/*` 分支祖先链内的 annotated tag。tag 与不可变纪律见 [Release Tag Discipline](2026-11-10-tag-discipline.md)。
 
 ## Alternatives considered
 
@@ -107,9 +96,9 @@ Claude Code 的实际做法（拆包核对过 0.2.x、1.0.x、2.1.322 三个阶�
 
 ## Consequences
 
-- 包名、bundle 路径、依赖布局、护栏均已落地并验证；**registry 首发
-  绑定开源日**（发布 = bundle 可读代码公开，见发布前泄露审计结论），
-  在此之前包装链路以 `npm pack` 级验证为完成态。
+- 包名、bundle 路径、依赖布局、护栏均已落地；包已进入公开预览发布（npm 上已有
+  `0.1.0-rc.1`、`0.2.0-alpha.x`、`0.2.0-rc.1` 等公开版本），早期“首发绑定开源日”的闸门已完成使命。
+  预览期不发布无后缀正式版，相关重审条件见 [Release Tag Discipline](2026-11-10-tag-discipline.md)。
 - **品牌一致性成本**：包叫 Cooper Code，README 及对外文案必须同步改，
   否则心智分裂。
 - **单文件 bundle 的代价**：包体积数 MB；依赖升级必须发新版才能到达
@@ -124,7 +113,7 @@ Claude Code 的实际做法（拆包核对过 0.2.x、1.0.x、2.1.322 三个阶�
 
 ## Testing
 
-- 发布脚本规则测试：`apps/cli/test/release-lib.test.mjs`（版本→tag 推导与正式版拒绝、`releaseBuildEnv` 固定版本且不修改原环境、`isOfficialRegistry` 官方源判定、`verifyAuditTags` 远端/本地 tag 对账与历史版本免指针检查、npm pack 四文件断言、R7/R4 指针与未动线快照校验、npm 12 `dist-tags` 数组输出归一化、混合 stdout 的 JSON 提取），只读 `npm run release -- audit` 已对真实 registry 跑通；发布后 tarball 冒烟用 `npm pack` 拉到系统临时目录解压，解压时用纯文件名调用 `tar`（避免 GNU tar 把 Windows 盘符冒号当远程主机），结束后清理临时目录。
+- 发布脚本规则测试：`apps/cli/test/release-lib.test.mjs`（版本→上传 tag 推导与无后缀版本拒绝、SemVer/base 比较、`releaseBuildEnv` 固定版本且不修改原环境、`isOfficialRegistry` 官方源判定、`verifyAuditTags` 远端/本地 tag 对账、npm tarball 四文件断言、三态 integrity、三 dist-tag 隔离与 `promote` 规则、远端发布分支归属、`prepare` lockfile 同步、5 资产与 `SHA256SUMS`/`digest` 对账、npm 12 JSON 归一化）。发布后 registry 冒烟在临时目录下载 tarball 解压（`tar` 调用传纯文件名避免 GNU tar 把 Windows 盘符冒号当远程主机），结束后清理临时目录。
 - 早期首发验证记录：`npm run typecheck` 与 `npm test` 通过（core 470 + CLI 158 + Desktop 32，2 个平台相关跳过）。
 - `npm pack` 内容恰为 4 文件（bundle + `package.json` + `README` +
   `LICENSE`），无源码、`.env`、blob、exe。
@@ -132,7 +121,9 @@ Claude Code 的实际做法（拆包核对过 0.2.x、1.0.x、2.1.322 三个阶�
 - SEA 管线（`npm run package`）在 bundle 路径变更后验证通过；ESM 嵌入需要
   Node 26+，npm 包本身仍运行在 Node 22.13+。
 - GitHub Actions `Package validation` 在 Windows 上验证 npm tarball 的隔离安装、
-  SEA 的 `--version`、CLI 与 Desktop 的 Inno Setup 构建及静默安装/卸载。
+  SEA 的 `--version`、CLI 与 Desktop 的 Inno Setup 构建及静默安装/卸载，并分别上传
+  `cli-windows-installer` 与 `desktop-windows-installer` artifact。
   它使用 Node 26.13.0，排除 CI 上耗时过长的 model-tier TUI 渲染测试；
-  完整的 660 项本地测试仍是发布前的检查。发布与 tag 仍按
-  [Release Tag Discipline](2026-11-10-tag-discipline.md) 手动执行。
+  完整本地测试仍是本地脚本发布的预检项。公开预览 CI 发布由 `release.yml` 执行，
+  规则见 [Staged Preview Dist-tags](2026-12-29-staged-preview-dist-tags.md)；外部 npm trusted
+  publisher 与 GitHub environment 配置前提也在该 Note 中列明。
