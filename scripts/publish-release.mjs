@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import {
   OFFICIAL_REGISTRY_ORIGIN,
   PACKAGE_NAME,
+  findReleaseByTag,
   REPO_SLUG,
   isOfficialRegistry,
   normalizeDistTags,
@@ -390,9 +391,13 @@ function verifyPublishedTarball(info, expectedIntegrity) {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function auditPublishedAfterUpload(info, expectedIntegrity, before, requireTargetPointer) {
+  // npm publishes can return exit 0 while the version is still being processed
+  // ("may take a few minutes to become available"), and packument CDNs cache for
+  // minutes. Poll for up to 10 minutes rather than treating lag as failed upload.
+  const deadline = Date.now() + 10 * 60 * 1000;
   let lastError = null;
   let summary = null;
-  for (let attempt = 1; attempt <= 6; attempt += 1) {
+  for (let attempt = 1; summary === null; attempt += 1) {
     try {
       const { versions, distTags } = fetchVersionsAndTags();
       const state = registryTarballState(info.version);
@@ -400,14 +405,15 @@ async function auditPublishedAfterUpload(info, expectedIntegrity, before, requir
         throw new Error(`Registry dist.integrity is not yet ${expectedIntegrity} (state: ${JSON.stringify(state)}).`);
       }
       summary = verifyRegistryAudit({ info, versions, distTags, before, requireTargetPointer });
-      break;
     } catch (error) {
       lastError = error;
-      if (attempt < 6) await sleep(5000);
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        throw new PostPublishError(`npm upload state did not settle within 10 minutes (npm versions can take minutes to become visible). Do NOT republish changed bytes; once registry settles run \`npm run release -- audit ${info.version}\`. Last error: ${lastError?.message}`);
+      }
+      console.log(`Registry propagation check ${attempt} not settled yet (${String(lastError?.message).split("\n")[0]}); retrying in ${Math.ceil(Math.min(15000, remaining) / 1000)}s…`);
+      await sleep(Math.min(15000, remaining));
     }
-  }
-  if (!summary) {
-    throw new PostPublishError(`npm upload state did not settle for audit. Do NOT republish changed bytes. Last error: ${lastError?.message}`);
   }
   verifyPublishedTarball(info, expectedIntegrity);
   console.log(
@@ -625,8 +631,9 @@ function auditCommand(parsed) {
 
   if (parsed.options.npmOnly) return;
 
-  const releaseJson = ghCapture(["api", `repos/${REPO_SLUG}/releases/tags/${info.gitTag}`]);
-  const release = JSON.parse(releaseJson);
+  const releasesJson = ghCapture(["api", `repos/${REPO_SLUG}/releases?per_page=100`]);
+  const release = findReleaseByTag(JSON.parse(releasesJson), info.gitTag);
+  if (!release) throw new Error(`GitHub Release for tag ${info.gitTag} was not found in the latest 100 releases.`);
   const sumsAsset = Array.isArray(release.assets) ? release.assets.find((asset) => asset.name === "SHA256SUMS") : null;
   if (!sumsAsset) throw new Error(`GitHub Release ${info.gitTag} has no SHA256SUMS asset.`);
   const sumsBytes = ghCapture(

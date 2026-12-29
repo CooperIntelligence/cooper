@@ -88,8 +88,8 @@ npm run package && npm run package:linux     # SEA + 运行时 tarball
    - `validate`：checkout tag commit，核对 annotated tag、`tag^{} == HEAD`、manifest 版本与 tag 一致、commit 在远端 `main`/`release/*` 分支上，执行 `check --ci`、typecheck 与 CI 测试集。
    - 并行构建：Linux job 只 `npm pack` 一次生成 `.tgz` 并隔离安装冒烟；Linux 原生 job 产出 tar.gz、launcher、`install.sh` 并做 `--from` 安装冒烟；Windows job 只构建 `CooperSetup` 并做静默安装/卸载冒烟（不构建 Desktop）。
    - `stage-release`：核对恰好 4 个负载文件，生成 `SHA256SUMS` 和候选 manifest，生成带精确安装命令的 notes（alpha 默认给 `@alpha`，rc 给精确 `@<版本>` 并说明 `latest` 尚未提升），上传到 **draft** GitHub Release。若 Release 已公开，只核对远端 `SHA256SUMS` 与本地一致，不覆盖已发布资产。
-   - `publish-npm`：挂在 `npm-publish` environment 后，用 OIDC trusted publishing（`--provenance`，固定 npm 12.2.3）发布同一个 `.tgz` 到上传指针（alpha → `--tag alpha`，rc → `--tag next`），并按三态 integrity 与指针快照对账。
-   - `publish-github-release`：npm 对账通过后才把 draft 一次性改为 `draft=false, prerelease=true`，随后运行完整 `audit`、从 npm registry 全局安装冒烟、从 GitHub 公网 URL 下载 `install.sh` 做真实一行安装冒烟。**该 workflow 不移动 `latest`**（alpha 的 `alpha` 指针已在上传时移动）。
+   - `publish-npm`：挂在 `npm-publish` environment 后，用 OIDC trusted publishing（`--provenance`，固定 npm 12.2.3）发布同一个 `.tgz` 到上传指针（alpha → `--tag alpha`，rc → `--tag next`），并按三态 integrity 与指针快照对账。**npm 版本现在可能异步处理数分钟才在 `npm view` / packument 上可见**（CLI 成功退出并提示 `Your package is being processed and may take a few minutes to become available` 也正常），脚本最长轮询 10 分钟等版本、`dist.integrity` 和上传指针全部就绪；若超过窗口仍不可见，脚本以退出码 2 失败——**不要重发或换字节**，先在 registry 确认落库后重跑失败 job（三态会跳过同 integrity 上传）或本地执行 `npm run release -- audit <version>` 对账。
+   - `publish-github-release`：npm 对账通过后才把 draft 一次性改为 `draft=false, prerelease=true`，随后运行完整 `audit`、从 npm registry 全局安装冒烟、从 GitHub 公网 URL 下载 `install.sh` 做真实一行安装冒烟。**该 workflow 不移动 `latest`**（alpha 的 `alpha` 指针已在上传时移动）。draft 定位使用列表接口按 `tag_name` 匹配（GitHub `/releases/tags/{tag}` 不返回草稿），按数字 ID 更新。
 4. **验收后提升 `latest`（仅 rc 需要）**：
    ```bash
    npm run release -- promote 0.2.0-rc.2          # dry-run，只打印 latest: 旧值 -> 新值 与 forward/rollback/noop
@@ -102,7 +102,7 @@ npm run package && npm run package:linux     # SEA + 运行时 tarball
    npm run release -- audit 0.2.0-rc.2 --npm-only        # 只看 npm 与 tag（发布中间态或早于 5 资产契约的历史版本）
    npm run release -- audit 0.2.0-rc.2 --tarball <file.tgz>  # 额外断言给定 tarball 的 sha512 等于 npm 上该版本的 dist.integrity
    ```
-   `audit` 不带版本号时取 `apps/cli/package.json` 的版本。它不要求 `latest`/`alpha`/`next` 仍停在该版本（兼容核对历史版本），但要求三个指针各自后缀合法且指向已发布版本。GitHub 部分依赖已登录的 `gh` CLI：只下载几百字节的 `SHA256SUMS`（并核对它自身的 GitHub digest），再用 GitHub 资产 API 返回的 `digest` 核对 4 个负载资产的 SHA-256，以及 `install.sh` 是否与 tag commit 上的源脚本字节一致，无需下载几十 MB 的安装包。`0.2.0-alpha.3` 按决策不在 npm 上，属于已知空档，完整 `audit` 不会把它判为通过。
+   `audit` 不带版本号时取 `apps/cli/package.json` 的版本。它不要求 `latest`/`alpha`/`next` 仍停在该版本（兼容核对历史版本），但要求三个指针各自后缀合法且指向已发布版本，且要求 GitHub Release 已公开（若仍是 draft 会明确报 `still a draft`）。GitHub 部分依赖已登录的 `gh` CLI：只下载几百字节的 `SHA256SUMS`（并核对它自身的 GitHub digest），再用 GitHub 资产 API 返回的 `digest` 核对 4 个负载资产的 SHA-256，以及 `install.sh` 是否与 tag commit 上的源脚本字节一致，无需下载几十 MB 的安装包。`0.2.0-alpha.3` 按决策不在 npm 上，属于已知空档，完整 `audit` 不会把它判为通过。
 
 ### 首次启用 CI 路径前的外部配置
 

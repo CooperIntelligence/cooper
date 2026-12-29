@@ -346,8 +346,15 @@ jobs:
       - name: Create or update draft GitHub Release without touching published releases
         run: |
           set -euo pipefail
-          release_json="$RUNNER_TEMP/release-before.json"
-          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > "$release_json" 2>/dev/null; then
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          node --input-type=module -e '
+          import { readFileSync, writeFileSync } from "node:fs";
+          import { findReleaseByTag } from "./scripts/release-lib.mjs";
+          const found = findReleaseByTag(JSON.parse(readFileSync(process.env.RUNNER_TEMP + "/releases.json", "utf8")), process.env.RELEASE_TAG);
+          if (found) writeFileSync(process.env.RUNNER_TEMP + "/release-found.json", JSON.stringify(found));
+          '
+          release_json="$RUNNER_TEMP/release-found.json"
+          if [ -f "$release_json" ]; then
             if [ "$(node -p "JSON.parse(require('fs').readFileSync('$release_json','utf8')).draft")" = "true" ]; then
               gh release edit "$RELEASE_TAG" --title "Cooper Code $RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
               gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/candidate/assets/"* --clobber
@@ -427,7 +434,14 @@ jobs:
           test -n "$remote_peeled"
           test "$local_peeled" = "$remote_peeled"
 
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json"
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          node --input-type=module -e '
+          import { readFileSync, writeFileSync } from "node:fs";
+          import { findReleaseByTag } from "./scripts/release-lib.mjs";
+          const found = findReleaseByTag(JSON.parse(readFileSync(process.env.RUNNER_TEMP + "/releases.json", "utf8")), process.env.RELEASE_TAG);
+          if (!found) throw new Error("GitHub Release not found for tag " + process.env.RELEASE_TAG);
+          writeFileSync(process.env.RUNNER_TEMP + "/release.json", JSON.stringify(found));
+          '
           if [ "$(node -p "JSON.parse(require('fs').readFileSync('$RUNNER_TEMP/release.json','utf8')).draft")" = "true" ]; then
             id=$(node -p "JSON.parse(require('fs').readFileSync('$RUNNER_TEMP/release.json','utf8')).id")
             node -e 'require("fs").writeFileSync(process.env.RUNNER_TEMP+"/patch.json", JSON.stringify({draft:false, prerelease:true}))'

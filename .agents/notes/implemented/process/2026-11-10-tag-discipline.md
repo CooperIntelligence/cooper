@@ -57,8 +57,8 @@ npm 的 `alpha`、`next`、`latest` 三个指针的含义、上传 tag 映射（
 - **npm 不读 git**。`npm publish` 不校验 commit、tag、工作区干净与否 —— 从脏工作区或未推送 commit 发布任何版本号在机制上可行，只能靠 R6/R7 在发布前强制检查 commit 已在远端分支。
 - **`npm publish <tarball>` 与目录发布的生命周期不同**：对 tarball 文件直接 publish 不会执行包内 `prepack` / `prepublishOnly`（npm 12.2.3 dry-run 实测）。这消除了二次重打包，也意味着不能依赖 `prepublishOnly` 拦 tarball 直发，必须靠 R3 与脚本/CI 边界。
 - **dist-tag 与 git tag 正交**。npm dist-tag 是可变别名，`npm dist-tag add` 移动指针不产生任何 commit；`latest` 只是用户省略 tag 时的默认别名，机制上不表示“稳定版”。OIDC trusted publishing 只在 `npm publish` 时交换发布令牌，不能用来预先 `npm whoami` 或移动 dist-tag（移动 dist-tag 仍需 maintainer 会话或专门的 stage token）。
-- **git tag ≠ GitHub Release**。前者是 commit 引用；后者是挂在 tag 上的对象与资产集合。draft Release 转为公开（`draft=false`）是一个 API 更新，若先把 `draft=false` 再逐个上传资产，就会暴露“公开 Release 缺资产”的窗口。
-- **三态 registry 判定是可恢复重跑的前提**。npm 写入报错可能实际已经落库；只看退出码决定是否重发会误报失败或撞不可变版本。只有明确 E404/404 表示版本不存在，重试前必须重查 `dist.integrity`。
+- **git tag ≠ GitHub Release**。前者是 commit 引用；后者是挂在 tag 上的对象与资产集合。GitHub REST `/releases/tags/{tag}` 查不到 draft（返回 404），草稿与公开 Release 定位统一用 `releases` 列表接口按 `tag_name` 匹配、用数字 ID PATCH。draft Release 转为公开（`draft=false`）是一个 API 更新，若先把 `draft=false` 再逐个上传资产，就会暴露“公开 Release 缺资产”的窗口。
+- **三态 registry 判定与异步落库轮询是可恢复重跑的前提**。npm 写入报错可能实际已经落库；只看退出码决定是否重发会误报失败或撞不可变版本。只有明确 E404/404 表示版本不存在，重试前必须重查 `dist.integrity`。反之 `npm publish` 退出码为 0 也不代表版本立即可见：npm 12.2.3 实测会返回“版本正在处理、可能数分钟后可用”的提示，上传后 audit 最长轮询 10 分钟等版本、`dist.integrity` 和上传指针在 registry 可见后再继续后续公开步骤。
 - **版本排序必须用 SemVer 而不是 git 版本排序**。`git tag --sort=version:refname` 会把 `X.Y.Z-rc.1` 排在 `X.Y.Z` 前面，且字符串段排序可能违背 `rc.10 > rc.2`；Cooper 规则代码只对受支持的 `alpha`/`rc` 语法按数值段比较。
 
 ## Alternatives considered

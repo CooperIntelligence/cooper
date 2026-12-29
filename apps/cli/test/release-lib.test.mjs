@@ -4,6 +4,7 @@ import {
   compareBaseVersions,
   comparePreviewVersions,
   expectedPayloadAssetNames,
+  findReleaseByTag,
   expectedReleaseAssetNames,
   isOfficialRegistry,
   normalizeDistTags,
@@ -306,6 +307,18 @@ describe("release script pure rules", () => {
     expect(() => verifyAuditTags({ gitTag, localCommit: "bbb222", lsRemoteOutput: "" })).toThrow(/missing on origin/);
     expect(() => verifyAuditTags({ gitTag, localCommit: null, lsRemoteOutput: `bbb222\trefs/tags/${gitTag}\n` })).toThrow(/annotated/);
     expect(() => verifyAuditTags({ gitTag, localCommit: "ccc333", lsRemoteOutput: lsRemote })).toThrow(/mismatch/);
+  });
+
+  it("finds draft as well as published releases from the list endpoint by exact tag", () => {
+    const draft = { id: 502797715, tag_name: "v0.2.1-alpha.1", draft: true, prerelease: true };
+    const published = { id: 496385884, tag_name: "v0.2.0-rc.1", draft: false, prerelease: true };
+    const other = { id: 1, tag_name: "v0.2.0-rc.1-extra", draft: true };
+    expect(findReleaseByTag([other, draft, published], "v0.2.1-alpha.1")).toEqual(draft);
+    expect(findReleaseByTag([other, draft, published], "v0.2.0-rc.1")).toEqual(published);
+    expect(findReleaseByTag([other, draft, published], "v0.9.9")).toBeNull();
+    expect(() => findReleaseByTag([draft, { ...draft, id: 999 }], draft.tag_name)).toThrow(/Multiple/);
+    expect(() => findReleaseByTag(null, draft.tag_name)).toThrow(/not an array/);
+    expect(() => findReleaseByTag([draft], "")).toThrow(/non-empty tag/);
   });
 
   it("parses SHA256SUMS text/binary formats and cross-checks Release asset digests without downloading large files", () => {
