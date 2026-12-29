@@ -453,6 +453,20 @@ export function verifyReleaseAssetSet({ assets, sumsText, version, requireDigest
   return expectedPayload;
 }
 
+export function findReleaseByTag(releases, tag) {
+  if (!Array.isArray(releases)) {
+    throw new Error("GitHub releases list response is not an array.");
+  }
+  if (typeof tag !== "string" || !tag) {
+    throw new Error("findReleaseByTag requires a non-empty tag name.");
+  }
+  const matches = releases.filter((release) => release && release.tag_name === tag);
+  if (matches.length > 1) {
+    throw new Error(`Multiple GitHub Releases matched tag ${tag} in the list response.`);
+  }
+  return matches[0] ?? null;
+}
+
 export function verifyGitHubRelease({ release, version, sumsText }) {
   if (!release || typeof release !== "object") {
     throw new Error(`GitHub Release for v${version} is missing.`);
