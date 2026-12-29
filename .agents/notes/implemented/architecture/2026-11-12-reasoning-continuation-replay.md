@@ -160,6 +160,8 @@ export type Continuation = {
 
 #### OpenAI Chat Completions（DeepSeek / Kimi / GLM / Qwen）
 
+- 兼容端点可能用空字符串表示无参调用。等到流结束再把显式空参数归一化为 `{}`，让执行、历史重放和 `messageAnchor` 使用同一份参数。逐片转换会把 `{}` 拼到后续 JSON 前面，缺失整个参数字段则仍视为调用不完整。
+
 - 流式过程中累计 `reasoning_content`，不要只 yield `reasoning` 事件；`reasoning` 事件仍然只用于展示。
 - 如果端点返回 `reasoning_details`（OpenRouter 或兼容实现），保存完整结构化数组，不要只拼文本；流式增量按 index/type 合并，最终以非流式或完整字段为准。
 - 记录端点实际使用的字段名（`reasoning_content` 还是 `reasoning`），回传时使用同一个字段名，避免把 `reasoning_content` 发给只认 `reasoning` 的端点。

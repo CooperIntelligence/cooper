@@ -317,7 +317,7 @@ export class OpenAICompatibleProvider implements Provider {
       stream = await this.create(request, false);
     }
 
-    const pending = new Map<number, ToolCall>();
+    const pending = new Map<number, { id: string; name: string; arguments?: string }>();
     const reasoningDetails: unknown[] = [];
     let content = "";
     let reasoningContent = "";
@@ -390,11 +390,12 @@ export class OpenAICompatibleProvider implements Provider {
 
       for (const toolDelta of delta?.tool_calls ?? []) {
         const index = toolDelta.index ?? 0;
-        const current = pending.get(index) ?? { id: "", name: "", arguments: "" };
+        const current = pending.get(index) ?? { id: "", name: "" };
         if (toolDelta.id) current.id = current.id || toolDelta.id;
         if (toolDelta.function?.name) current.name += toolDelta.function.name;
-        if (toolDelta.function?.arguments) {
-          current.arguments += toolDelta.function.arguments;
+        const fragment = toolDelta.function?.arguments;
+        if (typeof fragment === "string") {
+          current.arguments = (current.arguments ?? "") + fragment;
         }
         pending.set(index, current);
       }
@@ -405,18 +406,20 @@ export class OpenAICompatibleProvider implements Provider {
     if (finishReason === null) {
       throw new Error("OpenAI Chat stream ended without a finish_reason.");
     }
-    const toolCalls = [...pending.entries()]
-      .sort(([a], [b]) => a - b)
-      .map(([, call]) => call);
-    if ((finishReason === "tool_calls") !== (toolCalls.length > 0)) {
+    if ((finishReason === "tool_calls") !== (pending.size > 0)) {
       throw new Error(`OpenAI Chat returned inconsistent tool calls (finish_reason: ${finishReason}).`);
     }
-    if (
-      toolCalls.some((call) => !call.id.trim() || !call.name.trim() || !call.arguments.trim()) ||
-      new Set(toolCalls.map((call) => call.id)).size !== toolCalls.length
-    ) {
-      throw new Error("OpenAI Chat returned an incomplete or duplicate tool call.");
-    }
+    const ids = new Set<string>();
+    const toolCalls = [...pending.entries()]
+      .sort(([a], [b]) => a - b)
+      .map(([, { id, name, arguments: args }]): ToolCall => {
+        if (!id.trim() || !name.trim() || args === undefined || ids.has(id)) {
+          throw new Error("OpenAI Chat returned an incomplete or duplicate tool call.");
+        }
+        ids.add(id);
+        // An empty first fragment can still be followed by a complete JSON object.
+        return { id, name, arguments: args.trim() ? args : "{}" };
+      });
 
     const payload: OpenAIReasoningPayload = {
       ...(reasoningField !== undefined ? { field: reasoningField } : {}),
