@@ -34,7 +34,7 @@ EOF
 }
 
 version=""
-install_root="${HOME}/.local/share/cooper"
+install_root=""
 from_dir=""
 skip_path=0
 
@@ -73,6 +73,11 @@ if [ -z "$version" ] && [ -z "$from_dir" ]; then
   fail "online install requires --version <version> (preview releases are not resolved via GitHub releases/latest)"
 fi
 
+if [ -z "${HOME:-}" ] && [ -z "$install_root" ]; then
+  fail "HOME environment variable is not set; pass --install-root <dir>"
+fi
+[ -n "$install_root" ] || install_root="$HOME/.local/share/cooper"
+
 [ "$(uname -s)" = "Linux" ] || fail "this installer supports Linux only"
 case "$(uname -m)" in
   x86_64) arch=x64 ;;
@@ -86,6 +91,18 @@ case "$install_root" in
   /*) ;;
   *) fail "--install-root must be an absolute path" ;;
 esac
+
+if [ "$skip_path" -eq 0 ]; then
+  [ -n "${HOME:-}" ] || fail "HOME environment variable is not set (pass --skip-path to skip PATH symlink management)"
+  link_dir="$HOME/.local/bin"
+  link="$link_dir/cooper"
+  if [ -e "$link_dir" ] && [ ! -d "$link_dir" ]; then
+    fail "$link_dir exists and is not a directory; remove it or pass --skip-path"
+  fi
+  if [ -e "$link" ] && [ ! -L "$link" ]; then
+    fail "$link exists and is not a symlink; remove it or pass --skip-path"
+  fi
+fi
 
 stage=""
 cleanup() {
