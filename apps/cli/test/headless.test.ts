@@ -14,6 +14,7 @@ import {
   type AssistantMessage,
   type ChatRequest,
   type LoadedInstructions,
+  type LoadedSession,
   type Provider,
   type ProviderEvent,
 } from "@cooper/core";
@@ -802,6 +803,96 @@ describe("runHeadless", () => {
       .split("\n")
       .map((line) => JSON.parse(line) as { type: string; status?: string });
     expect(ledger.at(-1)).toMatchObject({ type: "run.finished", status: "failed" });
+  });
+
+  it("emits run.finished on stdout when skill resolution fails before the run starts", async () => {
+    for (const format of ["json", "stream-json"] as const) {
+      const root = await makeWorkspace();
+      const out = collector();
+      const provider = new CapturingProvider();
+      const metricsPath = path.join(root, `skill-${format}.jsonl`);
+      const code = await runHeadless({
+        config, root, mode: "plan", prompt: "/skill", provider,
+        instructions: noInstructions, showReasoning: false, out, err: collector(),
+        outputFormat: format, metricsOut: metricsPath,
+      });
+      expect(code).toBe(1);
+      expect(provider.requests).toHaveLength(0);
+      const lines = out.text.trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(lines.at(-1)).toMatchObject({ type: "run.finished", status: "failed", exitCode: 1, reason: "skill-error", answer: "" });
+      expect(lines.length).toBe(format === "json" ? 1 : 2);
+      const ledger = (await readFile(metricsPath, "utf8")).trim().split("\n").map((line) => JSON.parse(line) as { type: string });
+      expect(ledger.map((row) => row.type)).toEqual(["run.started", "run.finished"]);
+    }
+  });
+
+  it("emits run.finished on stdout when permission rules are invalid before the run starts", async () => {
+    for (const format of ["json", "stream-json"] as const) {
+      const root = await makeWorkspace();
+      const out = collector();
+      const provider = new CapturingProvider();
+      const badConfig = {
+        ...config,
+        permissions: [{ action: "invalid-kind", effect: "allow", resource: "*" } as unknown as Config["permissions"][number]],
+      };
+      const code = await runHeadless({
+        config: badConfig, root, mode: "plan", prompt: "hi", provider,
+        instructions: noInstructions, showReasoning: false, out, err: collector(), outputFormat: format,
+      });
+      expect(code).toBe(1);
+      expect(provider.requests).toHaveLength(0);
+      const lines = out.text.trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(lines.at(-1)).toMatchObject({ type: "run.finished", status: "failed", exitCode: 1, reason: "permission-rules", answer: "" });
+      expect(lines.length).toBe(format === "json" ? 1 : 2);
+    }
+  });
+
+  it("emits run.finished on stdout when resume budget validation rejects before the run starts", async () => {
+    for (const format of ["json", "stream-json"] as const) {
+      const root = await makeWorkspace();
+      const out = collector();
+      const provider = new CapturingProvider();
+      const budgetConfig = {
+        ...config,
+        context: { window: 1000 },
+        modelSelection: { inputLimit: 1000 } as Config["modelSelection"],
+      };
+      const resumed = {
+        header: { id: "test-resume-session" },
+        repaired: 0,
+        modelSelection: { inputLimit: 2000 },
+        messages: [{ role: "user", content: "word ".repeat(5000) }],
+      } as unknown as LoadedSession;
+      const code = await runHeadless({
+        config: budgetConfig, root, mode: "plan", prompt: "continue", provider,
+        instructions: noInstructions, showReasoning: false, out, err: collector(), outputFormat: format, resumed,
+      });
+      expect(code).toBe(1);
+      expect(provider.requests).toHaveLength(0);
+      const lines = out.text.trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(lines.at(-1)).toMatchObject({ type: "run.finished", status: "failed", exitCode: 1, reason: "resume-budget", answer: "" });
+      expect(lines.length).toBe(format === "json" ? 1 : 2);
+    }
+  });
+
+  it("emits run.finished on stdout when --metrics-out cannot be opened", async () => {
+    for (const format of ["json", "stream-json"] as const) {
+      const root = await makeWorkspace();
+      const blocker = path.join(root, "not-a-directory");
+      await writeFile(blocker, "file");
+      const out = collector();
+      const provider = new CapturingProvider();
+      const code = await runHeadless({
+        config, root, mode: "plan", prompt: "hi", provider,
+        instructions: noInstructions, showReasoning: false, out, err: collector(),
+        outputFormat: format, metricsOut: path.join(blocker, "ledger.jsonl"),
+      });
+      expect(code).toBe(1);
+      expect(provider.requests).toHaveLength(0);
+      const lines = out.text.trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatchObject({ type: "run.finished", status: "failed", exitCode: 1, reason: "metrics-out", answer: "" });
+    }
   });
 
   it("writes a machine-readable result and an append-only JSONL ledger", async () => {

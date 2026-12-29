@@ -82,7 +82,7 @@ export type ProviderCost = {
 
 - **session 不变**：不新增 session 记录类型、不改 `run-end`、不动 checkpoint。旧 session 原样加载；旧版本的 Cooper 根本不看 `metrics/`，也不会因此把新 session 标成 damaged。
 - **隐私**：账本不含提示词、回答、工具输入输出、文件内容、密钥、审批 grant；审批只留结果计数。`workspace` 绝对路径已经存在于账本，沿用原有边界。
-- **默认 sink 失败**：只报告一次并停用该 sink，不把已经成功的 run 改成 failed，也不静默吞掉。`--metrics-out` 打开失败仍以退出码 1 结束。
+- **默认 sink 失败**：只报告一次并停用该 sink，不把已经成功的 run 改成 failed，也不静默吞掉。`--metrics-out` 打开失败仍以退出码 1 结束，同时在 `json` / `stream-json` 的 stdout 输出 `run.finished`（文件本身无法写入）；其他启动阶段校验失败（Skill 解析、权限规则、恢复预算）先完成账本初始化并写出 `run.started` 与 `run.finished`（`status: "failed"`，`answer: ""`），不发模型请求。
 - **部分写入**：进程被强杀时账本可能停在最后一条已写记录，没有 `run.finished`；消费方必须把缺失终态当成不完整 run，不能当成成功。
 - **`--no-session`**：没有默认落点，保持现状。
 - **v1 session**：不创建账本；不迁移。

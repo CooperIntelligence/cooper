@@ -114,12 +114,115 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
   // and the process cleans them up when the run ends.
   const jobs = new JobService();
   const jobOwner = randomUUID();
+  const durable = session != null && isDurableSessionVersion(session.header.version);
+  const outputFormat = options.outputFormat ?? "text";
+  const runId = randomUUID();
+  const metrics = new RunMetricsCollector({
+    runId,
+    sessionId: session?.id ?? null,
+    model: config.model,
+    protocol: config.protocol,
+    mode,
+    cooperVersion: options.cooperVersion ?? null,
+    workspace: root,
+    contextWindow: config.context.window,
+    resumed: resumed !== null && resumed !== undefined,
+  });
+  const explicitPath =
+    options.metricsOut !== null && options.metricsOut !== undefined
+      ? path.resolve(root, options.metricsOut)
+      : null;
+  // The per-session ledger joins only durable (v2) sessions; --no-session
+  // and legacy sessions have nowhere to attach one.
+  const defaultPath =
+    durable && session !== null && session !== undefined
+      ? sessionMetricsFile(session.file)
+      : null;
+  let ledger: MetricsLedger | null = null;
+  let sessionLedger: MetricsLedger | null = null;
+  const dropSessionLedger = (error: unknown): void => {
+    if (sessionLedger === null) return;
+    err.write(`session metrics not saved: ${error instanceof Error ? error.message : String(error)}\n`);
+    try { sessionLedger.close(); } catch { /* The ledger is already unusable. */ }
+    sessionLedger = null;
+  };
+  const emit = (record: RunMetricsRecord): void => {
+    if (sessionLedger !== null) {
+      try {
+        sessionLedger.write(record);
+      } catch (error) {
+        dropSessionLedger(error);
+      }
+    }
+    if (ledger !== null) {
+      try {
+        ledger.write(record);
+      } catch (error) {
+        err.write(`metrics not saved: ${error instanceof Error ? error.message : String(error)}\n`);
+        try { ledger.close(); } catch { /* The ledger is already unusable. */ }
+        ledger = null;
+      }
+    }
+    if (outputFormat === "stream-json") out.write(`${JSON.stringify(record)}\n`);
+  };
+  const finalizeRun = (outcome: RunMetricsStatus, outcomeReason: string | null, exitCode: number, answer: string): number => {
+    const summary = metrics.finish(outcome, outcomeReason, exitCode);
+    if (sessionLedger !== null) {
+      try {
+        sessionLedger.write(summary);
+      } catch (error) {
+        dropSessionLedger(error);
+      }
+    }
+    if (ledger !== null) {
+      try {
+        ledger.write(summary);
+      } catch (error) {
+        err.write(`metrics not saved: ${error instanceof Error ? error.message : String(error)}\n`);
+      }
+    }
+    try {
+      if (outputFormat === "json" || outputFormat === "stream-json") {
+        out.write(`${JSON.stringify({ ...summary, answer })}\n`);
+      }
+    } finally {
+      try { ledger?.close(); } catch { /* Best effort after a failed write. */ }
+      try { sessionLedger?.close(); } catch { /* Best effort after a failed write. */ }
+    }
+    return exitCode;
+  };
+  const finishEarly = async (reason: string): Promise<number> => {
+    await jobs.shutdown(jobOwner);
+    return finalizeRun("failed", reason, 1, "");
+  };
+
+  if (explicitPath !== null) {
+    try {
+      ledger = new MetricsLedger(explicitPath);
+    } catch (error) {
+      err.write(`metrics not saved: ${error instanceof Error ? error.message : String(error)}\n`);
+      return await finishEarly("metrics-out");
+    }
+  }
+  // Pointing --metrics-out at the default sink must not open the same file
+  // twice (the explicit truncate would eat the append handle); one sink,
+  // explicit semantics win.
+  if (defaultPath !== null && defaultPath !== explicitPath) {
+    try {
+      sessionLedger = new MetricsLedger(defaultPath, { append: true });
+    } catch (error) {
+      err.write(`session metrics not saved: ${error instanceof Error ? error.message : String(error)}\n`);
+      sessionLedger = null;
+    }
+  }
+  emit(metrics.started);
+
   let resolved: Awaited<ReturnType<typeof resolveSkillPrompt>>;
   try {
     resolved = await resolveSkillPrompt(prompt, skills);
   } catch (error) {
     err.write("skill: " + visiblePreviewText(error instanceof Error ? error.message : String(error)) + "\n");
-    return 1;
+    return await finishEarly("skill-error");
   }
   for (const warning of skills?.warnings ?? []) {
     err.write("skill: " + visiblePreviewText(warning) + "\n");
@@ -189,7 +292,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
     }
   } catch (error) {
     err.write(`permission rules: ${error instanceof Error ? error.message : String(error)}\n`);
-    return 1;
+    return await finishEarly("permission-rules");
   }
 
   let sessionWarned = false;
@@ -242,89 +345,15 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
     const budget = modelBudget(config, messages, tools, provider);
     if (budget.estimated > budget.limit) {
       err.write(`${visiblePreviewText(transitionMessage(config, budget))} Choose a larger tier or resume in the TUI to approve compaction.\n`);
-      return 1;
+      return await finishEarly("resume-budget");
     }
   }
-  const durable = session != null && isDurableSessionVersion(session.header.version);
   if (session) {
     const persist = durable ? persistRunRecord : warnSession;
     if (config.modelSelection) persist(session.appendModelSelection(config.modelSelection));
     persist(session.appendMessage(modeMessage));
     if (!durable) for (const message of userMessages) warnSession(session.appendMessage(message));
   }
-
-  const outputFormat = options.outputFormat ?? "text";
-  const runId = randomUUID();
-  const metrics = new RunMetricsCollector({
-    runId,
-    sessionId: session?.id ?? null,
-    model: config.model,
-    protocol: config.protocol,
-    mode,
-    cooperVersion: options.cooperVersion ?? null,
-    workspace: root,
-    contextWindow: config.context.window,
-    resumed: resumed !== null && resumed !== undefined,
-  });
-  const explicitPath =
-    options.metricsOut !== null && options.metricsOut !== undefined
-      ? path.resolve(root, options.metricsOut)
-      : null;
-  // The per-session ledger joins only durable (v2) sessions; --no-session
-  // and legacy sessions have nowhere to attach one.
-  const defaultPath =
-    durable && session !== null && session !== undefined
-      ? sessionMetricsFile(session.file)
-      : null;
-  let ledger: MetricsLedger | null = null;
-  if (explicitPath !== null) {
-    try {
-      ledger = new MetricsLedger(explicitPath);
-    } catch (error) {
-      err.write(`metrics not saved: ${error instanceof Error ? error.message : String(error)}\n`);
-      return 1;
-    }
-  }
-  let sessionLedger: MetricsLedger | null = null;
-  // Pointing --metrics-out at the default sink must not open the same file
-  // twice (the explicit truncate would eat the append handle); one sink,
-  // explicit semantics win.
-  if (defaultPath !== null && defaultPath !== explicitPath) {
-    try {
-      sessionLedger = new MetricsLedger(defaultPath, { append: true });
-    } catch (error) {
-      err.write(`session metrics not saved: ${error instanceof Error ? error.message : String(error)}\n`);
-      sessionLedger = null;
-    }
-  }
-  // A broken default sink reports once, then disables itself: it must never
-  // change the run's outcome. --metrics-out keeps its own contract.
-  const dropSessionLedger = (error: unknown): void => {
-    if (sessionLedger === null) return;
-    err.write(`session metrics not saved: ${error instanceof Error ? error.message : String(error)}\n`);
-    try { sessionLedger.close(); } catch { /* The ledger is already unusable. */ }
-    sessionLedger = null;
-  };
-  const emit = (record: RunMetricsRecord): void => {
-    if (sessionLedger !== null) {
-      try {
-        sessionLedger.write(record);
-      } catch (error) {
-        dropSessionLedger(error);
-      }
-    }
-    if (ledger !== null) {
-      try {
-        ledger.write(record);
-      } catch (error) {
-        err.write(`metrics not saved: ${error instanceof Error ? error.message : String(error)}\n`);
-        try { ledger.close(); } catch { /* The ledger is already unusable. */ }
-        ledger = null;
-      }
-    }
-    if (outputFormat === "stream-json") out.write(`${JSON.stringify(record)}\n`);
-  };
-  emit(metrics.started);
 
   let atLineStart = true;
   let wroteText = false;
@@ -546,29 +575,6 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
   }
   if (wroteText && !atLineStart && outputFormat === "text") out.write("\n");
 
-  const summary = metrics.finish(outcome, outcomeReason, exitCode);
   const answer = lastAnswer.length > 0 ? lastAnswer : answerParts.join("");
-  if (sessionLedger !== null) {
-    try {
-      sessionLedger.write(summary);
-    } catch (error) {
-      dropSessionLedger(error);
-    }
-  }
-  if (ledger !== null) {
-    try {
-      ledger.write(summary);
-    } catch (error) {
-      err.write(`metrics not saved: ${error instanceof Error ? error.message : String(error)}\n`);
-    }
-  }
-  try {
-    if (outputFormat === "json" || outputFormat === "stream-json") {
-      out.write(`${JSON.stringify({ ...summary, answer })}\n`);
-    }
-  } finally {
-    try { ledger?.close(); } catch { /* Best effort after a failed write. */ }
-    try { sessionLedger?.close(); } catch { /* Best effort after a failed write. */ }
-  }
-  return exitCode;
+  return finalizeRun(outcome, outcomeReason, exitCode, answer);
 }

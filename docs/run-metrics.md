@@ -33,6 +33,8 @@ cooper -p "fix the failing test" --output-format stream-json
 | `json` | 一条 `run.finished` JSON | 额外带 `answer` 字段；完整账本仍写 `--metrics-out` |
 | `stream-json` | 每行一条账本记录 | 最后一条是带 `answer` 的 `run.finished` |
 
+启动阶段校验失败（Skill 解析失败 `reason="skill-error"`、权限规则非法 `reason="permission-rules"`、恢复预算超限 `reason="resume-budget"`、显式 `--metrics-out` 打开失败 `reason="metrics-out"`）同样以退出码 `1` 结束，并在 stdout 输出带 `answer: ""` 的 `run.finished`（`status: "failed"`），不发模型请求。前三种失败已完成账本初始化，因此 `stream-json` 和 `--metrics-out` 账本都含完整的 `run.started` 与 `run.finished`；`--metrics-out` 打开失败时该文件无法写入，`stream-json` 的 stdout 只含这一条 `run.finished`。默认 `text` 模式启动失败时 stdout 仍为空。
+
 `--metrics-out` 写的是 JSONL：每条记录一行，`run.finished` 是最后一条。stdout 和文件都不包含提示词、工具输入、文件内容或模型推理正文。
 
 ## 记录序列
@@ -206,9 +208,9 @@ toolBreakdown, requestDetails, toolDetails, compactionDetails
 
 ## 失败与崩溃
 
-- 正常完成、provider 失败、工具失败、SIGINT 和轮次上限都会写 `run.finished`。
+- 正常完成、provider 失败、工具失败、SIGINT、轮次上限，以及启动阶段校验失败（Skill 解析、权限规则、恢复预算、`--metrics-out` 打开失败）都会向 `json` / `stream-json` 的 stdout 写 `run.finished`。
 - 进程被强杀或崩溃时，账本可能停在最后一条已写记录，没有 `run.finished`；消费者必须把缺失终态当成不完整 run，而不是成功。
-- `--metrics-out` 打开失败会让本次运行以退出码 `1` 结束，不会静默地只跑任务不记账。
+- `--metrics-out` 打开失败会让本次运行以退出码 `1` 结束，不会静默地只跑任务不记账；因为目标文件无法写入，它只向 stdout（`json` / `stream-json`）输出终态，不伪造 `--metrics-out` 文件。
 
 ## 版本与兼容
 
