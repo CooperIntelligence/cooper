@@ -17,7 +17,7 @@ import {
 import { parseCommand } from "@cooper/host/commands";
 import { DESKTOP_COMMANDS, type DesktopCommandName } from "./commands.js";
 import type { Draft, DraftStore } from "./drafts.js";
-import type { ActiveTool, ApprovalEvent, ContextNoteDisplay, DesktopCommandResult, DesktopDraft, DesktopEvent, DesktopMode, DesktopState, DesktopSubmission, RunDisplay, ToolDisplay } from "./ipc.js";
+import type { ActiveTool, ApprovalDiffLine, ApprovalEvent, ContextNoteDisplay, DesktopCommandResult, DesktopDraft, DesktopEvent, DesktopMode, DesktopState, DesktopSubmission, RunDisplay, ToolDisplay } from "./ipc.js";
 
 type Workspace = {
   root: string;
@@ -89,17 +89,36 @@ function projectRun(session: LoadedSession | undefined): RunDisplay | undefined 
     continuable: status !== "completed" };
 }
 
-function describeApproval({ preview, summary, reviewReason }: ApprovalRequest): { title: string; preview: string } {
+type ApprovalPresentation = Pick<ApprovalEvent, "title" | "preview" | "previewKind" | "diffLines" | "commandPreview">;
+
+function describeApproval({ preview, summary, reviewReason }: ApprovalRequest): ApprovalPresentation {
   if (preview?.kind === "diff") {
     const diff = diffText(preview.before, preview.after, { preserveLineEndings: true });
-    const lines = diff.hunks.flatMap((hunk) => [
-      `@@ -${hunk.oldStart},${hunk.oldCount} +${hunk.newStart},${hunk.newCount} @@`,
-      ...hunk.lines.map((line) =>
-        (line.kind === "add" ? "+" : line.kind === "remove" ? "-" : " ") +
-        line.text.replace(/\r\n$/, "␍").replace(/\n$/, ""),
-      ),
-    ]);
-    return { title: preview.path, preview: lines.join("\n") || (preview.createsFile ? "Create an empty file." : "No changes.") };
+    const diffLines: ApprovalDiffLine[] = [];
+    const lines = diff.hunks.flatMap((hunk) => {
+      const header = `@@ -${hunk.oldStart},${hunk.oldCount} +${hunk.newStart},${hunk.newCount} @@`;
+      diffLines.push({ kind: "hunk", text: header });
+      return [
+        header,
+        ...hunk.lines.map((line) => {
+          const clean = line.text.replace(/\r?\n$/, "");
+          diffLines.push({
+            kind: line.kind,
+            text: clean,
+            ...(line.oldLine !== null ? { oldLine: line.oldLine } : {}),
+            ...(line.newLine !== null ? { newLine: line.newLine } : {}),
+          });
+          const legacy = line.text.replace(/\r\n$/, "␍").replace(/\n$/, "");
+          return (line.kind === "add" ? "+" : line.kind === "remove" ? "-" : " ") + legacy;
+        }),
+      ];
+    });
+    return {
+      title: preview.path,
+      preview: lines.join("\n") || (preview.createsFile ? "Create an empty file." : "No changes."),
+      previewKind: "diff",
+      diffLines,
+    };
   }
   if (preview?.kind === "command") {
     return {
@@ -108,12 +127,23 @@ function describeApproval({ preview, summary, reviewReason }: ApprovalRequest): 
         ...(preview.note ? [`Note: ${preview.note}`] : []),
         ...(reviewReason ? [`Review: ${reviewReason}`] : []),
         `${preview.shell} · ${preview.cwd}${preview.outbound ? " · outbound network enabled" : ""}`, preview.command].join("\n\n"),
+      previewKind: "command",
+      commandPreview: {
+        shell: preview.shell,
+        cwd: preview.cwd,
+        outbound: preview.outbound === true,
+        command: preview.command,
+        purpose: preview.description,
+        ...(preview.note ? { note: preview.note } : {}),
+        ...(reviewReason ? { review: reviewReason } : {}),
+      },
     };
   }
-  if (preview?.kind === "text") return { title: preview.title, preview: preview.text };
+  if (preview?.kind === "text") return { title: preview.title, preview: preview.text, previewKind: "text" };
   return {
     title: "Approve tool",
     preview: preview?.kind === "unavailable" ? `${summary}\n\n${preview.reason}` : summary,
+    previewKind: "text",
   };
 }
 

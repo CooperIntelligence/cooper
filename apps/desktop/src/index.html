@@ -69,15 +69,22 @@
           <button id="continue-turn" type="button" hidden>Continue</button>
         </div>
         <section id="approval" class="approval" aria-labelledby="approval-title" tabindex="-1" hidden>
-          <h2 id="approval-title"></h2>
+          <div class="approval-head">
+            <h2 id="approval-title"></h2>
+            <div id="approval-badges" class="approval-badges"></div>
+          </div>
           <p id="approval-changed" class="approval-changed" role="status" hidden></p>
-          <pre id="approval-preview" tabindex="0"></pre>
-          <p id="session-grant-note" class="setup-note" hidden></p>
-          <div id="approval-actions" class="actions">
-            <button id="stop-approval" type="button">Stop</button>
-            <button id="deny" type="button">Deny</button>
-            <button id="allow-session" type="button">Allow for session</button>
-            <button id="allow" class="primary" type="button">Approve</button>
+          <div id="approval-preview" class="approval-preview" tabindex="0" role="region" aria-label="Change preview"></div>
+          <div id="approval-actions" class="actions approval-actions">
+            <div class="approval-actions-left">
+              <button id="stop-approval" type="button" title="Stop the entire agent run">Stop run</button>
+              <span class="approval-hint">Enter to approve · Esc to deny</span>
+            </div>
+            <div class="approval-buttons">
+              <button id="deny" type="button">Deny</button>
+              <button id="allow-session" type="button" title="Allow this action and identical calls for the rest of this conversation (memory only)">Allow for session</button>
+              <button id="allow" class="primary" type="button">Approve</button>
+            </div>
           </div>
           <div id="session-confirm" class="session-confirm" hidden>
             <p>Allow this action and identical calls for the rest of this conversation. Grants stay in memory only, are not written to disk, and are cleared when you switch or start a conversation.</p>
