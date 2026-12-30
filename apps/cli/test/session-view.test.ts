@@ -22,11 +22,10 @@ function session(
     file: "/workspace/s.jsonl",
     messages,
     toolUi,
-    repaired: 0,
+    synthesizedIndices: new Set(),
+    integrity: { skippedRecords: 0, synthesizedResults: 0, droppedToolResults: 0 },
     submissions: new Map(),
     runs: [],
-    damaged: false,
-    needsReview: false,
     recoveryNeeded: false,
   };
 }

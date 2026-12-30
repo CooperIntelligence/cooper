@@ -8,9 +8,9 @@ Status: implemented
 
 ## Decision
 
-`apps/cli/src/session-run.ts` 的就绪检查区分「证据仍需核对」与「终态不是 `completed`」。最后提交对应的运行只要有一个已观察到的终态且不在存储阶段失败，就允许 CLI 继续：`completed`，或 `source: observed`、`phase` 已记录且不是 `storage` 的 `stopped`、`limit-reached`、`failed`。同时仍要求会话未损坏、`needsReview` 为假，且最后一次运行不是待确认的恢复核对。
+TUI 和 headless 恢复会话后都允许直接继续对话，而不是把非 `completed` 终态当作回到另一宿主的理由。原本允许直接继续的已观察终态是 `completed`，或 `source: observed`、`phase` 已记录且不是 `storage` 的 `stopped`、`limit-reached`、`failed`——这些终态由进程实际观察并写入，正常退出路径已经让工具调用与结果成对（[Close an Unfinished Tool-Call Group](2026-12-22-close-interrupted-tool-group.md)）。
 
-这些终态由当前进程实际观察并写入；正常退出路径已经让工具调用与结果成对（[Close an Unfinished Tool-Call Group](2026-12-22-close-interrupted-tool-group.md)）。缺失终态、由 `recover()` 推断的 `interrupted`、存储阶段失败、损坏的日志和有待核对副作用的工具结果不在这条就绪判断里直接放行；它们由 CLI 自己的恢复流程收尾和核对（[CLI Owns Interrupted-Session Recovery](2026-12-23-cli-owns-interrupted-session-recovery.md)）。
+当时附带的「`damaged` 为假、`needsReview` 为假、非待确认核对」条件，以及把其余情况交给只读核对或拒绝的逻辑，已被 [Prefix-Truncated Session Recovery and Synthetic Tool Closure](../simplification/2026-12-28-prefix-truncate-and-synthetic-tool-results.md) 取代：CLI 在持锁准备写入前用 `prepareCliSession()`（内部走 `writer.recover()`）统一收尾缺失终态和未配对工具结果，随后正常继续；权限审批按当前模式照常执行。
 
 ## Alternatives considered
 
@@ -18,10 +18,10 @@ Status: implemented
 
 **把 CLI 新会话改回 v1。** v1 不写运行日志，也不能携带工具结果图片；这会把整个图片输入退回原状，并丢掉 v2 的崩溃恢复证据。
 
-**去掉就绪检查，所有会话都直接追加。** 崩溃后缺少终态或工具结果未知的会话需要先做只读核对；直接继续会把缺失的结果当事实发给模型，或在不完整历史后继续写入。
+**把结果未知的会话直接静默当正常历史追加，不做任何补齐与说明。** 这是真正要防的坏形态；新策略并非放任，而是由 `writer.recover()` 先补齐带「结果未知」警告的合成工具结果并写入闭合终态再追加（见新 owner Note），而不是靠拒绝继续来防。
 
 ## Consequences
 
-被用户停止、达到轮次上限或提供方报错的 TUI/headless 会话可以在当前进程内继续，也能在持有会话锁时用 `--resume` 或 `/resume` 重新打开；不必绕道 Desktop。存储失败、崩溃中断与有待核对工具结果的会话由 CLI 自己写入恢复检查点并完成只读核对与确认；审查边界没有被取消，只是由 CLI 自己执行（见 [CLI Owns Interrupted-Session Recovery](2026-12-23-cli-owns-interrupted-session-recovery.md)）。
+被用户停止、达到轮次上限或提供方报错的 TUI/headless 会话可以在当前进程内继续，也能在持有会话锁时用 `--resume` 或 `/resume` 重新打开；不必绕道 Desktop。崩溃中断或存储失败后留下的未闭合运行与未配对工具结果在持锁写入前统一由 `writer.recover()` 收尾（见 [CLI Owns Interrupted-Session Recovery](2026-12-23-cli-owns-interrupted-session-recovery.md) 保留的本地恢复所有权与 [新 owner Note](../simplification/2026-12-28-prefix-truncate-and-synthetic-tool-results.md)），不再有单独的只读核对阶段。
 
-验证：[session-stop 测试](../../../../apps/cli/test/session-stop.test.tsx) 覆盖 TUI 中 Esc 后继续对话、重开就绪检查、`limit-reached`/`failed` 的已观察终态，以及有待核对证据的停止回合进入 CLI 只读核对流程。
+验证：[session-stop 测试](../../../../apps/cli/test/session-stop.test.tsx) 覆盖 TUI 中 Esc 后继续对话以及已观察终态在恢复准备中不被改写。

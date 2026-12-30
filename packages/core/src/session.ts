@@ -24,12 +24,15 @@ export { cooperHome } from "./home.js";
  * Every line is one record. A `checkpoint` record is written whenever context
  * compaction rewrites the transcript, so a resumed session starts from the
  * exact message list that was sent to the model instead of paying for the
- * same summary again. Corrupt or partial trailing lines are ignored on load,
- * and an incomplete tool-call group is dropped: the chat protocol requires
- * every tool call to have its results, so replaying a half-finished group
- * would make every later request fail.
+ * same summary again. `loadSession` is pure and read-only: it keeps complete
+ * assistant tool calls and synthesizes error results for missing tool results,
+ * and stops its readable prefix at the first line that fails to parse as JSON
+ * (a final unterminated line is kept when it parses and admits cleanly).
+ * Physical truncation and recovery checkpoints are written only by
+ * `SessionWriter.recover()` when the host owns the session for writing.
  *
- * Reasoning display text is never stored here (see AGENTS.md rule 15).
+ * Display reasoning for a completed turn is stored on assistant messages as
+ * `displayReasoning` for transcript replay and is never sent on the wire.
  * Protocol continuation payloads (`reasoning_content`, signed thinking blocks,
  * encrypted items) are stored so a resumed session can replay them. "Always
  * allow this tool" is deliberately not stored either: permissions are per
@@ -113,21 +116,73 @@ export type SessionSummary = {
   preview: string;
 };
 
+export type SessionIntegrity = {
+  /**
+   * Bytes excluded from the readable prefix because a line failed JSON.parse
+   * (a torn final fragment or an unparseable newline-terminated record).
+   * Before appending, `SessionWriter.recover()` backs up the original file and
+   * truncates to `startByte`. Absent when the physical log prefix is intact.
+   */
+  cutTail?: {
+    kind: "torn-tail" | "corrupt-line";
+    lineNumber: number;
+    startByte: number;
+    fileBytes: number;
+  };
+  /** Complete JSON records skipped because they failed schema/admission checks. */
+  skippedRecords: number;
+  /** Missing tool results synthesized in memory to keep assistant calls paired. */
+  synthesizedResults: number;
+  /** Orphan or unmatched tool results omitted to keep groups protocol-valid. */
+  droppedToolResults: number;
+};
+
 export type LoadedSession = {
   header: SessionHeader;
   file: string;
   messages: Message[];
   /** UI metadata keyed by the index in `messages`. */
   toolUi: Map<number, SessionToolUi>;
+  /** Indices into `messages` of placeholder tool results synthesized by this load. */
+  synthesizedIndices: ReadonlySet<number>;
   modelSelection?: ModelSelection;
-  /** Number of malformed rows and dropped messages repaired during load. */
-  repaired: number;
+  integrity: SessionIntegrity;
   submissions: Map<string, Submission>;
   runs: SessionRun[];
-  damaged: boolean;
-  needsReview: boolean;
+  /** Effective in-memory messages differ from stored entries (synthesized or omitted rows). */
   recoveryNeeded: boolean;
 };
+
+export function sessionBackupFile(file: string): string {
+  return `${file}.bak`;
+}
+
+/** Non-blocking summary of what recovery changed in the loaded view. */
+export function formatSessionRecoveryNotice(session: LoadedSession, backupFile?: string): string | undefined {
+  const { integrity } = session;
+  const parts: string[] = [];
+  if (integrity.cutTail) {
+    parts.push(integrity.cutTail.kind === "torn-tail"
+      ? `ignored an unfinished trailing line (line ${integrity.cutTail.lineNumber})`
+      : `stopped reading at damaged log line ${integrity.cutTail.lineNumber}; later records are not loaded`);
+  }
+  if (integrity.synthesizedResults > 0) {
+    parts.push(`filled ${integrity.synthesizedResults} unanswered tool call(s) with outcome-unverified error results`);
+  }
+  if (integrity.droppedToolResults > 0) {
+    parts.push(`omitted ${integrity.droppedToolResults} unmatched tool result record(s)`);
+  }
+  if (integrity.skippedRecords > 0) {
+    parts.push(`skipped ${integrity.skippedRecords} unrecognized or invalid record(s)`);
+  }
+  const openRuns = session.runs.filter(({ end }) => !end).length;
+  if (openRuns > 0) {
+    parts.push(`closed ${openRuns} unfinished run(s) as interrupted`);
+  }
+  if (parts.length === 0) return undefined;
+  const backup = backupFile ? ` Original log backed up to ${backupFile}.` : "";
+  return `Session recovery: ${parts.join("; ")}.${backup}`;
+}
 
 export type CreateSessionOptions = {
   cwd: string;
@@ -410,18 +465,20 @@ type TranscriptEntry = {
 };
 
 /**
- * Drops orphaned tool results and any tool-call group whose results are
- * incomplete. Called on load because a process can die between recording the
- * assistant message and its tool results.
+ * Keeps every complete assistant tool call and fills its missing results with
+ * `recover` so model context stays protocol-valid without erasing a turn the
+ * user already saw. Only orphan tool results with no matching call are omitted.
  */
-function repairEntries(entries: TranscriptEntry[], recover?: (
-  call: ToolCall, assistant: Extract<MessageMeta, { kind: "assistant" }>,
+function repairEntries(entries: TranscriptEntry[], recover: (
+  call: ToolCall, assistant: Extract<MessageMeta, { kind: "assistant" }> | undefined,
 ) => TranscriptEntry): {
   entries: TranscriptEntry[];
-  dropped: number;
+  droppedToolResults: number;
+  unrecoverableDropped: number;
 } {
   const out: TranscriptEntry[] = [];
-  let dropped = 0;
+  let droppedToolResults = 0;
+  let unrecoverableDropped = 0;
   let index = 0;
 
   while (index < entries.length) {
@@ -430,7 +487,8 @@ function repairEntries(entries: TranscriptEntry[], recover?: (
     const { message } = entry;
 
     if (message.role === "assistant" && (message.toolCalls?.length ?? 0) > 0) {
-      const expected = new Set(message.toolCalls?.map((call) => call.id) ?? []);
+      const calls = message.toolCalls ?? [];
+      const expected = new Set(calls.map((call) => call.id));
       const results: TranscriptEntry[] = [];
       let next = index + 1;
 
@@ -448,18 +506,18 @@ function repairEntries(entries: TranscriptEntry[], recover?: (
         next += 1;
       }
 
+      if (expected.size > 0 && new Set(calls.map(({ id }) => id)).size === calls.length) {
+        out.push(entry, ...calls.map((call) =>
+          results.find(({ message }) => message.role === "tool" && message.toolCallId === call.id) ??
+          recover(call, entry.meta?.kind === "assistant" ? entry.meta : undefined),
+        ));
+        index = next;
+        continue;
+      }
+
       if (expected.size > 0) {
-        if (recover && entry.meta?.kind === "assistant" &&
-            new Set(message.toolCalls!.map(({ id }) => id)).size === message.toolCalls!.length) {
-          const assistant = entry.meta;
-          out.push(entry, ...message.toolCalls!.map((call) =>
-            results.find(({ message }) => message.role === "tool" && message.toolCallId === call.id) ?? recover(call, assistant),
-          ));
-          index = next;
-          continue;
-        }
-        // Incomplete group: drop the assistant call and the partial results.
-        dropped += 1 + results.length;
+        droppedToolResults += results.length;
+        unrecoverableDropped += 1;
         index = next;
         continue;
       }
@@ -470,7 +528,7 @@ function repairEntries(entries: TranscriptEntry[], recover?: (
     }
 
     if (message.role === "tool") {
-      dropped += 1;
+      droppedToolResults += 1;
       index += 1;
       continue;
     }
@@ -479,36 +537,44 @@ function repairEntries(entries: TranscriptEntry[], recover?: (
     index += 1;
   }
 
-  return { entries: out, dropped };
+  return { entries: out, droppedToolResults, unrecoverableDropped };
 }
 
+const UNSTARTED_RECOVERY_TEXT =
+  "Tool was not executed because the run ended before it started. Retry it only if it is still needed.";
+const UNKNOWN_OUTCOME_RECOVERY_TEXT =
+  "Tool outcome could not be verified after interruption. Do not assume it succeeded or failed. " +
+  "Check external state (for example, inspect files or current results) before relying on it or retrying it.";
+
 /**
- * Reads and repairs a session file. Unknown record types and malformed JSON
- * lines are skipped (a crash can leave a partial last line), but a missing or
- * unsupported header is a hard error so we never silently resume garbage.
+ * Pure read-only load and repair. Never modifies the session file.
+ *
+ * - Lines before the header are skipped until a valid `session` header; a
+ *   missing or unsupported header is a hard error.
+ * - After the header, a line that fails JSON.parse ends the readable prefix
+ *   (`integrity.cutTail`). A final line without `\n` is kept if it parses.
+ * - Complete JSON records that fail schema/admission checks are skipped in
+ *   place and counted, never used to truncate the rest of the file.
+ * - Incomplete tool groups keep their assistant message and get synthesized
+ *   error tool results; log gaps downgrade missing results to `unconfirmed`.
  */
 export function loadSession(file: string): LoadedSession {
-  const text = fs.readFileSync(file, "utf8");
+  const bytes = fs.readFileSync(file);
   let header: SessionHeader | null = null;
   let modelSelection: ModelSelection | undefined;
-  let skipped = 0;
+  let skippedRecords = 0;
+  let evidenceDowngraded = false;
+  let cutTail: SessionIntegrity["cutTail"];
+  let synthesizedResults = 0;
   let entries: TranscriptEntry[] = [];
   const submissions = new Map<string, Submission>();
   const runs = new Map<string, SessionRun>();
-  const reviewEvidence = new Set<string>();
   const dispatched = new Map<string, Extract<LifecycleRecord, { type: "tool-dispatched" }>>();
-
-  function readToolUi(value: unknown): SessionToolUi | undefined {
-    const ui = parseToolUi(value);
-    if (ui?.requiresReview && ui.reviewRunId) reviewEvidence.add(ui.reviewRunId);
-    return ui;
-  }
 
   function observe(record: LifecycleRecord): boolean {
     if (record.type === "run-start") {
       if (runs.has(record.runId)) return false;
-      runs.set(record.runId, { runId: record.runId, turnId: record.turnId, startedAt: record.at,
-        reviewOnly: record.reviewOnly, reviewConfirmed: record.reviewConfirmed });
+      runs.set(record.runId, { runId: record.runId, turnId: record.turnId, startedAt: record.at });
       return true;
     }
     const run = runs.get(record.runId);
@@ -521,130 +587,180 @@ export function loadSession(file: string): LoadedSession {
     return true;
   }
 
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (line.length === 0) continue;
-
-    let value: unknown;
-    try {
-      value = JSON.parse(line);
-    } catch {
-      skipped += 1;
-      continue;
-    }
-    if (!isRecord(value) || !isString(value.type)) {
-      skipped += 1;
-      continue;
-    }
-
-    if (header === null) {
-      if (value.type !== "session") {
-        skipped += 1;
-        continue;
-      }
-      header = parseHeader(value, file);
-      continue;
-    }
-
+  function admit(value: Record<string, unknown> & { type: string }): void {
+    const current = header!;
     switch (value.type) {
       case "message": {
-        const message = parseMessage(value.message, header.version >= IMAGE_SESSION_VERSION);
+        const message = parseMessage(value.message, current.version >= IMAGE_SESSION_VERSION);
         if (message === null || message.role === "system") {
-          skipped += 1;
-          continue;
+          skippedRecords += 1;
+          evidenceDowngraded = true;
+          return;
         }
-        const parsedMeta = supportsDurableRuns(header.version) && value.meta !== undefined ? messageMetaSchema.safeParse(value.meta) : undefined;
-        if (parsedMeta && !parsedMeta.success) skipped += 1;
+        const parsedMeta = supportsDurableRuns(current.version) && value.meta !== undefined ? messageMetaSchema.safeParse(value.meta) : undefined;
+        if (parsedMeta && !parsedMeta.success) {
+          skippedRecords += 1;
+          evidenceDowngraded = true;
+        }
         const meta = parsedMeta?.data;
         if (meta?.kind === "submission" && message.role === "user" && !message.runtime) {
           if (submissions.has(meta.requestId)) {
-            skipped += 1;
-            continue;
+            skippedRecords += 1;
+            evidenceDowngraded = true;
+            return;
           }
           submissions.set(meta.requestId, { ...meta, text: message.content });
         }
         if (meta?.kind === "assistant" && meta.final && message.role === "assistant" && !message.toolCalls?.length) {
-          if (!observe({ type: "run-end", at: isString(value.at) ? value.at : header.createdAt,
-            runId: meta.runId, turnId: meta.turnId, status: "completed", reason: "completed", source: "observed" })) skipped += 1;
+          if (!observe({ type: "run-end", at: isString(value.at) ? value.at : current.createdAt,
+            runId: meta.runId, turnId: meta.turnId, status: "completed", reason: "completed", source: "observed" })) {
+            skippedRecords += 1;
+            evidenceDowngraded = true;
+          }
         }
-        entries.push({ message, ui: readToolUi(value.ui), meta });
-        break;
+        entries.push({ message, ui: parseToolUi(value.ui), meta });
+        return;
       }
 
       case "checkpoint": {
-        const messages = parseMessageArray(value.messages, header.version >= IMAGE_SESSION_VERSION);
+        const messages = parseMessageArray(value.messages, current.version >= IMAGE_SESSION_VERSION);
         const selection = modelSelectionSchema.optional().safeParse(value.modelSelection);
         if (messages === null || !selection.success) {
-          skipped += 1;
-          continue;
+          skippedRecords += 1;
+          evidenceDowngraded = true;
+          return;
         }
-        const ui = Array.isArray(value.ui)
-          ? value.ui.map(readToolUi)
-          : [];
+        const ui = Array.isArray(value.ui) ? value.ui.map(parseToolUi) : [];
         entries = messages.map((message, index) => ({
           message,
           ui: ui[index] ?? undefined,
         }));
         modelSelection = selection.data ?? modelSelection;
-        break;
+        return;
       }
 
       case "model-selection": {
         const selection = modelSelectionSchema.safeParse(value.selection);
         if (selection.success) modelSelection = selection.data;
-        else skipped += 1;
-        break;
+        else {
+          skippedRecords += 1;
+          evidenceDowngraded = true;
+        }
+        return;
       }
 
       case "policy":
-        // Legacy rows: the mode is never restored from a session, so these are
-        // ignored rather than parsed.
-        break;
-
       case "session":
-        // A repeated header (e.g. from a future append) carries no new state.
-        break;
+        // Legacy mode rows and repeated headers carry no state on load.
+        return;
 
       case "run-start":
       case "run-end":
       case "stop-requested":
       case "tool-dispatched": {
         const record = lifecycleRecordSchema.safeParse(value);
-        if (!supportsDurableRuns(header.version) || !record.success || !observe(record.data)) skipped += 1;
-        break;
+        if (!supportsDurableRuns(current.version) || !record.success || !observe(record.data)) {
+          skippedRecords += 1;
+          evidenceDowngraded = true;
+        }
+        return;
       }
 
       default:
-        skipped += 1;
-        break;
+        skippedRecords += 1;
+        evidenceDowngraded = true;
     }
+  }
+
+  let offset = 0;
+  let lineNumber = 0;
+  while (offset < bytes.length) {
+    lineNumber += 1;
+    const newlineIndex = bytes.indexOf(0x0a, offset);
+    const terminated = newlineIndex !== -1;
+    const lineEnd = terminated ? newlineIndex : bytes.length;
+    const nextOffset = terminated ? newlineIndex + 1 : bytes.length;
+    const line = bytes.subarray(offset, lineEnd).toString("utf8").trim();
+    if (line.length === 0) {
+      offset = nextOffset;
+      continue;
+    }
+
+    let value: unknown;
+    try {
+      value = JSON.parse(line);
+    } catch {
+      if (header !== null) {
+        cutTail = {
+          kind: terminated ? "corrupt-line" : "torn-tail",
+          lineNumber,
+          startByte: offset,
+          fileBytes: bytes.length,
+        };
+        break;
+      }
+      // Before a header is found, malformed lines are ignored like non-header records.
+      offset = nextOffset;
+      continue;
+    }
+
+    if (header === null) {
+      if (isRecord(value) && value.type === "session") {
+        header = parseHeader(value, file);
+      }
+      offset = nextOffset;
+      continue;
+    }
+
+    if (!isRecord(value) || !isString(value.type)) {
+      skippedRecords += 1;
+      evidenceDowngraded = true;
+    } else {
+      admit(value as Record<string, unknown> & { type: string });
+    }
+    offset = nextOffset;
   }
 
   if (header === null) {
     throw new Error(`Not a Cooper session file: ${file}`);
   }
 
-  const damaged = skipped > 0 || !text.endsWith("\n");
-  let recoveryNeeded = false;
-  const repaired = repairEntries(entries, supportsDurableRuns(header.version) ? (call, assistant) => {
-    recoveryNeeded = true;
-    const dispatch = dispatched.get(JSON.stringify([assistant.runId, assistant.assistantId, call.id]));
-    const end = runs.get(assistant.runId)?.end;
-    const recovery = dispatch ? "outcome-unknown" :
-      !damaged && end?.source === "observed" && end.phase !== "storage" ? "not-started" : "unconfirmed";
-    const content = recovery === "not-started"
-      ? "Tool was not executed because the run ended. Check the user's intent before proposing it again."
-      : "Tool outcome could not be verified after interruption. Check current state before any action that could repeat its effects.";
-    const requiresReview = recovery === "unconfirmed" || (recovery === "outcome-unknown" && dispatch?.mutable !== false);
-    if (requiresReview) reviewEvidence.add(assistant.runId);
-    return {
-      message: { role: "tool", toolCallId: call.id, content, isError: true },
-      ui: { toolName: call.name, summary: `${call.name}: ${recovery}`, isError: true, denied: false, durationMs: 0, recovery,
-        requiresReview, reviewRunId: assistant.runId },
+  const synthesizedEntries = new Set<TranscriptEntry>();
+  const repaired = repairEntries(entries, (call, assistant) => {
+    synthesizedResults += 1;
+    const dispatch = assistant ? dispatched.get(JSON.stringify([assistant.runId, assistant.assistantId, call.id])) : undefined;
+    const end = assistant ? runs.get(assistant.runId)?.end : undefined;
+    const recovery: NonNullable<SessionToolUi["recovery"]> = dispatch
+      ? "outcome-unknown"
+      : assistant && !evidenceDowngraded && !cutTail && end?.source === "observed" && end.phase !== "storage"
+        ? "not-started"
+        : "unconfirmed";
+    const meta: MessageMeta | undefined = supportsDurableRuns(header.version) && assistant
+      ? { kind: "tool", turnId: assistant.turnId, runId: assistant.runId, assistantId: assistant.assistantId, callId: call.id }
+      : undefined;
+    const synthesized: TranscriptEntry = {
+      message: {
+        role: "tool",
+        toolCallId: call.id,
+        content: recovery === "not-started" ? UNSTARTED_RECOVERY_TEXT : UNKNOWN_OUTCOME_RECOVERY_TEXT,
+        isError: true,
+      },
+      ui: {
+        toolName: call.name,
+        summary: `${call.name}: ${recovery}`,
+        isError: true,
+        denied: false,
+        durationMs: 0,
+        recovery,
+      },
+      ...(meta === undefined ? {} : { meta }),
     };
-  } : undefined);
+    synthesizedEntries.add(synthesized);
+    return synthesized;
+  });
   const messages: Message[] = [];
   const toolUi = new Map<number, SessionToolUi>();
+  const synthesizedIndices = new Set<number>();
 
   for (const entry of repaired.entries) {
     const index = messages.length;
@@ -652,23 +768,25 @@ export function loadSession(file: string): LoadedSession {
     if (entry.message.role === "tool" && entry.ui !== undefined) {
       toolUi.set(index, entry.ui);
     }
+    if (synthesizedEntries.has(entry)) synthesizedIndices.add(index);
   }
 
-  const timeline = [...runs.values()];
-  const confirmation = timeline.findLastIndex(({ reviewConfirmed }) => reviewConfirmed);
-  const needsReview = timeline.slice(Math.max(0, confirmation)).some(({ runId }) => reviewEvidence.has(runId));
   return {
     header,
     file,
     messages,
     toolUi,
+    synthesizedIndices,
     ...(modelSelection === undefined ? {} : { modelSelection }),
-    repaired: skipped + repaired.dropped,
+    integrity: {
+      ...(cutTail === undefined ? {} : { cutTail }),
+      skippedRecords,
+      synthesizedResults,
+      droppedToolResults: repaired.droppedToolResults,
+    },
     submissions,
-    runs: timeline,
-    damaged,
-    needsReview,
-    recoveryNeeded,
+    runs: [...runs.values()],
+    recoveryNeeded: synthesizedResults > 0 || repaired.unrecoverableDropped > 0,
   };
 }
 
@@ -806,12 +924,10 @@ export class SessionWriter {
     return this.append(record);
   }
 
-  startRun(turnId: string, options: { reviewOnly?: boolean; reviewConfirmed?: boolean; runId?: string } = {}): string {
+  startRun(turnId: string, options: { runId?: string } = {}): string {
     if (!supportsDurableRuns(this.header.version) || this.activeRun) throw new Error("Cannot start this session run.");
     const runId = options.runId ?? crypto.randomUUID();
-    const error = this.append({ type: "run-start", at: new Date().toISOString(), turnId, runId,
-      ...(options.reviewOnly === undefined ? {} : { reviewOnly: options.reviewOnly }),
-      ...(options.reviewConfirmed === undefined ? {} : { reviewConfirmed: options.reviewConfirmed }) });
+    const error = this.append({ type: "run-start", at: new Date().toISOString(), turnId, runId });
     if (error) throw error;
     this.activeRun = { turnId, runId };
     return runId;
@@ -850,18 +966,65 @@ export class SessionWriter {
     return error;
   }
 
-  recover(session: LoadedSession): Error | null {
-    if (!supportsDurableRuns(this.header.version) || session.file !== this.file) throw new Error("Invalid session recovery.");
-    const checkpointError = session.recoveryNeeded ? this.append({ type: "checkpoint", action: "recovery", at: new Date().toISOString(),
-      messages: session.messages, ui: session.messages.map((_, index) => session.toolUi.get(index) ?? null) }) : null;
-    if (checkpointError) return checkpointError;
-    for (const run of session.runs) {
-      if (run.end) continue;
-      const error = this.append({ type: "run-end", at: new Date().toISOString(), turnId: run.turnId, runId: run.runId,
-        status: "interrupted", reason: "unknown", source: "recovered" });
-      if (error) return error;
+  /**
+   * Brings a loaded session to a clean physical and semantic state before new
+   * records are appended. No-op when nothing needs repair. Physical truncation
+   * follows a one-time `.bak` backup of the original bytes and runs before any
+   * recovery checkpoint or run-end append so later appends stay readable.
+   */
+  recover(session: LoadedSession, now: Date = new Date()): Error | null {
+    if (session.file !== this.file || session.header.id !== this.header.id) return new Error("Invalid session recovery.");
+    if (supportsDurableRuns(this.header.version) && !this.release) return new Error("The session writer is closed.");
+    const cutTail = session.integrity.cutTail;
+    const openRuns = session.runs.filter(({ end }) => !end);
+    if (!cutTail && !session.recoveryNeeded && openRuns.length === 0) return null;
+
+    try {
+      if (cutTail) {
+        const currentBytes = fs.readFileSync(this.file);
+        if (currentBytes.length !== cutTail.fileBytes) {
+          return new Error("Session log changed before recovery could repair it; reload and try again.");
+        }
+        try {
+          fs.writeFileSync(sessionBackupFile(this.file), currentBytes, { flag: "wx", mode: 0o600, flush: true });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        }
+        const fd = fs.openSync(this.file, "r+");
+        try {
+          fs.ftruncateSync(fd, cutTail.startByte);
+          fs.fsyncSync(fd);
+        } finally {
+          fs.closeSync(fd);
+        }
+        this.separateTrailingRow = false;
+      }
+
+      if (session.recoveryNeeded) {
+        const checkpointError = this.append({
+          type: "checkpoint", action: "recovery", at: now.toISOString(),
+          messages: session.messages,
+          ui: session.messages.map((_, index) => session.toolUi.get(index) ?? null),
+        });
+        if (checkpointError) return checkpointError;
+        session.messages.forEach((message, index) => {
+          if (message.role === "tool") {
+            const ui = session.toolUi.get(index);
+            if (ui) this.toolUiByCall.set(message.toolCallId, ui);
+          }
+        });
+      }
+
+      for (const run of openRuns) {
+        const error = this.append({ type: "run-end", at: now.toISOString(), turnId: run.turnId, runId: run.runId,
+          status: "interrupted", reason: "unknown", source: "recovered" });
+        if (error) return error;
+      }
+      this.activeRun = undefined;
+      return null;
+    } catch (error) {
+      return error instanceof Error ? error : new Error(String(error));
     }
-    return null;
   }
 
   appendModelSelection(selection: ModelSelection): Error | null {
@@ -962,7 +1125,6 @@ export class SessionWriter {
             denied: event.denied,
             durationMs: event.durationMs,
             ...(event.recovery === undefined ? {} : { recovery: event.recovery }),
-            ...(run && event.requiresReview ? { requiresReview: true, reviewRunId: run.runId } : {}),
           },
           now,
           run?.assistantId ? { kind: "tool", turnId: run.turnId, runId: run.runId,

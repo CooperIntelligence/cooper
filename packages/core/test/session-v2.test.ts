@@ -56,13 +56,16 @@ itWithLocks("preserves real results and recovers missing results only after obta
   expect(saved.runs[0]?.end).toBeUndefined();
   expect(saved.messages.flatMap((message) => message.role === "tool" ? [message.toolCallId] : [])).toEqual(["edit", "shell", "read"]);
   expect([...saved.toolUi.values()].map(({ summary, recovery }) => recovery ?? summary)).toEqual(["Edit done", "outcome-unknown", "unconfirmed"]);
-  expect(saved.needsReview).toBe(true);
+  expect(saved.integrity.synthesizedResults).toBe(2);
+  expect(saved.recoveryNeeded).toBe(true);
 
   writer = SessionWriter.from(saved, { writeV2: true });
   expect(writer.recover(saved)).toBeNull();
   const recovered = loadSession(session.file);
   expect(recovered.runs[0]?.end).toMatchObject({ status: "interrupted", reason: "unknown", source: "recovered" });
   expect(recovered.messages).toEqual(saved.messages);
+  expect(recovered.integrity.synthesizedResults).toBe(0);
+  expect(recovered.recoveryNeeded).toBe(false);
   const recoveredBytes = readFileSync(session.file);
   expect(writer.recover(recovered)).toBeNull();
   expect(readFileSync(session.file)).toEqual(recoveredBytes);
@@ -76,7 +79,10 @@ itWithLocks("distinguishes a confirmed stop before dispatch from an abrupt exit"
   const saved = loadSession(session.file);
   expect(saved.runs[0]?.end).toMatchObject({ status: "stopped", reason: "host-shutdown", phase: "approval" });
   expect([...saved.toolUi.values()][0]?.recovery).toBe("not-started");
-  expect(saved.needsReview).toBe(false);
+  expect(saved.integrity.synthesizedResults).toBe(1);
+  expect(saved.messages.at(-1)).toMatchObject({ role: "tool", isError: true });
+  const last = saved.messages.at(-1);
+  expect(last?.role === "tool" ? last.content : "").toContain("not executed");
 });
 
 itWithLocks("commits a final answer and completion in the same record", () => {
@@ -97,7 +103,7 @@ itWithLocks("keeps a committed final answer when the append outcome was reported
     meta: { kind: "assistant", assistantId: "answer", runId: prev.runId, turnId: prev.turnId, final: true } }) + "\n");
   expect(session.endRun("failed", "storage-error", "storage")).toBeNull();
   const saved = loadSession(session.file);
-  expect(saved.damaged).toBe(false);
+  expect(saved.integrity.cutTail).toBeUndefined();
   expect(saved.runs[0]?.end?.status).toBe("completed");
 });
 

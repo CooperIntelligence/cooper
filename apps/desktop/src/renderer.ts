@@ -55,6 +55,7 @@ const approval = element("approval");
 const activity = element("activity");
 const errorBox = element("error");
 const warningsBox = element("warnings");
+const recoveryBanner = element("recovery-banner");
 const approvalChanged = element("approval-changed");
 const approvalActions = element("approval-actions");
 const allowSessionNote = element("session-grant-note");
@@ -138,7 +139,7 @@ function isReadOnly(): boolean {
 }
 
 function updateSendButton(): void {
-  const onlyCommands = isReadOnly() || displayedRun?.needsReview;
+  const onlyCommands = isReadOnly();
   sendButton.disabled = working || !state || prompt.readOnly || !prompt.value.trim() ||
     (Boolean(onlyCommands) && !isSlashInput(prompt.value));
 }
@@ -179,10 +180,8 @@ function updateControls(): void {
   refreshRunButton.hidden = displayedRun?.status !== "in-use" && displayedRun?.status !== "read-only";
   refreshRunButton.disabled = working;
   if (displayedRun) {
-    const { status, reason, error, stopRequested, needsReview, reviewed } = displayedRun;
-    runDetail.textContent = reviewed ? "Recovery check finished. Confirm the findings before continuing." :
-      needsReview && recoverable ? "Some tool outcomes could not be verified. Run a read-only check before continuing." :
-      status === "interrupted" && stopRequested ?
+    const { status, reason, error, stopRequested } = displayedRun;
+    runDetail.textContent = status === "interrupted" && stopRequested ?
         (stopRequested === "user-stop" ? "User requested a stop. The run did not record an end." : "Cooper began shutting down. The run did not record an end.") :
       status === "interrupted" ? "Interrupted. End reason unknown." :
       status === "in-use" ? "Another Cooper process is using this conversation. Refresh after it finishes to load new messages." :
@@ -191,7 +190,7 @@ function updateControls(): void {
       status === "pending" ? "Message saved. The run has not started." :
       status === "limit-reached" ? "The agent reached its turn limit." :
       status === "failed" ? (error ? `Run failed: ${error}` : reason ? `Run failed (${reason}).` : "Run failed.") : stopping ? "Stopping…" : "";
-    continueButton.textContent = reviewed ? "Confirm and continue" : needsReview ? "Review interrupted tools" : "Continue";
+    continueButton.textContent = "Continue";
   }
 }
 
@@ -565,6 +564,8 @@ function displayState(next: DesktopState, resetConversation: boolean): void {
   modelTier.value = next.modelTier;
   displaySessionGrants(next.sessionGrants);
   displayWarnings(next.permissionWarnings);
+  recoveryBanner.textContent = next.recoveryNotice ?? "";
+  recoveryBanner.hidden = !next.recoveryNotice;
   const active = next.sessions.find(({ id }) => id === next.sessionId);
   const title = element("conversation-title");
   title.textContent = active?.title ?? "New conversation";
@@ -944,7 +945,7 @@ continueButton.addEventListener("click", () => {
   const run = displayedRun;
   if (!run?.continuable || working) return;
   running = true;
-  void transition(() => api.continueTurn(run.turnId, run.reviewed), false);
+  void transition(() => api.continueTurn(run.turnId), false);
 });
 keepEditingButton.addEventListener("click", () => {
   const draft = state?.draft;

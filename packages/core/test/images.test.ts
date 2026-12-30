@@ -401,8 +401,10 @@ describe("session image persistence", () => {
     })}\n`);
     writer.close();
     const loaded = loadSession(writer.file);
-    expect(loaded.messages).toHaveLength(0);
-    expect(loaded.repaired).toBeGreaterThan(0);
+    expect(loaded.messages.map(({ role }) => role)).toEqual(["assistant", "tool"]);
+    expect(loaded.messages[1]).toMatchObject({ role: "tool", toolCallId: "c1", isError: true });
+    expect(loaded.integrity.skippedRecords).toBe(1);
+    expect(loaded.integrity.synthesizedResults).toBe(1);
 
     const file = path.join(home, "future.jsonl");
     fs.writeFileSync(file, `${JSON.stringify({ type: "session", version: 99, id: "x", cwd: home, model: "m", createdAt: new Date().toISOString() })}\n`);

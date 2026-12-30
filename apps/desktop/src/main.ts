@@ -144,11 +144,9 @@ function openWindow(): void {
     if (typeof key !== "string" || typeof input !== "string") throw new Error("Invalid composer submission.");
     return runtime.submit(key, input);
   });
-  handle("cooper:continue", (turnId, confirmReview) => {
-    if (typeof turnId !== "string" || (confirmReview !== undefined && typeof confirmReview !== "boolean")) {
-      throw new Error("Invalid continuation request.");
-    }
-    return runtime.continueTurn(turnId, confirmReview);
+  handle("cooper:continue", (turnId) => {
+    if (typeof turnId !== "string") throw new Error("Invalid continuation request.");
+    return runtime.continueTurn(turnId);
   });
   handle("cooper:stop", (runId) => {
     if (runId !== undefined && typeof runId !== "string") throw new Error("Invalid run.");

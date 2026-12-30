@@ -79,7 +79,7 @@ Core 的 Agent Loop 在权限判断和预览复查后、调用工具前等待宿
 
 ## Implementation progress
 
-Desktop 已接入 v2 接收确认、运行终态、Stop 和宿主退出原因、审批重连、逐调用恢复和显式继续。无终态且原写入权已释放的运行显示为中断，保留已观察到的停止请求。副作用结果未知时，先只读核对，再由操作者确认是否推进。TUI 可在有锁时继续 v2/v3 会话中已观察到终态（`completed`、`stopped`、`limit-reached`、`failed`）且没有待核对工具结果的回合（[Continue Settled Durable CLI Sessions](../../implemented/bug-fix/2026-12-23-continue-settled-durable-cli-sessions.md)），并自行收尾中断运行、在同一 CLI 内完成只读核对与显式确认（[CLI Owns Interrupted-Session Recovery](../../implemented/bug-fix/2026-12-23-cli-owns-interrupted-session-recovery.md)）。headless 只接受已就绪的会话。模型重试限制在可识别的临时连接、限流和服务故障；Desktop 通过 `retryAfterReasoning: false` 将重试限制在尚未输出文本或推理的请求（CLI 默认允许仅推理未出正文时重试，见 [Retry Model Requests After Reasoning Streams](../../implemented/bug-fix/2026-12-25-retry-after-reasoning-stream.md)）。各平台端到端验收仍按下文清单推进。
+Desktop 已接入 v2 接收确认、运行终态、Stop 和宿主退出原因、审批重连、逐调用恢复和显式继续。无终态且原写入权已释放的运行显示为中断，保留已观察到的停止请求。副作用结果未知时，先只读核对，再由操作者确认是否推进。CLI 在持锁下自行收尾中断运行（本地恢复所有权见 [CLI Owns Interrupted-Session Recovery](../../implemented/bug-fix/2026-12-23-cli-owns-interrupted-session-recovery.md)）；原提案的 `needsReview` 强制只读核对、`reviewOnly`/`reviewConfirmed` 确认阶段与 `damaged` 拒绝继续已被 [Prefix-Truncated Session Recovery and Synthetic Tool Closure](../../implemented/simplification/2026-12-28-prefix-truncate-and-synthetic-tool-results.md) 取代，当前以该 Note 为准（TUI 与 headless 均直接恢复后正常继续）。模型重试限制在可识别的临时连接、限流和服务故障；Desktop 通过 `retryAfterReasoning: false` 将重试限制在尚未输出文本或推理的请求（CLI 默认允许仅推理未出正文时重试，见 [Retry Model Requests After Reasoning Streams](../../implemented/bug-fix/2026-12-25-retry-after-reasoning-stream.md)）。各平台端到端验收仍按下文清单推进。
 
 ## Alternatives considered
 
@@ -106,5 +106,6 @@ Desktop 已接入 v2 接收确认、运行终态、Stop 和宿主退出原因、
 
 ## Related
 
+- [Prefix-Truncated Session Recovery and Synthetic Tool Closure](../../implemented/simplification/2026-12-28-prefix-truncate-and-synthetic-tool-results.md)：已实现的恢复读取与门控口径（部分取代本提案的 `needsReview` 强制只读核对、`reviewOnly`/`reviewConfirmed` 流程与 `damaged` 拒绝继续规则；回合日志、派发屏障与写锁部分不变）。
 - [Electron Desktop Host](../../implemented/architecture/2026-11-17-electron-desktop-host.md)
 - [Workspace and Conversation Rewind](../../rejected/feature/2026-11-12-workspace-and-conversation-rewind.md)

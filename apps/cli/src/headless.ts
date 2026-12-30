@@ -28,7 +28,7 @@ import { modelBudget, needsResumeBudgetCheck, transitionMessage } from "@cooper/
 import type { McpReport } from "@cooper/host";
 import { resolveSkillPrompt, skillTools } from "./skills.js";
 import { visiblePreviewText } from "./preview.js";
-import { CliSessionRun, persistRunRecord } from "./session-run.js";
+import { CliSessionRun, persistRunRecord, prepareCliSession } from "./session-run.js";
 import { webFetchOutput } from "./web-fetch-view.js";
 import { buildSystemPrompt, describeInstructions } from "@cooper/host";
 import type { OutputFormat } from "./args.js";
@@ -306,9 +306,6 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
     err.write(
       `resumed session ${resumed.header.id} (${resumed.messages.length} message(s))\n`,
     );
-    if (resumed.repaired > 0) {
-      err.write(`repaired ${resumed.repaired} invalid session row(s)\n`);
-    }
   } else if (session) {
     err.write(
       `session ${session.id} · resume with: cooper --resume ${session.id}\n`,
@@ -421,6 +418,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
   const onStop = () => warnSession(run?.requestStop() ?? null);
   try {
     if (durable) {
+      if (session) prepareCliSession(session);
       run = new CliSessionRun(session!, userMessages, runId);
       signal?.addEventListener("abort", onStop, { once: true });
       if (signal?.aborted) onStop();

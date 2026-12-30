@@ -117,7 +117,7 @@ describe("SessionWriter", () => {
       model: "test-model",
     });
     expect(loaded.messages).toEqual([]);
-    expect(loaded.repaired).toBe(0);
+    expect(loaded.integrity).toEqual({ skippedRecords: 0, synthesizedResults: 0, droppedToolResults: 0 });
   });
 
   it("round-trips messages and tool UI metadata", () => {
@@ -144,7 +144,7 @@ describe("SessionWriter", () => {
       { role: "assistant", content: "done" },
     ]);
     expect(loaded.toolUi.get(2)).toEqual(toolUi);
-    expect(loaded.repaired).toBe(0);
+    expect(loaded.integrity).toEqual({ skippedRecords: 0, synthesizedResults: 0, droppedToolResults: 0 });
   });
 
   it("never stores system messages, which are rebuilt on resume", () => {
@@ -377,18 +377,20 @@ describe("SessionWriter", () => {
 });
 
 describe("loadSession", () => {
-  it("ignores a corrupt trailing line", () => {
+  it("ignores a torn trailing fragment without touching the file until write recovery", () => {
     const { home, cwd } = makeWorkspace();
     const writer = createSession({ cwd, model: "test-model", home });
     writer.appendMessage({ role: "user", content: "hi" });
     fs.appendFileSync(writer.file, '{"type":"message","message":', "utf8");
+    const before = fs.readFileSync(writer.file);
 
     const loaded = loadSession(writer.file);
     expect(loaded.messages).toEqual([{ role: "user", content: "hi" }]);
-    expect(loaded.repaired).toBe(1);
+    expect(loaded.integrity.cutTail).toMatchObject({ kind: "torn-tail", lineNumber: 3 });
+    expect(fs.readFileSync(writer.file)).toEqual(before);
   });
 
-  it("drops an incomplete trailing tool-call group", () => {
+  it("keeps an incomplete trailing tool-call group and synthesizes its missing results", () => {
     const { home, cwd } = makeWorkspace();
     const writer = createSession({ cwd, model: "test-model", home });
     const secondCall = { id: "call_2", name: "grep", arguments: "{}" };
@@ -405,8 +407,12 @@ describe("loadSession", () => {
     );
 
     const loaded = loadSession(writer.file);
-    expect(loaded.messages).toEqual([{ role: "user", content: "go" }]);
-    expect(loaded.repaired).toBe(2);
+    expect(loaded.messages.map(({ role }) => role)).toEqual(["user", "assistant", "tool", "tool"]);
+    expect(loaded.messages[2]).toEqual({ role: "tool", toolCallId: "call_1", content: "only one" });
+    expect(loaded.messages[3]).toMatchObject({ role: "tool", toolCallId: "call_2", isError: true });
+    expect(loaded.toolUi.get(3)?.recovery).toBe("unconfirmed");
+    expect(loaded.integrity.synthesizedResults).toBe(1);
+    expect(loaded.recoveryNeeded).toBe(true);
   });
 
   it("drops orphaned tool results", () => {
@@ -417,7 +423,7 @@ describe("loadSession", () => {
 
     const loaded = loadSession(writer.file);
     expect(loaded.messages).toEqual([{ role: "user", content: "go" }]);
-    expect(loaded.repaired).toBe(1);
+    expect(loaded.integrity.droppedToolResults).toBe(1);
   });
 
   it("rejects files without a session header", () => {
@@ -520,7 +526,7 @@ describe("runtime notices", () => {
     );
 
     const loaded = loadSession(writer.file);
-    expect(loaded.repaired).toBe(0);
+    expect(loaded.integrity).toEqual({ skippedRecords: 0, synthesizedResults: 0, droppedToolResults: 0 });
     expect("preset" in loaded).toBe(false);
   });
 
