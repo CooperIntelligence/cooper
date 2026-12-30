@@ -215,6 +215,9 @@ it.each(hasSessionLocks() ? ([1, 2, 3] as const) : ([1] as const))("restores the
   expect(events[0]?.type).toBe("accepted");
   expect(pending.preview).toContain("-old");
   expect(pending.preview).toContain("+new");
+  expect(pending.previewKind).toBe("diff");
+  expect(pending.diffLines).toContainEqual(expect.objectContaining({ kind: "remove", text: "old", oldLine: 1 }));
+  expect(pending.diffLines).toContainEqual(expect.objectContaining({ kind: "add", text: "new", newLine: 1 }));
   await expect(readFile(target, "utf8")).resolves.toBe("old\r\n");
   runtime.approve(pending.id, "allow");
 
@@ -292,6 +295,8 @@ it("shows the shell description with the command before approval", async () => {
     expect(pending.title).toBe("Run command");
     expect(pending.preview).toContain(`Purpose: ${input.description}`);
     expect(pending.preview).toContain(input.command);
+    expect(pending.previewKind).toBe("command");
+    expect(pending.commandPreview).toMatchObject({ purpose: input.description, command: input.command, outbound: false });
   } finally {
     runtime.approve(pending.id, "deny");
     await sending;

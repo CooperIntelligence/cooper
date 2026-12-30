@@ -41,11 +41,31 @@ export type RunDisplay = {
   error?: string;
 };
 export type DesktopDraft = { key: string; text: string; pending: boolean; warning?: string };
+export type ApprovalDiffLine = {
+  kind: "hunk" | "add" | "remove" | "context";
+  text: string;
+  oldLine?: number;
+  newLine?: number;
+};
+
+export type ApprovalCommandPreview = {
+  shell: string;
+  cwd: string;
+  outbound: boolean;
+  command: string;
+  purpose: string;
+  note?: string;
+  review?: string;
+};
+
 export type ApprovalEvent = {
   type: "approval";
   id: string;
   title: string;
   preview: string;
+  previewKind?: "diff" | "command" | "text";
+  diffLines?: ApprovalDiffLine[];
+  commandPreview?: ApprovalCommandPreview;
   previewChanged?: boolean;
   allowSessionGrant?: boolean;
 };

@@ -1,5 +1,6 @@
 import type { ApprovalOutcome } from "@cooper/core";
 import { isSlashInput } from "@cooper/host/commands";
+import { approvalBadges } from "./approval-presentation.js";
 import { bindCommandMenu } from "./command-menu.js";
 import { DESKTOP_COMMANDS } from "./commands.js";
 import { formatErrorMessage } from "./errors.js";
@@ -58,7 +59,7 @@ const warningsBox = element("warnings");
 const recoveryBanner = element("recovery-banner");
 const approvalChanged = element("approval-changed");
 const approvalActions = element("approval-actions");
-const allowSessionNote = element("session-grant-note");
+const approvalBadgesBox = element("approval-badges");
 const sessionConfirm = element("session-confirm");
 const cancelSessionGrant = element<HTMLButtonElement>("cancel-session-grant");
 const confirmSessionGrant = element<HTMLButtonElement>("confirm-session-grant");
@@ -730,7 +731,14 @@ function receive(event: DesktopEvent): void {
       confirmingSessionGrant = false;
       pendingApproval = event.id;
       element("approval-title").textContent = event.title;
-      element("approval-preview").textContent = event.preview;
+      renderApprovalPreview(event);
+      approvalBadgesBox.replaceChildren(...approvalBadges(event).map((badge) => {
+        const span = document.createElement("span");
+        span.className = "approval-badge";
+        span.dataset.tone = badge.tone;
+        span.textContent = badge.text;
+        return span;
+      }));
       approvalChanged.hidden = !event.previewChanged;
       approvalChanged.textContent = event.previewChanged
         ? "Target changed since the previous preview. Review the updated diff or command before approving."
@@ -739,9 +747,8 @@ function receive(event: DesktopEvent): void {
       sessionConfirm.hidden = true;
       approvalActions.hidden = false;
       allowSessionButton.hidden = event.allowSessionGrant !== true;
-      allowSessionNote.hidden = event.allowSessionGrant !== true;
       setApprovalButtonsDisabled(false);
-      approval.focus({ preventScroll: true });
+      allowButton.focus({ preventScroll: true });
       break;
     case "approval-closed":
       if (pendingApproval === event.id) {
@@ -760,6 +767,80 @@ function receive(event: DesktopEvent): void {
       break;
   }
   updateControls();
+}
+
+function renderApprovalPreview(event: ApprovalEvent): void {
+  const container = element("approval-preview");
+  const kind = event.previewKind ?? (event.diffLines?.length ? "diff" : "text");
+  container.classList.toggle("is-diff", kind === "diff");
+  container.classList.toggle("is-command", kind === "command");
+  container.replaceChildren();
+
+  if (kind === "diff" && event.diffLines && event.diffLines.length > 0) {
+    const view = document.createElement("div");
+    view.className = "diff-view";
+    for (const line of event.diffLines) {
+      const row = document.createElement("div");
+      row.className = `diff-row diff-${line.kind}`;
+      const code = document.createElement("span");
+      code.className = "diff-code";
+      if (line.kind === "hunk") {
+        code.textContent = line.text;
+        row.append(code);
+      } else {
+        const oldGutter = document.createElement("span");
+        oldGutter.className = "diff-gutter";
+        oldGutter.textContent = line.oldLine === undefined ? "" : String(line.oldLine);
+        const newGutter = document.createElement("span");
+        newGutter.className = "diff-gutter";
+        newGutter.textContent = line.newLine === undefined ? "" : String(line.newLine);
+        const sign = document.createElement("span");
+        sign.className = "diff-sign";
+        sign.textContent = line.kind === "add" ? "+" : line.kind === "remove" ? "-" : " ";
+        code.append(sign, document.createTextNode(line.text));
+        row.append(oldGutter, newGutter, code);
+      }
+      view.append(row);
+    }
+    container.append(view);
+    return;
+  }
+
+  if (kind === "command" && event.commandPreview) {
+    const info = event.commandPreview;
+    const box = document.createElement("div");
+    box.className = "command-preview";
+    const purpose = document.createElement("p");
+    purpose.className = "command-purpose";
+    purpose.textContent = info.purpose;
+    box.append(purpose);
+    if (info.note) {
+      const note = document.createElement("p");
+      note.className = "command-note";
+      note.textContent = `Note: ${info.note}`;
+      box.append(note);
+    }
+    if (info.review) {
+      const review = document.createElement("p");
+      review.className = "command-review";
+      review.textContent = `Reviewer note: ${info.review}`;
+      box.append(review);
+    }
+    const meta = document.createElement("div");
+    meta.className = "command-meta";
+    meta.textContent = `${info.shell} · ${info.cwd}`;
+    const pre = document.createElement("pre");
+    pre.className = "command-code";
+    pre.textContent = info.command;
+    box.append(meta, pre);
+    container.append(box);
+    return;
+  }
+
+  const pre = document.createElement("pre");
+  pre.className = "approval-plain";
+  pre.textContent = event.preview;
+  container.append(pre);
 }
 
 function setApprovalButtonsDisabled(disabled: boolean): void {
@@ -905,7 +986,6 @@ allowSessionButton.addEventListener("click", () => {
   if (!pendingApproval || currentApproval?.allowSessionGrant !== true) return;
   confirmingSessionGrant = true;
   approvalActions.hidden = true;
-  allowSessionNote.hidden = true;
   sessionConfirm.hidden = false;
   confirmSessionGrant.focus({ preventScroll: true });
 });
@@ -913,7 +993,7 @@ function leaveSessionConfirm(): void {
   confirmingSessionGrant = false;
   sessionConfirm.hidden = true;
   approvalActions.hidden = false;
-  allowSessionNote.hidden = currentApproval?.allowSessionGrant !== true;
+  allowButton.focus({ preventScroll: true });
 }
 cancelSessionGrant.addEventListener("click", () => {
   leaveSessionConfirm();
@@ -998,8 +1078,17 @@ prompt.addEventListener("keydown", (event) => {
 });
 
 window.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
-  if (document.querySelector("dialog[open]")) return;
+  if (event.defaultPrevented || event.isComposing) return;
+  if (pendingApproval && !confirmingSessionGrant && event.key === "Enter" && !event.altKey && !event.shiftKey) {
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    const nativeButton = !event.ctrlKey && !event.metaKey && target?.closest("button") !== null && target?.closest("button") !== undefined;
+    if (nativeButton) return;
+    if (target?.closest("input, textarea, select")) return;
+    event.preventDefault();
+    if (!allowButton.disabled) void approve("allow");
+    return;
+  }
+  if (event.key !== "Escape" || document.querySelector("dialog[open]")) return;
   if (pendingApproval) {
     event.preventDefault();
     if (confirmingSessionGrant) leaveSessionConfirm();
