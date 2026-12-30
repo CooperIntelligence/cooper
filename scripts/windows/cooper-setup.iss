@@ -23,6 +23,7 @@ DefaultDirName={#CooperDefaultDir}
 OutputDir={#SetupOutputDir}
 OutputBaseFilename=CooperSetup-{#CooperVersion}-windows-x64
 PrivilegesRequired=lowest
+RedirectionGuard=no
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
 DisableDirPage=yes
