@@ -281,7 +281,7 @@ jobs:
           )
 
           STAGE_DIR="$stage" node --input-type=module <<'EOF'
-          import { readFileSync, writeFileSync, readdirSync } from "node:fs";
+          import { readFileSync, writeFileSync, readdirSync, existsSync } from "node:fs";
           import { execFileSync } from "node:child_process";
           import path from "node:path";
           import { sha256Hex, sha512Integrity, releaseInfoFromVersion } from "./scripts/release-lib.mjs";
@@ -310,6 +310,8 @@ jobs:
             assetSha256: assetHashes,
           }, null, 2)}\n`);
 
+          const docPath = path.join("docs", "releases", `${info.version}.md`);
+          const releaseDoc = existsSync(docPath) ? readFileSync(docPath, "utf8").trim() : "";
           const exe = `CooperSetup-${info.version}-windows-x64.exe`;
           const baseUrl = `https://github.com/CooperIntelligence/cooper/releases/download/${info.gitTag}`;
           const npmChannel = info.line === "alpha"
@@ -323,6 +325,7 @@ jobs:
             "",
             `预览版本（line=${info.line}），仅发布并测试 x64；Desktop 仍在内部打磨阶段，本 Release 不含 Desktop 安装包。`,
             "",
+            ...(releaseDoc ? [releaseDoc, ""] : []),
             "## 安装与升级",
             "",
             `npm（要求 Node.js ${pkg.engines.node}）：${npmChannel}`,
