@@ -57,7 +57,8 @@ MCP 服务器会执行外部代码，因此配置是受信任输入。[`loadMcpC
 - URL 上限 4,096 字符，超时 15 秒（与取消信号合并），传输正文与解压正文各 2 MiB，提取文本最多 16,000 字符。
 - 只接受公网地址：私网、环回、link-local 等目标直接拒绝，DNS 解析结果与实际连接绑定（`lookup` 覆盖 + `agent: false`），解析出混合答案即拒，避免请求被重定向到内网。
 - 最多跟随 3 次**同源**跳转；跨源跳转不继续抓取，而是把目标地址作为 `redirect` 结果返回，由模型决定是否再请求一次。
-- 只支持 HTML/XHTML、Markdown、纯文本；非 2xx、空正文、纯空白、无法识别的字符集都返回结构化状态。
+- 内容类型策略对齐 DSH 的 `classifyContentType`：`text/html` 与 `application/xhtml+xml` 提取正文；**所有 `text/*`**（纯文本、Markdown、CSV、YAML 等）以及 **`application/json`、`application/xml` 和 `*+json`、`*+xml`** 全部按原文文本放进 `content` 返回（不 `JSON.parse` 重序列化，避免大整数精度丢失），`title` 为空。其余二进制类型报 `unsupported_content_type`。非 2xx、空正文、纯空白、无法识别的字符集都返回结构化状态。
+- 字符集默认 UTF-8，按 `Content-Type` 的 `charset` 参数用 `TextDecoder` 解码；带空格或逗号分隔的畸形声明（如 `charset=utf-8,gbk`）若含 UTF-8 标签，则回退为严格 UTF-8 解码（与 DSH `decoderForCharset` 一致），体字节不是合法 UTF-8 时报 `unsupported_charset` 而不是抛未捕获异常。非 HTML 原文同样受 16,000 字符提取上限约束（超出时 `truncated: true`，JSON/XML 可能被截断为非完整串）。
 - 结果区分 `ok` / `no_static_text`（页面可能靠 JavaScript 渲染）/ `empty_body` / `empty_text` / `redirect` / `error`（含状态码、最终 URL、内容类型），附带标题（≤ 256 字符）。
 
 [`web_search`](../packages/core/src/tools/web-search.ts) 默认把查询直连发送到 Tavily 的免 Key 接口。查询最多 400 字符，`limit` 为 1–10（默认 5），返回标题、URL 和最多 1,000 字符的摘要。无效 URL 会被丢弃，标题与摘要中的 API 密钥会被替换为 `[redacted]`，包含密钥的 URL 会被跳过。免费请求收到 429 时会提示上游限流，并在响应提供重试秒数时显示等待时间。 [Tavily 免 Key 接口](https://docs.tavily.com/documentation/keyless)

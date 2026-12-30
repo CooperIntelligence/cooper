@@ -52,6 +52,66 @@ describe("web_fetch", () => {
     });
   });
 
+  it("reads application/json and +json bodies as raw text without float precision loss and offers JSON in accept", async () => {
+    const rawJson = '{"id":9007199254740993,"name":"示例"}';
+    const seenAccepts: string[] = [];
+    const jsonTool = createWebFetchTool(async (_url, options) => {
+      seenAccepts.push(String(options?.headers?.accept ?? ""));
+      return response(`  ${rawJson}\n`, { "content-type": "application/json; charset=utf-8" });
+    });
+    const input = { url: "https://api.example.com/item" };
+    const fetched = await jsonTool.execute(input, context);
+    expect(fetched.isError).toBeUndefined();
+    const parsed = JSON.parse(fetched.content);
+    expect(parsed).toMatchObject({ status: "ok", contentType: "application/json", content: rawJson, truncated: false });
+    expect(parsed.content).toContain("9007199254740993");
+    expect(JSON.parse(parsed.content)).toMatchObject({ name: "示例" });
+    expect(seenAccepts[0]).toContain("application/json");
+
+    const vendorJson = createWebFetchTool(async () => response('{"data":[]}', { "content-type": "application/vnd.api+json" }));
+    expect(JSON.parse((await vendorJson.execute(input, context)).content)).toMatchObject({
+      status: "ok", contentType: "application/vnd.api+json", content: '{"data":[]}',
+    });
+
+    const blankJson = createWebFetchTool(async () => response("   \n", { "content-type": "application/json" }));
+    expect(JSON.parse((await blankJson.execute(input, context)).content)).toMatchObject({ status: "empty_text" });
+  });
+
+  it("passes through text/* and XML families and recovers malformed UTF-8 charset declarations like DSH", async () => {
+    const input = { url: "https://example.com/data" };
+    let seenAccept = "";
+    const csv = createWebFetchTool(async (_url, options) => {
+      seenAccept = String(options?.headers?.accept ?? "");
+      return response("a,b\n1,2", { "content-type": "text/csv; charset=utf-8" });
+    });
+    expect(JSON.parse((await csv.execute(input, context)).content)).toMatchObject({
+      status: "ok", contentType: "text/csv", content: "a,b\n1,2",
+    });
+    expect(seenAccept).toContain("text/*");
+
+    for (const mime of ["application/xml", "application/atom+xml", "text/yaml"]) {
+      const xml = createWebFetchTool(async () => response("<root><x>1</x></root>", { "content-type": mime }));
+      expect(JSON.parse((await xml.execute(input, context)).content)).toMatchObject({
+        status: "ok", contentType: mime, content: "<root><x>1</x></root>",
+      });
+    }
+
+    const malformedUtf8 = createWebFetchTool(async () => response("中文内容", { "content-type": "text/plain; charset=utf-8,gbk" }));
+    expect(JSON.parse((await malformedUtf8.execute(input, context)).content)).toMatchObject({
+      status: "ok", content: "中文内容",
+    });
+
+    const badBytes = createWebFetchTool(async () => response(Buffer.from([0xff, 0xfe, 0x80]), { "content-type": "application/json; charset=utf-8,gbk" }));
+    const badResult = await badBytes.execute(input, context);
+    expect(badResult.isError).toBe(true);
+    expect(JSON.parse(badResult.content)).toMatchObject({ status: "error", code: "unsupported_charset" });
+
+    const badLabel = createWebFetchTool(async () => response("hello", { "content-type": "text/plain; charset=not-a-real-charset" }));
+    expect(JSON.parse((await badLabel.execute(input, context)).content)).toMatchObject({
+      status: "error", code: "unsupported_charset",
+    });
+  });
+
   it("limits redirect loops and rejects unsupported content", async () => {
     const redirect = vi.fn<WebRequest>(async () => response("", { location: "/next" }, 302));
     const input = { url: "https://example.com" };
