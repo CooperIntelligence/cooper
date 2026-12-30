@@ -10,7 +10,7 @@ Linux 的 bubblewrap 沙箱只暴露工作区、每命令临时目录和一个�
 
 ## Decision
 
-Linux 的内置 `shell` 与 `git` 直接以当前宿主用户执行，和 Windows、macOS 一致。删除 bubblewrap 助手、沙箱 HOME、出站代理与 `network-grants`；已批准的 shell 命令使用宿主的文件系统、`HOME` 和网络。
+Linux 的内置 `shell` 直接以当前宿主用户执行（git 等命令也经此在宿主执行），和 Windows、macOS 一致。删除 bubblewrap 助手、沙箱 HOME、出站代理与 `network-grants`；已批准的 shell 命令使用宿主的文件系统、`HOME` 和网络。
 
 权限引擎仍是唯一边界：`plan` 只读；`ask` / `accept edits` 由用户审批；`auto` 由独立 reviewer 审批。reviewer 收到的边界固定为 `isolation: none`、`network: outbound permitted`，即宿主权限。宿主级安装不再需要单独的“宿主通道”：它就是一个经过审批的普通命令；模型必须在收到真实输出后再声称安装成功。
 
@@ -35,3 +35,7 @@ Linux 的内置 `shell` 与 `git` 直接以当前宿主用户执行，和 Window
 - 沙箱 HOME 和 `~/.cooper/network-grants.json` 不再产生；旧的 `shellSandbox.readOnly/readWrite/env/gpu` 配置不再生效。
 - 模型可以看到真实 `$HOME` 并写入；`/status` 不再探测 `bwrap`。构建与安装包不再携带 Linux 助手，考试镜像也不再安装 `bubblewrap`。
 - 如果要重新引入隔离，必须作为显式能力（独立的执行面或独立的工具），不能做成 `shell` 的静默回退；并且需要重新证明它不会让主机安装表现为沙箱内成功。面向企业与云端的沙箱执行面作为独立产品路线研究，追踪在 CooperIntelligence/cooper#35。
+
+## Related
+
+- [Remove the Built-in Git Tool](../simplification/2026-12-29-remove-git-tool.md)（部分取代：内置 git 工具随本执行面统一到 shell 后移除）

@@ -83,10 +83,5 @@ export function decide(action: Action, preset: Preset, rules: readonly Rule[]): 
       return decideResource(kind, action.ref ?? "*", fallback, rules);
     case "mcp.read":
       return decideResource(kind, action.server, fallback, rules);
-    case "git.read":
-    case "git.write":
-    case "git.net":
-    case "git.hooks":
-      return decideResource(kind, action.operation, fallback, rules);
   }
 }

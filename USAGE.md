@@ -250,7 +250,6 @@ Desktop 目前支持模式命令、`/help`、`/clear`（及别名 `/new` `/reset
 | `list_dir`、`read`、`grep` | `read` |
 | `load_skill`、`mcp_list_resources`、`mcp_list_resource_templates`、`mcp_read_resource` | `read` |
 | `write`、`edit` | `write` |
-| `git` | `execute`（`git.read` / `git.write` / `git.net` / `git.hooks`） |
 | `shell` | `execute`（前台 `exec`，`run_in_background` 为 `exec.background`） |
 | `job_list`、`job_output` | `read`（`job.read`） |
 | `job_kill` | `execute`（`job.kill`） |
@@ -258,8 +257,6 @@ Desktop 目前支持模式命令、`/help`、`/clear`（及别名 `/new` `/reset
 | `web_fetch`、`web_search` | `network` |
 
 `/tools` 可以随时查看当前生效的工具与能力。文件工具校验工作区边界。命令从工作区内启动，以宿主用户身份执行。受信任的 MCP 服务器使用其自身的进程或远端环境执行。
-
-`git` 工具使用结构化操作，不经过 shell：`status`、`diff`、`log` 是 `git.read`；`add`、`commit`、`init` 是 `git.write`；`hook_install` 是 `git.hooks`。安装 hook 时把仓库里的 `.githooks/pre-commit` 通过 `core.hooksPath` 注册，不写 `.git/hooks`；这个动作必须人工批准。
 
 `shell` 的每次调用都需要 `description`。模型用一句话说明命令的目的和主要影响，复合命令应概括重要步骤。审批面板同时显示这句说明和实际命令。
 

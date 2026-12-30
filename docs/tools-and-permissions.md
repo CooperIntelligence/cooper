@@ -66,7 +66,7 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 
 ## 动作
 
-[`Action`](../packages/core/src/permission/action.ts) 有十四种，由工具在解析输入后构造：
+[`Action`](../packages/core/src/permission/action.ts) 有十种，由工具在解析输入后构造：
 
 | kind | 携带 | 资源字符串（规则匹配用） |
 | --- | --- | --- |
@@ -79,10 +79,6 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 | `mcp` | 服务器与工具名 | `server__tool` |
 | `mcp.read` | 服务器与可选 URI | 服务器名 |
 | `skill.read` | 规范化 ref 与可选文件 | ref（浏览目录时为 `*`） |
-| `git.read` | 只读 git 操作（status/diff/log） | 操作名 |
-| `git.write` | 写 git 操作（init/add/commit） | 操作名 |
-| `git.net` | 联网 git 操作（fetch/pull/push/clone） | 操作名 |
-| `git.hooks` | 安装 `core.hooksPath` | `hook_install` |
 
 - **边界只对文件动作存在**。`contain()` 返回 `inside` / `outside` / `unknown`；`outside` 或 `unknown` 一律拒绝，不猜。
 - `exec`、`exec.background`、`net`、`mcp` 没有文件路径边界。它们以宿主用户身份运行，能改变该用户有权限改变的一切；它们只有“禁止 / 每次问 / 用户担保过的规则”三种状态。
@@ -94,7 +90,7 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 
 `decide()` 严格按下面的顺序求值：
 
-1. **上限**：`plan` 只放行只读动作（`fs.read`、`skill.read`、`mcp.read`、`git.read`、`job.read`）外加 `job.kill`——停止本会话已有的后台任务属于收尾，是唯一例外；其余预设的上限是“工作区”。
+1. **上限**：`plan` 只放行只读动作（`fs.read`、`skill.read`、`mcp.read`、`job.read`）外加 `job.kill`——停止本会话已有的后台任务属于收尾，是唯一例外；其余预设的上限是“工作区”。
 2. **文件边界**：`fs.*` 的 `containment` 不是 `inside` 时直接拒绝。
 3. **规则**：按顺序遍历，**最后一条匹配的赢**。`exec` 先按段分别求值，取最严的结果；不可分析的命令不允许被任何 allow 规则放行，只有 deny 规则能命中整条命令。
 4. **底线（floor）**：内置四条，只能加严、不能放松。
@@ -110,12 +106,12 @@ decide(action, preset, rules): { effect: "allow" | "ask" | "deny", by, rule? }
 
 预设是纯数据，没有隐藏分支：
 
-| 预设 | 上限 | fs.read | fs.write | exec | exec.background | job.read | job.kill | net | mcp | skill.read / mcp.read | git.read | git.write | git.net | git.hooks |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `plan` | 只读 | allow | deny | deny | deny | allow | allow | deny | deny | allow | allow | deny | deny | deny |
-| `manual` | 工作区 | allow | ask | ask | ask | allow | allow | ask | ask | allow | allow | ask | ask | ask |
-| `acceptEdits` | 工作区 | allow | allow | ask | ask | allow | allow | ask | ask | allow | allow | ask | ask | ask |
-| `dontAsk` | 工作区 | allow | deny | deny | deny | allow | allow | deny | deny | allow | allow | deny | deny | deny |
+| 预设 | 上限 | fs.read | fs.write | exec | exec.background | job.read | job.kill | net | mcp | skill.read / mcp.read |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `plan` | 只读 | allow | deny | deny | deny | allow | allow | deny | deny | allow |
+| `manual` | 工作区 | allow | ask | ask | ask | allow | allow | ask | ask | allow |
+| `acceptEdits` | 工作区 | allow | allow | ask | ask | allow | allow | ask | ask | allow |
+| `dontAsk` | 工作区 | allow | deny | deny | deny | allow | allow | deny | deny | allow |
 
 `job.kill` 在四个预设里都是 allow：它只能停当前会话自己拥有的任务，属于收尾动作，`plan` 对它的放行是规则 10 记录的唯一天花板例外。规则仍可对它下发 deny。
 
@@ -237,12 +233,7 @@ shell 没有“工作区内/外”之分——所有平台都以宿主用户身�
 
 ## git
 
-git 不是普通 shell 命令，而是独立工具（`packages/core/src/tools/git.ts`）。它把仓库分成两个平面：
-
-- **控制面**在宿主进程执行：`init`、`hook_install`。它只接受固定操作，不拼 shell；`hook_install` 把仓库里的 `.githooks/pre-commit` 通过 `core.hooksPath` 注册，而不是写 `.git/hooks`。这个动作是 `git.hooks`，即使 Auto 模式也必须由人批准。
-- **数据面**在宿主进程执行：`status`、`diff`、`log`、`add`、`commit`。工具本身不写 `.git/config` 或 `.git/hooks`；commit 时 git 从 `.githooks` 读取并执行 hook。`GIT_CONFIG_NOSYSTEM=1`、`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_TERMINAL_PROMPT=0`，不允许模型传 `-c`、`--git-dir`、`--work-tree` 等参数。宿主上的 shell 仍可以直接写 `.git/hooks`。
-
-`git.read` 在 plan 下允许；`git.write`、`git.net`、`git.hooks` 按预设询问/拒绝。规则按操作名匹配，例如 `{ "action": "git.write", "resource": "commit", "effect": "allow" }`。grant 键是 `git.read:status`、`git.write:commit`、`git.hooks:hook_install`。
+git 没有独立工具，统一作为普通 shell 命令通过 `shell` 执行，动作是 `exec`（或后台 `exec.background`），按命令规则、预设和当前模式的审批者求值。Plan 模式拒绝 `exec`，因此 Plan 下不执行 git 命令。文件工具（`write`、`edit`）写 `.git/**` 仍受内置 floor 的 `deny` 约束，但 shell 命令以宿主用户身份运行，不受该文件写入 floor 约束；`.git/hooks` 和 `.git/config` 的安全性依赖对 shell 命令的审批与规则把关。
 
 ## 图片查看
 
@@ -268,7 +259,7 @@ git 不是普通 shell 命令，而是独立工具（`packages/core/src/tools/gi
 - `permission/{contain,action,rules,floor,preset,decide,shell,config,files,grants,mode,ask}.ts` 与 `reviewer.ts`；
 - 四种模式 Plan / Ask / Accept edits / Auto；模式 = preset + resolver；
 - Auto 的 reviewer 覆盖 shell（前台与后台）/ 网页 / MCP / 文件动作，拿不准即拒绝；
-- 十四类动作全部接入 `actionOf → resolveAction → decide`；git 由独立 `git` 工具执行，控制面（init/hook_install）与数据面（status/diff/log/add/commit）都在宿主进程；
+- 十类动作全部接入 `actionOf → resolveAction → decide`；git 作为普通命令经 `shell` 走 `exec`；
 - 后台任务运行时 `jobs.ts` 与 `job_list` / `job_output` / `job_kill` 三个工具，owner 作用域由三个表面（TUI、Desktop、headless）注入 `ToolContext`；
 - `view_image` 只读工具与图片附件存储（`attachments.ts`）：只做文件头校验与容器级去元数据，不做像素解码或缩放；`ToolContext.imageInput` 来自模型路由的 `imageInput` 声明；
 - 三层规则文件、`/reload`、`/status`（模式、审批者、规则数、grant 列表），以及 CLI 和 Desktop 的 session grant；

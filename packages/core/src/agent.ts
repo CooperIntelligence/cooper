@@ -30,12 +30,7 @@ import {
   type ToolResult,
 } from "./tools/tool.js";
 import type { ApprovalOutcome, AskResolver, AskReview } from "./permission/ask.js";
-import {
-  isReadOnlyAction,
-  requiresHumanApproval,
-  resolveAction,
-  type Action,
-} from "./permission/action.js";
+import { isReadOnlyAction, resolveAction, type Action } from "./permission/action.js";
 import { makeRoots, type CanonicalRoots } from "./permission/contain.js";
 import { decide, type Decision } from "./permission/decide.js";
 import { MODES, type ModeName } from "./permission/mode.js";
@@ -734,11 +729,7 @@ async function* runAgentLoop(
             approval = "process-grant";
           } else if (verdict.effect === "ask") {
             const approver = options.approve;
-            // Installing a git hook changes code that runs on later commits;
-            // it is never delegated to the Auto reviewer.
-            const resolverKind = requiresHumanApproval(action)
-              ? "human"
-              : MODES[options.mode].resolver;
+            const resolverKind = MODES[options.mode].resolver;
             const reviewer = resolverKind === "reviewer" ? options.resolveAsk : undefined;
             if (resolverKind === "none") {
               denied = true;
