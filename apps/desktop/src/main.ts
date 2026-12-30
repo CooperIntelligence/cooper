@@ -1,7 +1,7 @@
 import path from "node:path";
 import { mkdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, shell, type IpcMainInvokeEvent } from "electron";
 import { cooperBuildChannel, type ModelTier } from "@cooper/core";
 import { probeEndpoint, userConfigFile } from "@cooper/host";
 import { DesktopConnection } from "./connection.js";
@@ -9,6 +9,7 @@ import { DraftStore } from "./drafts.js";
 import type { DesktopEvent } from "./ipc.js";
 import { webLink } from "./links.js";
 import { DesktopRuntime } from "./runtime.js";
+import { DESKTOP_CHROME_COLORS } from "./theme.js";
 
 const internal = cooperBuildChannel === "internal";
 if (internal) {
@@ -24,16 +25,17 @@ function openWindow(): void {
   const pageUrl = pathToFileURL(page).href;
   const icon = path.join(__dirname, "assets", "cooper-icon-512.png");
   const windows = process.platform === "win32";
+  const chromeColors = () => nativeTheme.shouldUseDarkColors ? DESKTOP_CHROME_COLORS.dark : DESKTOP_CHROME_COLORS.light;
   app.dock?.setIcon(icon);
   const window = new BrowserWindow({
     title: internal ? `Cooper Desktop Internal · ${app.getVersion()}` : "Cooper Desktop",
     width: 1150, height: 790, minWidth: 690, minHeight: 510,
     icon,
     show: false,
-    backgroundColor: "#f5f7fa",
+    backgroundColor: chromeColors().background,
     ...(windows ? {
       titleBarStyle: "hidden",
-      titleBarOverlay: { height: 40, color: "#f5f7fa", symbolColor: "#16324f" },
+      titleBarOverlay: { height: 40, color: chromeColors().background, symbolColor: chromeColors().symbol },
     } as const : {}),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -51,6 +53,14 @@ function openWindow(): void {
   if (menu) {
     window.setMenu(menu);
     window.setMenuBarVisibility(false);
+  }
+  if (windows) {
+    nativeTheme.on("updated", () => {
+      if (window.isDestroyed()) return;
+      const colors = chromeColors();
+      window.setBackgroundColor(colors.background);
+      window.setTitleBarOverlay({ height: 40, color: colors.background, symbolColor: colors.symbol });
+    });
   }
   const emit = (event: DesktopEvent) => {
     if (!window.isDestroyed()) window.webContents.send("cooper:event", event);
