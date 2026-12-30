@@ -6,7 +6,7 @@ import { DESKTOP_COMMANDS } from "./commands.js";
 import { formatErrorMessage } from "./errors.js";
 import { formatDuration, formatProcessSummary, formatRelativeTime, presentToolRow, reasoningPreview, type ToolIconKind, type ToolRowModel } from "./tool-presentation.js";
 import type { ActiveTool, ApprovalEvent, ChatMessage, DesktopApi, DesktopCommandResult, DesktopDraft, DesktopEvent, DesktopMode, DesktopState, RunDisplay, ToolDisplay } from "./ipc.js";
-import { renderMarkdown } from "./markdown.js";
+import { codeLanguageLabel, renderMarkdown } from "./markdown.js";
 import { bindModelSetup } from "./model-setup.js";
 
 declare global {
@@ -40,7 +40,6 @@ const allowButton = element<HTMLButtonElement>("allow");
 const allowSessionButton = element<HTMLButtonElement>("allow-session");
 const denyButton = element<HTMLButtonElement>("deny");
 const mode = element<HTMLSelectElement>("mode");
-const autoMode = element<HTMLOptionElement>("mode-auto");
 const sendShortcut = element<HTMLSelectElement>("send-shortcut");
 const composer = element<HTMLFormElement>("composer");
 const sendOptions = element("send-options");
@@ -114,7 +113,7 @@ let promptEditSerial = 0;
 let submitPromptSerial: number | undefined;
 let tierOptionsKey = "";
 
-const commandMenu = bindCommandMenu(prompt, element("command-menu"), availableCommands, saveCurrentDraft);
+const commandMenu = bindCommandMenu(prompt, element("command-menu-list"), availableCommands, saveCurrentDraft);
 
 function availableCommands() {
   return DESKTOP_COMMANDS;
@@ -138,9 +137,7 @@ function isReadOnly(): boolean {
 }
 
 function updateSendButton(): void {
-  const onlyCommands = isReadOnly();
-  sendButton.disabled = working || !state || prompt.readOnly || !prompt.value.trim() ||
-    (Boolean(onlyCommands) && !isSlashInput(prompt.value));
+  sendButton.disabled = working || !state || prompt.readOnly || !prompt.value.trim();
 }
 
 function updateControls(): void {
@@ -153,44 +150,48 @@ function updateControls(): void {
   modelTier.disabled = working || state === null || modelTier.options.length === 0;
   prompt.disabled = state === null;
   prompt.readOnly = state?.draft.pending ?? false;
-  prompt.placeholder = isReadOnly()
-    ? "Conversation is read-only. Local slash commands like /new or /resume still work."
-    : "Ask Cooper about your workspace";
+  prompt.placeholder = "Ask Cooper about your workspace";
   updateSendButton();
   pendingDraft.hidden = !prompt.readOnly;
   keepEditingButton.disabled = working;
   stopButton.hidden = !running;
   sendButton.hidden = running;
-  composer.hidden = state === null || pendingApproval !== undefined;
+  composer.hidden = state === null || pendingApproval !== undefined || isReadOnly();
   if (composer.hidden && sendOptions.matches(":popover-open")) sendOptions.hidePopover();
   commandMenu.refresh();
   const stopping = displayedRun?.status === "stopping";
   stopButton.disabled = stopping;
   approvalStopButton.disabled = stopping;
-  activity.textContent = pendingApproval ? "Approval required" :
+  const activityText = pendingApproval ? "Approval required" :
     stopping ? "Stopping…" :
     activeTools.size > 0 ? "Running tool…" :
     preparingTool ? "Checking approval…" :
     retryStatus || (running ? "Working…" : "");
+  activity.textContent = activityText;
+  activity.hidden = !activityText;
+
   const recoverable = displayedRun?.continuable;
-  runStatus.hidden = !displayedRun || displayedRun.status === "running" || (displayedRun.status === "completed" && !recoverable);
   continueButton.hidden = !recoverable;
   continueButton.disabled = working;
   refreshRunButton.hidden = displayedRun?.status !== "in-use" && displayedRun?.status !== "read-only";
   refreshRunButton.disabled = working;
+  let detailText = "";
   if (displayedRun) {
     const { status, reason, error, stopRequested } = displayedRun;
-    runDetail.textContent = status === "interrupted" && stopRequested ?
+    detailText = status === "interrupted" && stopRequested ?
         (stopRequested === "user-stop" ? "User requested a stop. The run did not record an end." : "Cooper began shutting down. The run did not record an end.") :
       status === "interrupted" ? "Interrupted. End reason unknown." :
-      status === "in-use" ? "Another Cooper process is using this conversation. Refresh after it finishes to load new messages." :
-      status === "read-only" ? "The conversation lock is unavailable. View messages here or use a local command like /new." :
+      status === "in-use" ? "Another Cooper process is using this conversation. Refresh after it finishes, or switch conversations in the sidebar." :
+      status === "read-only" ? "The conversation lock is unavailable. Messages here are read-only; switch conversations or start a new one from the sidebar." :
       status === "stopped" ? (reason === "host-shutdown" ? "Stopped when Cooper closed." : "Stopped by the user.") :
       status === "pending" ? "Message saved. The run has not started." :
       status === "limit-reached" ? "The agent reached its turn limit." :
       status === "failed" ? (error ? `Run failed: ${error}` : reason ? `Run failed (${reason}).` : "Run failed.") : stopping ? "Stopping…" : "";
-    continueButton.textContent = "Continue";
+    runStatus.dataset.tone = status === "failed" || status === "interrupted" ? "error" :
+      status === "in-use" || status === "read-only" || status === "limit-reached" ? "warning" : "neutral";
   }
+  runDetail.textContent = detailText;
+  runStatus.hidden = !displayedRun || displayedRun.status === "running" || (!detailText && !recoverable);
 }
 
 function displayDraft(draft: DesktopDraft): void {
@@ -285,11 +286,33 @@ function finishTraceGroup(options: { forceCollapse?: boolean } = {}): void {
   group.root.open = !options.forceCollapse && failed > 0;
 }
 
+function renderAssistantMarkdown(row: HTMLElement, text: string): void {
+  row.innerHTML = renderMarkdown(text);
+  for (const pre of Array.from(row.querySelectorAll("pre"))) {
+    if (pre.parentElement?.classList.contains("code-block")) continue;
+    const codeEl = pre.querySelector("code");
+    const block = document.createElement("div");
+    block.className = "code-block";
+    pre.parentNode?.insertBefore(block, pre);
+    const header = document.createElement("div");
+    header.className = "code-header";
+    const lang = document.createElement("span");
+    lang.className = "code-lang";
+    lang.textContent = codeLanguageLabel(codeEl?.className ?? "");
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.className = "code-copy";
+    copy.textContent = "Copy";
+    header.append(lang, copy);
+    block.append(header, pre);
+  }
+}
+
 function addMessage({ role, text }: ChatMessage, scroll = true): HTMLElement {
   finishTraceGroup();
   const row = document.createElement("div");
   row.className = "message " + role;
-  if (role === "assistant") row.innerHTML = renderMarkdown(text);
+  if (role === "assistant") renderAssistantMarkdown(row, text);
   else row.textContent = text;
   messages.append(row);
   element("empty").hidden = true;
@@ -305,7 +328,7 @@ function appendAnswer(delta: string): void {
   answer.timer ??= setTimeout(() => {
     answer.timer = undefined;
     const follow = isFollowing();
-    answer.row.innerHTML = renderMarkdown(answer.text);
+    renderAssistantMarkdown(answer.row, answer.text);
     if (follow) scrollToEnd();
   }, 80);
 }
@@ -320,7 +343,7 @@ function finishAnswer(text?: string): void {
   clearTimeout(answer.timer);
   const follow = isFollowing();
   const content = text ?? answer.text;
-  if (content) answer.row.innerHTML = renderMarkdown(content);
+  if (content) renderAssistantMarkdown(answer.row, content);
   else answer.row.remove();
   if (follow) scrollToEnd();
 }
@@ -863,7 +886,21 @@ async function approve(outcome: ApprovalOutcome): Promise<void> {
 }
 
 messages.addEventListener("click", (event) => {
-  const target = event.target instanceof Element ? event.target.closest("a[href]") : null;
+  if (!(event.target instanceof Element)) return;
+  const copyButton = event.target.closest("button.code-copy");
+  if (copyButton instanceof HTMLButtonElement) {
+    const code = copyButton.closest(".code-block")?.querySelector("pre code")?.textContent ?? "";
+    void api.copyText(code).then(() => {
+      copyButton.textContent = "Copied";
+      copyButton.classList.add("copied");
+      setTimeout(() => {
+        copyButton.textContent = "Copy";
+        copyButton.classList.remove("copied");
+      }, 1500);
+    }).catch(showError);
+    return;
+  }
+  const target = event.target.closest("a[href]");
   if (!(target instanceof HTMLAnchorElement)) return;
   event.preventDefault();
   void api.openLink(target.href).catch(showError);

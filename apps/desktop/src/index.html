@@ -63,10 +63,12 @@
         <div id="warnings" class="warning-list" role="status" hidden></div>
         <div id="recovery-banner" class="recovery-banner" role="status" hidden></div>
         <div id="error" class="error" role="alert" hidden></div>
-        <div id="run-status" class="pending-draft run-status" hidden>
-          <span id="run-detail" role="status"></span>
-          <button id="refresh-run" type="button" hidden>Refresh</button>
-          <button id="continue-turn" type="button" hidden>Continue</button>
+        <div id="run-status" class="run-status" role="status" hidden>
+          <span id="run-detail"></span>
+          <div class="run-status-actions">
+            <button id="refresh-run" type="button" hidden>Refresh</button>
+            <button id="continue-turn" class="primary" type="button" hidden>Continue</button>
+          </div>
         </div>
         <section id="approval" class="approval" aria-labelledby="approval-title" tabindex="-1" hidden>
           <div class="approval-head">
@@ -95,12 +97,19 @@
           </div>
         </section>
         <form id="composer" hidden>
-          <div id="command-menu" class="command-menu" role="listbox" aria-label="Commands" hidden></div>
+          <div id="command-menu" class="command-menu" hidden>
+            <div id="command-menu-list" role="listbox" aria-label="Commands"></div>
+            <div class="command-menu-footer" aria-hidden="true">
+              <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
+              <span><kbd>↵</kbd> Select</span>
+              <span><kbd>Esc</kbd> Dismiss</span>
+            </div>
+          </div>
           <div id="pending-draft" class="pending-draft" hidden>
             <span>This draft may have been sent. Check the conversation before sending it again.</span>
             <button id="keep-editing" type="button">Keep editing</button>
           </div>
-          <textarea id="prompt" aria-label="Message" aria-autocomplete="list" aria-controls="command-menu" rows="2" placeholder="Ask Cooper about your workspace"></textarea>
+          <textarea id="prompt" aria-label="Message" aria-autocomplete="list" aria-controls="command-menu-list" rows="2" placeholder="Ask Cooper about your workspace"></textarea>
           <div class="composer-actions">
             <label class="composer-label">Approvals
               <select id="mode">
@@ -121,8 +130,8 @@
                 <option value="shift-enter">Shift+Enter</option>
               </select>
             </div>
+            <span id="activity" role="status" hidden></span>
             <div class="composer-readouts">
-              <span id="activity" role="status"></span>
               <select id="model-tier" class="model-tier" aria-label="Model tier" hidden></select>
               <span id="model" class="model"></span>
             </div>

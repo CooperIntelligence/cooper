@@ -20,6 +20,11 @@ for (const tag of ["th_open", "td_open"] as const) {
   };
 }
 
+export function codeLanguageLabel(className: string): string {
+  const match = /(?:^|\s)language-([^\s]+)/.exec(className);
+  return match?.[1] || "text";
+}
+
 export function renderMarkdown(source: string): string {
   return markdown.render(source);
 }

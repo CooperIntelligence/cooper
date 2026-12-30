@@ -1,7 +1,7 @@
 import path from "node:path";
 import { mkdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, shell, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, shell, type IpcMainInvokeEvent } from "electron";
 import { cooperBuildChannel, type ModelTier } from "@cooper/core";
 import { probeEndpoint, userConfigFile } from "@cooper/host";
 import { DesktopConnection } from "./connection.js";
@@ -172,6 +172,10 @@ function openWindow(): void {
     const address = typeof url === "string" ? webLink(url) : undefined;
     if (!address) throw new Error("Invalid web link.");
     return shell.openExternal(address);
+  });
+  handle("cooper:copy", (text) => {
+    if (typeof text !== "string" || text.length > 1_000_000) throw new Error("Invalid clipboard text.");
+    return clipboard.writeText(text);
   });
 
   window.webContents.on("will-navigate", (event) => event.preventDefault());
