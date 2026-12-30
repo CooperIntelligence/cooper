@@ -20,6 +20,14 @@ function sectionIds(id: string): Set<string> {
   return new Set(Array.from(sectionBody(id).matchAll(/id="([^"]+)"/g), (match) => match[1]!));
 }
 
+it("disables native image dragging on static brand images", () => {
+  const css = readFileSync(path.join(srcDir, "styles.css"), "utf8");
+  const tags = Array.from(html.matchAll(/<img\b[^>]*>/g), (match) => match[0]);
+  expect(tags.length).toBeGreaterThanOrEqual(3);
+  for (const tag of tags) expect(tag, tag).toContain('draggable="false"');
+  expect(css).toContain("-webkit-user-drag: none");
+});
+
 it("renders static chrome icons as inline SVG without native selects or data-URI CSP exceptions", () => {
   expect(html).not.toContain("⌨");
   expect(html).not.toContain("sidebar-icon");
