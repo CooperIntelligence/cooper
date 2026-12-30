@@ -3,7 +3,7 @@ import { isSlashInput } from "@cooper/host/commands";
 import { bindCommandMenu } from "./command-menu.js";
 import { DESKTOP_COMMANDS } from "./commands.js";
 import { formatErrorMessage } from "./errors.js";
-import { formatRelativeTime, presentToolRow, reasoningPreview, type ToolIconKind, type ToolRowModel } from "./tool-presentation.js";
+import { formatDuration, formatProcessSummary, formatRelativeTime, presentToolRow, reasoningPreview, type ToolIconKind, type ToolRowModel } from "./tool-presentation.js";
 import type { ActiveTool, ApprovalEvent, ChatMessage, DesktopApi, DesktopCommandResult, DesktopDraft, DesktopEvent, DesktopMode, DesktopState, RunDisplay, ToolDisplay } from "./ipc.js";
 import { renderMarkdown } from "./markdown.js";
 import { bindModelSetup } from "./model-setup.js";
@@ -93,11 +93,9 @@ type TraceGroupView = {
   meta: HTMLSpanElement;
   body: HTMLElement;
   startedAt: number;
-  live: boolean;
 };
 let traceGroup: TraceGroupView | undefined;
-let lastTraceGroup: TraceGroupView | undefined;
-let liveTool: (ActiveTool & { card: ToolCard; timer: ReturnType<typeof setInterval> }) | undefined;
+const activeTools = new Map<string, ActiveTool & { card: ToolCard; timer: ReturnType<typeof setInterval> }>();
 let pendingApproval: string | undefined;
 let preparingTool = false;
 let working = false;
@@ -170,7 +168,7 @@ function updateControls(): void {
   approvalStopButton.disabled = stopping;
   activity.textContent = pendingApproval ? "Approval required" :
     stopping ? "Stopping…" :
-    liveTool ? "Running tool…" :
+    activeTools.size > 0 ? "Running tool…" :
     preparingTool ? "Checking approval…" :
     retryStatus || (running ? "Working…" : "");
   const recoverable = displayedRun?.continuable;
@@ -230,20 +228,23 @@ function iconSpan(kind: ToolIconKind | "chevron", className: string): HTMLSpanEl
   return span;
 }
 
-function updateTraceGroupMeta(): void {
-  if (!traceGroup) return;
-  const tools = Array.from(traceGroup.body.children).filter((el) => el.classList.contains("tool"));
-  const failed = tools.filter((el) => {
+function groupCounts(body: HTMLElement): { tools: number; failed: number } {
+  const rows = Array.from(body.children).filter((el) => el.classList.contains("tool"));
+  const failed = rows.filter((el) => {
     const tone = (el as HTMLElement).dataset.tone;
     return tone === "error" || tone === "denied";
   }).length;
-  const parts: string[] = [];
-  if (tools.length > 0) parts.push(`${tools.length} tool${tools.length === 1 ? "" : "s"}`);
-  if (failed > 0) parts.push(`${failed} failed`);
-  traceGroup.meta.textContent = parts.join(" · ");
+  return { tools: rows.length, failed };
 }
 
-function ensureTraceGroup(): NonNullable<typeof traceGroup> {
+function updateTraceGroupMeta(): void {
+  if (!traceGroup) return;
+  const { tools, failed } = groupCounts(traceGroup.body);
+  traceGroup.meta.textContent = formatProcessSummary(tools, failed);
+  traceGroup.meta.classList.toggle("has-failure", failed > 0);
+}
+
+function ensureTraceGroup(): TraceGroupView {
   if (traceGroup) return traceGroup;
   const follow = isFollowing();
   const root = document.createElement("details");
@@ -253,7 +254,7 @@ function ensureTraceGroup(): NonNullable<typeof traceGroup> {
   summary.className = "trace-group-summary";
   const title = document.createElement("span");
   title.className = "trace-group-title";
-  title.textContent = running ? "Working" : "Process";
+  title.textContent = running ? "Working…" : "Process";
   const meta = document.createElement("span");
   meta.className = "trace-group-meta";
   summary.append(iconSpan("chevron", "trace-chevron"), title, meta);
@@ -262,25 +263,25 @@ function ensureTraceGroup(): NonNullable<typeof traceGroup> {
   root.append(summary, body);
   messages.append(root);
   element("empty").hidden = true;
-  traceGroup = { root, title, meta, body, startedAt: Date.now(), live: running };
+  traceGroup = { root, title, meta, body, startedAt: Date.now() };
   updateTraceGroupMeta();
   if (follow) scrollToEnd();
   return traceGroup;
 }
 
-function finishTraceGroup(statusText?: string): void {
-  if (!traceGroup) return;
-  lastTraceGroup = traceGroup;
-  if (traceGroup.body.children.length === 0) {
-    traceGroup.root.remove();
-    lastTraceGroup = undefined;
-  } else {
-    const suffix = traceGroup.live ? ` · ${formatDuration(Date.now() - traceGroup.startedAt)}` : "";
-    const title = statusText ?? (traceGroup.title.textContent === "Working" ? "Process" : traceGroup.title.textContent);
-    traceGroup.title.textContent = `${title}${suffix}`;
-    updateTraceGroupMeta();
-  }
+function finishTraceGroup(options: { forceCollapse?: boolean } = {}): void {
+  const group = traceGroup;
+  if (!group) return;
   traceGroup = undefined;
+  if (group.body.children.length === 0) {
+    group.root.remove();
+    return;
+  }
+  const { tools, failed } = groupCounts(group.body);
+  group.title.textContent = tools === 0 ? "Reasoning" : "Process";
+  group.meta.textContent = formatProcessSummary(tools, failed, Date.now() - group.startedAt);
+  group.meta.classList.toggle("has-failure", failed > 0);
+  group.root.open = !options.forceCollapse && failed > 0;
 }
 
 function addMessage({ role, text }: ChatMessage, scroll = true): HTMLElement {
@@ -417,18 +418,10 @@ function applyToolModel(card: ToolCard, model: ToolRowModel, durationMs?: number
   card.content.hidden = !model.detail;
   card.chevron.hidden = !model.detail;
   card.details.classList.toggle("no-detail", !model.detail);
+  if (model.tone === "error" && model.detail) card.details.open = true;
   if (durationMs !== undefined) {
     card.duration.textContent = durationMs < 1000 ? "" : formatDuration(durationMs);
   }
-}
-
-function formatDuration(ms: number): string {
-  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-  if (totalSeconds < 60) return `${totalSeconds}s`;
-  const minutes = Math.floor(totalSeconds / 60);
-  return minutes >= 60
-    ? `${Math.floor(minutes / 60)}h ${minutes % 60}m`
-    : `${minutes}m ${totalSeconds % 60}s`;
 }
 
 function addTool(result: ToolDisplay, card?: ToolCard, scroll = true): void {
@@ -442,36 +435,43 @@ function addTool(result: ToolDisplay, card?: ToolCard, scroll = true): void {
   if (follow) scrollToEnd();
 }
 
-function clearActiveTool(): ToolCard | undefined {
-  if (!liveTool) return undefined;
-  const { card, timer } = liveTool;
-  clearInterval(timer);
-  liveTool = undefined;
-  return card;
+function clearActiveTool(callId: string): { card: ToolCard; summary: string; toolName?: string } | undefined {
+  const entry = activeTools.get(callId);
+  if (!entry) return undefined;
+  clearInterval(entry.timer);
+  activeTools.delete(callId);
+  return entry;
+}
+
+function clearAllActiveTools(): void {
+  for (const id of Array.from(activeTools.keys())) clearActiveTool(id);
 }
 
 function showActiveTool(tool: ActiveTool): void {
-  if (liveTool?.callId === tool.callId) return;
+  if (activeTools.has(tool.callId)) return;
+  if (liveAnswer) finishAnswer();
   const follow = isFollowing();
-  clearActiveTool();
   const card = addToolCard();
   applyToolModel(card, presentToolRow({ summary: tool.summary, toolName: tool.toolName, running: true }), 0);
-  const update = () => { card.duration.textContent = formatDuration(Date.now() - tool.startedAt); };
+  const update = () => {
+    const elapsed = Date.now() - tool.startedAt;
+    card.duration.textContent = elapsed < 1000 ? "" : formatDuration(elapsed);
+  };
   update();
   updateTraceGroupMeta();
   if (follow) scrollToEnd();
-  liveTool = { ...tool, card, timer: setInterval(update, 1000) };
+  activeTools.set(tool.callId, { ...tool, card, timer: setInterval(update, 1000) });
 }
 
-function showInterruptedTool(): void {
-  const tool = liveTool;
-  if (!tool) return;
-  addTool({ role: "tool", toolName: tool.toolName, summary: tool.summary, text: "The run ended before a tool result was recorded.",
-    status: "interrupted", isError: true }, clearActiveTool());
+function showInterruptedTool(callId: string): void {
+  const entry = clearActiveTool(callId);
+  if (!entry) return;
+  addTool({ role: "tool", toolName: entry.toolName, summary: entry.summary, text: "The run ended before a tool result was recorded.",
+    status: "interrupted", isError: true }, entry.card);
+  updateTraceGroupMeta();
 }
 
-function addPersistedReasoning(text: string, scroll = true): void {
-  const follow = scroll && isFollowing();
+function createReasoningCard(): { details: HTMLDetailsElement; preview: HTMLSpanElement; content: HTMLPreElement } {
   const details = document.createElement("details");
   details.className = "reasoning trace-item";
   details.dataset.tone = "muted";
@@ -486,16 +486,23 @@ function addPersistedReasoning(text: string, scroll = true): void {
   sep.textContent = "·";
   const preview = document.createElement("span");
   preview.className = "trace-preview";
-  preview.textContent = reasoningPreview(text);
   const labelWrap = document.createElement("span");
   labelWrap.className = "trace-label reasoning-line";
   labelWrap.append(kind, sep, preview);
   summary.append(iconSpan("reasoning", "trace-icon"), labelWrap, iconSpan("chevron", "trace-chevron"));
   const content = document.createElement("pre");
   content.className = "trace-detail reasoning-detail";
-  content.textContent = text;
   details.append(summary, content);
   ensureTraceGroup().body.append(details);
+  return { details, preview, content };
+}
+
+function addPersistedReasoning(text: string, scroll = true): void {
+  const follow = scroll && isFollowing();
+  const { preview, content } = createReasoningCard();
+  preview.textContent = reasoningPreview(text);
+  content.textContent = text;
+  updateTraceGroupMeta();
   if (follow) scrollToEnd();
 }
 
@@ -503,31 +510,12 @@ function appendReasoning(delta: string): void {
   if (!delta) return;
   const follow = isFollowing();
   if (!liveReasoning) {
-    const details = document.createElement("details");
-    details.className = "reasoning trace-item";
-    details.dataset.tone = "muted";
-    details.open = state?.expandReasoning ?? false;
-    const summary = document.createElement("summary");
-    summary.className = "trace-summary";
-    const kind = document.createElement("span");
-    kind.className = "trace-kind";
-    kind.textContent = "Think";
-    const sep = document.createElement("span");
-    sep.className = "trace-sep";
-    sep.textContent = "·";
-    liveReasoningPreview = document.createElement("span");
-    liveReasoningPreview.className = "trace-preview";
-    const labelWrap = document.createElement("span");
-    labelWrap.className = "trace-label reasoning-line";
-    labelWrap.append(kind, sep, liveReasoningPreview);
-    summary.append(iconSpan("reasoning", "trace-icon"), labelWrap, iconSpan("chevron", "trace-chevron"));
-    const content = document.createElement("pre");
-    content.className = "trace-detail reasoning-detail";
+    const { preview, content } = createReasoningCard();
     content.setAttribute("aria-live", "off");
     liveReasoning = document.createTextNode("");
+    liveReasoningPreview = preview;
     content.append(liveReasoning);
-    details.append(summary, content);
-    ensureTraceGroup().body.append(details);
+    updateTraceGroupMeta();
   }
   liveReasoning.appendData(delta);
   if (liveReasoningPreview) liveReasoningPreview.textContent = reasoningPreview(liveReasoning.data);
@@ -589,23 +577,30 @@ function displayState(next: DesktopState, resetConversation: boolean): void {
     displayDraft(next.draft);
     messages.replaceChildren();
     traceGroup = undefined;
-    lastTraceGroup = undefined;
     clearTimeout(liveAnswer?.timer);
     liveAnswer = undefined;
     liveReasoning = undefined;
     liveReasoningPreview = undefined;
-    clearActiveTool();
+    clearAllActiveTools();
     for (const message of next.messages) {
       if (message.role === "reasoning") addPersistedReasoning(message.text, false);
       else if (message.role === "context-note") addContextNote(message.summary, message.text, false);
       else if (message.role === "tool") addTool(message, undefined, false);
       else addMessage(message, false);
     }
-    finishTraceGroup();
+    preparingTool = Boolean(next.preparingTool);
+    let activeGroup: TraceGroupView | undefined;
+    if (next.activeTool) {
+      showActiveTool(next.activeTool);
+      activeGroup = traceGroup;
+    } else {
+      finishTraceGroup({ forceCollapse: true });
+    }
+    for (const group of messages.querySelectorAll<HTMLDetailsElement>("details.trace-group")) {
+      if (group !== activeGroup?.root) group.open = false;
+    }
     const empty = element("empty");
     empty.hidden = next.messages.length > 0 || next.activeTool !== undefined;
-    preparingTool = Boolean(next.preparingTool);
-    if (next.activeTool) showActiveTool(next.activeTool);
     scrollToEnd();
   }
 }
@@ -644,7 +639,7 @@ async function transition(operation: () => Promise<DesktopState | null>, resetCo
     preparingTool = false;
     if (failed) discardLiveStream();
     else finishAnswer();
-    showInterruptedTool();
+    for (const callId of Array.from(activeTools.keys())) showInterruptedTool(callId);
     finishTraceGroup();
     liveReasoning = undefined;
     liveReasoningPreview = undefined;
@@ -661,16 +656,9 @@ function receive(event: DesktopEvent): void {
     case "run": {
       displayedRun = event.run;
       if (event.run.status !== "running") retryStatus = "";
-      const labels: Partial<Record<RunDisplay["status"], string>> = {
-        completed: "Completed", stopped: "Stopped", failed: "Failed",
-        interrupted: "Interrupted", "limit-reached": "Turn limit reached",
-      };
-      const label = labels[event.run.status];
-      if (label) {
-        if (traceGroup) finishTraceGroup(label);
-        else if (lastTraceGroup?.live) {
-          lastTraceGroup.title.textContent = `${label} · ${formatDuration(Date.now() - lastTraceGroup.startedAt)}`;
-        }
+      if (event.run.status === "completed" || event.run.status === "stopped" || event.run.status === "failed" ||
+          event.run.status === "interrupted" || event.run.status === "limit-reached") {
+        finishTraceGroup();
       }
       break;
     }
@@ -731,10 +719,10 @@ function receive(event: DesktopEvent): void {
     case "tool":
       preparingTool = false;
       addTool({ role: "tool", toolName: event.toolName, summary: event.summary, text: event.content, isError: event.isError,
-        durationMs: event.durationMs, status: event.status }, liveTool?.callId === event.callId ? clearActiveTool() : undefined);
+        durationMs: event.durationMs, status: event.status }, clearActiveTool(event.callId)?.card);
       break;
     case "tool-interrupted":
-      if (liveTool?.callId === event.callId) showInterruptedTool();
+      showInterruptedTool(event.callId);
       break;
     case "approval":
       preparingTool = false;

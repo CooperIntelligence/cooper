@@ -66,6 +66,23 @@ export function presentToolRow(input: ToolRowInput): ToolRowModel {
   return { icon, label, detail, statusText: "", tone: "ok" };
 }
 
+export function formatDuration(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  if (totalSeconds < 60) return `${totalSeconds}s`;
+  const minutes = Math.floor(totalSeconds / 60);
+  return minutes >= 60
+    ? `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+    : `${minutes}m ${totalSeconds % 60}s`;
+}
+
+export function formatProcessSummary(toolCount: number, failedCount: number, durationMs?: number): string {
+  const parts: string[] = [];
+  if (toolCount > 0) parts.push(`${toolCount} tool${toolCount === 1 ? "" : "s"}`);
+  if (failedCount > 0) parts.push(`${failedCount} failed`);
+  if (durationMs !== undefined && durationMs >= 1000) parts.push(formatDuration(durationMs));
+  return parts.join(" · ");
+}
+
 export function reasoningPreview(text: string, maxChars = 160): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > maxChars ? `${flat.slice(0, maxChars - 1)}…` : flat;
