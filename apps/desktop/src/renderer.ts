@@ -4,7 +4,7 @@ import { approvalBadges } from "./approval-presentation.js";
 import { bindCommandMenu } from "./command-menu.js";
 import { DESKTOP_COMMANDS } from "./commands.js";
 import { formatErrorMessage } from "./errors.js";
-import { formatDuration, formatProcessSummary, formatRelativeTime, presentToolRow, reasoningPreview, type ToolIconKind, type ToolRowModel } from "./tool-presentation.js";
+import { formatDuration, formatProcessSummary, formatRelativeTime, groupSessionsByDate, presentToolRow, reasoningPreview, type ToolIconKind, type ToolRowModel } from "./tool-presentation.js";
 import type { ActiveTool, ApprovalEvent, ChatMessage, DesktopApi, DesktopCommandResult, DesktopDraft, DesktopEvent, DesktopMode, DesktopState, RunDisplay, ToolDisplay } from "./ipc.js";
 import { codeLanguageLabel, renderMarkdown } from "./markdown.js";
 import { bindModelSetup } from "./model-setup.js";
@@ -49,6 +49,7 @@ const pendingDraft = element("pending-draft");
 const keepEditingButton = element<HTMLButtonElement>("keep-editing");
 const sessions = element("sessions");
 const sessionsEmpty = element("sessions-empty");
+const starterChips = element("starter-chips");
 const messages = element("messages");
 const conversation = element("conversation");
 const approval = element("approval");
@@ -75,6 +76,8 @@ if (savedShortcut && Array.from(sendShortcut.options).some((option) => option.va
 }
 function displaySendShortcut(): void {
   sendButton.title = `Send (${sendShortcut.selectedOptions[0]?.textContent})`;
+  const sendKey = sendShortcut.value === "mod-enter" ? "Ctrl/⌘+Enter" : sendShortcut.value === "shift-enter" ? "Shift+Enter" : "Enter";
+  element("empty-hint").textContent = `${sendKey} to send · type / for commands`;
 }
 
 sendShortcut.addEventListener("change", () => {
@@ -157,6 +160,7 @@ function updateControls(): void {
   stopButton.hidden = !running;
   sendButton.hidden = running;
   composer.hidden = state === null || pendingApproval !== undefined || isReadOnly();
+  starterChips.hidden = composer.hidden || main.dataset.view !== "new";
   if (composer.hidden && sendOptions.matches(":popover-open")) sendOptions.hidePopover();
   commandMenu.refresh();
   const stopping = displayedRun?.status === "stopping";
@@ -550,13 +554,16 @@ function displayState(next: DesktopState, resetConversation: boolean): void {
   state = next;
   displayedRun = next.run;
   main.dataset.view = next.sessionId === null ? "new" : "chat";
+  const workspaceName = next.root.split(/[\\/]/).filter(Boolean).at(-1) ?? next.root;
+  element("workspace-name").textContent = workspaceName;
   const workspacePath = element("workspace-path");
-  workspacePath.hidden = false;
   workspacePath.title = next.root;
   workspacePath.textContent = next.root;
+  openButton.title = next.root;
+  openButton.setAttribute("aria-label", `Workspace ${next.root}. Open or change workspace`);
   newWorkspaceLabel.textContent = next.root;
   newWorkspace.title = next.root;
-  newWorkspace.setAttribute("aria-label", `Change workspace from ${newWorkspace.textContent}`);
+  newWorkspace.setAttribute("aria-label", `Change workspace from ${workspaceName}`);
   model.textContent = next.model;
   model.title = next.model;
   model.hidden = next.modelTierOptions.length > 0;
@@ -581,20 +588,25 @@ function displayState(next: DesktopState, resetConversation: boolean): void {
   const title = element("conversation-title");
   title.textContent = active?.title ?? "New conversation";
   title.title = active?.title ?? "";
-  sessions.replaceChildren(...next.sessions.map(({ id, title, updatedAt }) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    const label = document.createElement("span");
-    label.className = "session-item-title";
-    label.textContent = title;
-    const time = document.createElement("span");
-    time.className = "session-item-time";
-    time.textContent = formatRelativeTime(updatedAt);
-    button.append(label, time);
-    button.title = `${title}\n${id}`;
-    if (id === next.sessionId) button.setAttribute("aria-current", "true");
-    button.addEventListener("click", () => { void transition(() => api.restoreSession(id)); });
-    return button;
+  sessions.replaceChildren(...groupSessionsByDate(next.sessions).flatMap(({ label, items }) => {
+    const heading = document.createElement("div");
+    heading.className = "session-group-label";
+    heading.textContent = label;
+    return [heading, ...items.map(({ id, title, updatedAt }) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      const labelSpan = document.createElement("span");
+      labelSpan.className = "session-item-title";
+      labelSpan.textContent = title;
+      const time = document.createElement("span");
+      time.className = "session-item-time";
+      time.textContent = formatRelativeTime(updatedAt);
+      button.append(labelSpan, time);
+      button.title = `${title}\n${id}`;
+      if (id === next.sessionId) button.setAttribute("aria-current", "true");
+      button.addEventListener("click", () => { void transition(() => api.restoreSession(id)); });
+      return button;
+    })];
   }));
   sessionsEmpty.hidden = next.sessions.length > 0;
   if (resetConversation) {
@@ -1016,6 +1028,13 @@ for (const button of [openButton, newWorkspace]) {
   button.addEventListener("click", () => { void transition(() => api.openWorkspace()).then(focusNewPrompt); });
 }
 newButton.addEventListener("click", () => { void transition(() => api.newChat()).then(focusNewPrompt); });
+starterChips.addEventListener("click", (event) => {
+  const chip = event.target instanceof Element ? event.target.closest(".starter-chip") : null;
+  if (!(chip instanceof HTMLButtonElement) || prompt.disabled || prompt.readOnly) return;
+  prompt.value = chip.textContent ?? "";
+  prompt.dispatchEvent(new Event("input", { bubbles: true }));
+  prompt.focus();
+});
 mode.addEventListener("change", () => { void transition(() => api.setMode(mode.value as DesktopMode), false); });
 modelTier.addEventListener("change", () => { void transition(() => api.setModelTier(modelTier.value), false); });
 allowButton.addEventListener("click", () => { void approve("allow"); });

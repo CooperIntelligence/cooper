@@ -22,11 +22,15 @@
     </header>
     <aside id="sidebar" class="sidebar">
       <div class="brand"><img src="assets/cooper-code-logo.png" alt="Cooper Code" width="308" height="72"></div>
-      <button id="open-workspace" class="folder" type="button">
-        <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.4 1.6h5A1.5 1.5 0 0 1 14 6.1v5.4a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/></svg>
-        <span>Open workspace</span>
+      <div class="sidebar-label">Workspace</div>
+      <button id="open-workspace" class="folder" type="button" title="Open or change workspace">
+        <svg class="ui-icon folder-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.4 1.6h5A1.5 1.5 0 0 1 14 6.1v5.4a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/></svg>
+        <span class="workspace-card-text">
+          <span id="workspace-name">Open workspace</span>
+          <span id="workspace-path" class="workspace-path"></span>
+        </span>
+        <svg class="ui-icon workspace-chevron" viewBox="0 0 16 16" aria-hidden="true"><polyline points="6 3.5 10.5 8 6 12.5"/></svg>
       </button>
-      <div id="workspace-path" class="workspace-path" hidden></div>
       <div class="session-heading"><h2>Conversations</h2><button id="new-chat" type="button" aria-label="New conversation" title="New conversation"><svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg></button></div>
       <nav id="sessions" aria-label="Conversations"></nav>
       <p id="sessions-empty" class="sessions-empty" hidden>No conversations yet</p>
@@ -44,7 +48,10 @@
         <button id="session-grants" class="topbar-grants" type="button" hidden>Grants · 0</button>
       </header>
       <section id="conversation" class="conversation" aria-label="Conversation">
-        <p id="empty" class="empty" hidden>Start a conversation.</p>
+        <div id="empty" class="empty" hidden>
+          <p class="empty-title">Start a conversation.</p>
+          <p id="empty-hint" class="empty-hint"></p>
+        </div>
         <div id="messages" class="messages" role="log" aria-label="Messages"></div>
       </section>
       <div class="bottom">
@@ -141,6 +148,11 @@
             </div>
           </div>
         </form>
+        <div id="starter-chips" class="starter-chips" hidden>
+          <button type="button" class="starter-chip">Explain the structure of this project</button>
+          <button type="button" class="starter-chip">Run the test suite and summarize failures</button>
+          <button type="button" class="starter-chip">Review uncommitted changes for bugs</button>
+        </div>
       </div>
     </main>
     <dialog id="command-output" class="command-output" aria-labelledby="command-title">

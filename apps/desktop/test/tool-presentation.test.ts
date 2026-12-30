@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDuration, formatProcessSummary, formatRelativeTime, presentToolRow, reasoningPreview, toolIconKind } from "../src/tool-presentation.js";
+import { formatDuration, formatProcessSummary, formatRelativeTime, groupSessionsByDate, presentToolRow, reasoningPreview, toolIconKind } from "../src/tool-presentation.js";
 
 describe("tool row presentation", () => {
   it("collapses shell summaries into a clean one-line description and keeps command + output in detail", () => {
@@ -77,5 +77,22 @@ describe("tool row presentation", () => {
     expect(formatRelativeTime("2026-12-25T12:00:00.000Z", now)).toBe("3d");
     expect(formatRelativeTime("2026-12-13T12:00:00.000Z", now)).toBe("15d");
     expect(formatRelativeTime("not-a-date", now)).toBe("");
+  });
+
+  it("groups sessions into local-day buckets sorted newest first and drops empty groups", () => {
+    const now = new Date("2026-12-30T18:00:00").getTime();
+    const groups = groupSessionsByDate([
+      { id: "old", updatedAt: "2026-12-10T09:00:00" },
+      { id: "bad", updatedAt: "not-a-date" },
+      { id: "today-early", updatedAt: "2026-12-30T00:05:00" },
+      { id: "yesterday", updatedAt: "2026-12-29T23:50:00" },
+      { id: "today-late", updatedAt: "2026-12-30T16:30:00" },
+    ], now);
+    expect(groups.map(({ label, items }) => [label, items.map(({ id }) => id)])).toEqual([
+      ["Today", ["today-late", "today-early"]],
+      ["Yesterday", ["yesterday"]],
+      ["Earlier", ["old", "bad"]],
+    ]);
+    expect(groupSessionsByDate([], now)).toEqual([]);
   });
 });
