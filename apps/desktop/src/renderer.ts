@@ -2,6 +2,7 @@ import type { ApprovalOutcome } from "@cooper/core";
 import { isSlashInput } from "@cooper/host/commands";
 import { approvalBadges } from "./approval-presentation.js";
 import { bindCommandMenu } from "./command-menu.js";
+import { Dropdown } from "./dropdown.js";
 import { DESKTOP_COMMANDS } from "./commands.js";
 import { formatErrorMessage } from "./errors.js";
 import { formatDuration, formatProcessSummary, formatRelativeTime, groupSessionsByDate, presentToolRow, reasoningPreview, type ToolIconKind, type ToolRowModel } from "./tool-presentation.js";
@@ -39,8 +40,25 @@ const approvalStopButton = element<HTMLButtonElement>("stop-approval");
 const allowButton = element<HTMLButtonElement>("allow");
 const allowSessionButton = element<HTMLButtonElement>("allow-session");
 const denyButton = element<HTMLButtonElement>("deny");
-const mode = element<HTMLSelectElement>("mode");
-const sendShortcut = element<HTMLSelectElement>("send-shortcut");
+const modeDropdown = new Dropdown(element<HTMLButtonElement>("mode"), element("mode-menu"), {
+  options: [
+    { value: "ask", label: "Ask" },
+    { value: "plan", label: "Plan · Read only" },
+    { value: "acceptEdits", label: "Accept edits" },
+    { value: "auto", label: "Auto · Reviewed commands" },
+  ],
+  value: "ask",
+  preferAbove: true,
+});
+const sendShortcutDropdown = new Dropdown(element<HTMLButtonElement>("send-shortcut"), element("send-shortcut-menu"), {
+  options: [
+    { value: "enter", label: "Enter" },
+    { value: "mod-enter", label: "Ctrl/⌘+Enter" },
+    { value: "shift-enter", label: "Shift+Enter" },
+  ],
+  value: "enter",
+  preferAbove: true,
+});
 const composer = element<HTMLFormElement>("composer");
 const sendOptions = element("send-options");
 const model = element("model");
@@ -63,7 +81,10 @@ const approvalBadgesBox = element("approval-badges");
 const sessionConfirm = element("session-confirm");
 const cancelSessionGrant = element<HTMLButtonElement>("cancel-session-grant");
 const confirmSessionGrant = element<HTMLButtonElement>("confirm-session-grant");
-const modelTier = element<HTMLSelectElement>("model-tier");
+const modelTierDropdown = new Dropdown(element<HTMLButtonElement>("model-tier"), element("model-tier-menu"), {
+  placeholder: "Model tier",
+  preferAbove: true,
+});
 const runStatus = element("run-status");
 const runDetail = element("run-detail");
 const continueButton = element<HTMLButtonElement>("continue-turn");
@@ -71,17 +92,17 @@ const commandOutput = element<HTMLDialogElement>("command-output");
 
 const sendShortcutKey = "cooper.desktop.sendShortcut";
 const savedShortcut = localStorage.getItem(sendShortcutKey);
-if (savedShortcut && Array.from(sendShortcut.options).some((option) => option.value === savedShortcut)) {
-  sendShortcut.value = savedShortcut;
+if (savedShortcut && sendShortcutDropdown.hasOption(savedShortcut)) {
+  sendShortcutDropdown.value = savedShortcut;
 }
 function displaySendShortcut(): void {
-  sendButton.title = `Send (${sendShortcut.selectedOptions[0]?.textContent})`;
-  const sendKey = sendShortcut.value === "mod-enter" ? "Ctrl/⌘+Enter" : sendShortcut.value === "shift-enter" ? "Shift+Enter" : "Enter";
+  sendButton.title = `Send (${sendShortcutDropdown.selectedLabel})`;
+  const sendKey = sendShortcutDropdown.value === "mod-enter" ? "Ctrl/⌘+Enter" : sendShortcutDropdown.value === "shift-enter" ? "Shift+Enter" : "Enter";
   element("empty-hint").textContent = `${sendKey} to send · type / for commands`;
 }
 
-sendShortcut.addEventListener("change", () => {
-  localStorage.setItem(sendShortcutKey, sendShortcut.value);
+sendShortcutDropdown.trigger.addEventListener("change", () => {
+  localStorage.setItem(sendShortcutKey, sendShortcutDropdown.value);
   displaySendShortcut();
 });
 displaySendShortcut();
@@ -149,8 +170,8 @@ function updateControls(): void {
   settingsButton.disabled = working;
   newButton.disabled = working || state === null;
   for (const button of sessions.querySelectorAll("button")) button.disabled = working;
-  mode.disabled = working || isReadOnly() || state === null;
-  modelTier.disabled = working || state === null || modelTier.options.length === 0;
+  modeDropdown.disabled = working || isReadOnly() || state === null;
+  modelTierDropdown.disabled = working || state === null || modelTierDropdown.optionCount === 0;
   prompt.disabled = state === null;
   prompt.readOnly = state?.draft.pending ?? false;
   prompt.placeholder = "Ask Cooper about your workspace";
@@ -161,7 +182,11 @@ function updateControls(): void {
   sendButton.hidden = running;
   composer.hidden = state === null || pendingApproval !== undefined || isReadOnly();
   starterChips.hidden = composer.hidden || main.dataset.view !== "new";
-  if (composer.hidden && sendOptions.matches(":popover-open")) sendOptions.hidePopover();
+  if (composer.hidden) {
+    if (sendOptions.matches(":popover-open")) sendOptions.hidePopover();
+    modeDropdown.close();
+    modelTierDropdown.close();
+  }
   commandMenu.refresh();
   const stopping = displayedRun?.status === "stopping";
   stopButton.disabled = stopping;
@@ -567,19 +592,14 @@ function displayState(next: DesktopState, resetConversation: boolean): void {
   model.textContent = next.model;
   model.title = next.model;
   model.hidden = next.modelTierOptions.length > 0;
-  mode.value = next.mode;
+  modeDropdown.value = next.mode;
   const nextTierOptionsKey = JSON.stringify(next.modelTierOptions);
   if (nextTierOptionsKey !== tierOptionsKey) {
     tierOptionsKey = nextTierOptionsKey;
-    modelTier.replaceChildren(...next.modelTierOptions.map(({ value, label }) => {
-      const option = document.createElement("option");
-      option.value = value;
-      option.textContent = label;
-      return option;
-    }));
+    modelTierDropdown.setOptions(next.modelTierOptions);
   }
-  modelTier.hidden = next.modelTierOptions.length === 0;
-  modelTier.value = next.modelTier;
+  modelTierDropdown.hidden = next.modelTierOptions.length === 0;
+  modelTierDropdown.value = next.modelTier;
   displaySessionGrants(next.sessionGrants);
   displayWarnings(next.permissionWarnings);
   recoveryBanner.textContent = next.recoveryNotice ?? "";
@@ -658,15 +678,15 @@ async function transition(operation: () => Promise<DesktopState | null>, resetCo
         else saveCurrentDraft();
       }
     } else if (state) {
-      mode.value = state.mode;
-      modelTier.value = state.modelTier;
+      modeDropdown.value = state.mode;
+      modelTierDropdown.value = state.modelTier;
     }
   } catch (error) {
     failed = true;
     showError(error);
     if (state) {
-      mode.value = state.mode;
-      modelTier.value = state.modelTier;
+      modeDropdown.value = state.mode;
+      modelTierDropdown.value = state.modelTier;
     }
   } finally {
     working = false;
@@ -1035,8 +1055,8 @@ starterChips.addEventListener("click", (event) => {
   prompt.dispatchEvent(new Event("input", { bubbles: true }));
   prompt.focus();
 });
-mode.addEventListener("change", () => { void transition(() => api.setMode(mode.value as DesktopMode), false); });
-modelTier.addEventListener("change", () => { void transition(() => api.setModelTier(modelTier.value), false); });
+modeDropdown.trigger.addEventListener("change", () => { void transition(() => api.setMode(modeDropdown.value as DesktopMode), false); });
+modelTierDropdown.trigger.addEventListener("change", () => { void transition(() => api.setModelTier(modelTierDropdown.value), false); });
 allowButton.addEventListener("click", () => { void approve("allow"); });
 allowSessionButton.addEventListener("click", () => {
   if (!pendingApproval || currentApproval?.allowSessionGrant !== true) return;
@@ -1121,7 +1141,7 @@ prompt.addEventListener("keydown", (event) => {
   const modified = event.ctrlKey || event.metaKey;
   if (modified && event.shiftKey) return;
   const pressed = modified ? "mod-enter" : event.shiftKey ? "shift-enter" : "enter";
-  if (pressed === sendShortcut.value) {
+  if (pressed === sendShortcutDropdown.value) {
     event.preventDefault();
     if (!event.repeat) composer.requestSubmit();
   } else if (modified) {

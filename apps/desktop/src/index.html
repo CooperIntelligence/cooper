@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
     <title>Cooper Desktop</title>
     <link rel="stylesheet" href="styles.css">
     <script src="renderer.js" defer></script>
@@ -118,28 +118,20 @@
           </div>
           <textarea id="prompt" aria-label="Message" aria-autocomplete="list" aria-controls="command-menu-list" rows="2" placeholder="Ask Cooper about your workspace"></textarea>
           <div class="composer-actions">
-            <label class="composer-label">Approvals
-              <select id="mode">
-                <option id="mode-ask" value="ask">Ask</option>
-                <option value="plan">Plan · Read only</option>
-                <option id="mode-acceptEdits" value="acceptEdits">Accept edits</option>
-                <option id="mode-auto" value="auto">Auto · Reviewed commands</option>
-              </select>
-            </label>
+            <div class="composer-label"><span>Approvals</span><button id="mode" type="button"></button></div>
+            <div id="mode-menu"></div>
             <button id="composer-settings" type="button" popovertarget="send-options" aria-label="Send shortcut" title="Send shortcut">
               <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.8" y="4" width="12.4" height="8" rx="1.5"/><path d="M4.2 6.8h.8M6.6 6.8h.8M9 6.8h.8M11.2 6.8h.6M4.5 9.4h7"/></svg>
             </button>
             <div id="send-options" popover>
-              <label class="composer-label" for="send-shortcut">Send with</label>
-              <select id="send-shortcut">
-                <option value="enter">Enter</option>
-                <option value="mod-enter">Ctrl/⌘+Enter</option>
-                <option value="shift-enter">Shift+Enter</option>
-              </select>
+              <span class="composer-label">Send with</span>
+              <button id="send-shortcut" type="button"></button>
+              <div id="send-shortcut-menu"></div>
             </div>
             <span id="activity" role="status" hidden></span>
             <div class="composer-readouts">
-              <select id="model-tier" class="model-tier" aria-label="Model tier" hidden></select>
+              <button id="model-tier" class="model-tier" type="button" aria-label="Model tier" hidden></button>
+              <div id="model-tier-menu"></div>
               <span id="model" class="model"></span>
             </div>
             <div class="composer-action">
@@ -170,14 +162,11 @@
       </div>
       <form id="setup-form" autocomplete="off">
         <div class="setup-fields">
-          <label>API protocol
-            <select id="setup-protocol" required>
-              <option value="">Select a protocol</option>
-              <option value="openai-chat">OpenAI Chat Completions</option>
-              <option value="openai-responses">OpenAI Responses</option>
-              <option value="anthropic-messages">Anthropic Messages</option>
-            </select>
-          </label>
+          <div class="setup-field-group">
+            <label id="setup-protocol-label" for="setup-protocol">API protocol</label>
+            <button id="setup-protocol" type="button"></button>
+            <div id="setup-protocol-menu"></div>
+          </div>
           <label>API address
             <input id="setup-address" type="url" spellcheck="false" required>
           </label>
