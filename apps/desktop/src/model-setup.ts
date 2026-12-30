@@ -15,13 +15,13 @@ export function bindModelSetup(
   const tierNote = form.querySelector<HTMLElement>("#setup-tier-note")!;
   const key = form.querySelector<HTMLInputElement>("#setup-key")!;
   const keyNote = form.querySelector<HTMLElement>("#setup-key-note")!;
-  const test = form.querySelector<HTMLButtonElement>("#setup-test")!;
-  const save = form.querySelector<HTMLButtonElement>("#setup-save")!;
+  const test = dialog.querySelector<HTMLButtonElement>("#setup-test")!;
+  const save = dialog.querySelector<HTMLButtonElement>("#setup-save")!;
   const result = form.querySelector<HTMLElement>("#setup-result")!;
   const invalid = dialog.querySelector<HTMLElement>("#setup-invalid")!;
   const file = invalid.querySelector("#setup-file")!;
-  const folder = invalid.querySelector<HTMLButtonElement>("#setup-folder")!;
-  const recheck = invalid.querySelector<HTMLButtonElement>("#setup-recheck")!;
+  const folder = dialog.querySelector<HTMLButtonElement>("#setup-folder")!;
+  const recheck = dialog.querySelector<HTMLButtonElement>("#setup-recheck")!;
   const errorBox = dialog.querySelector<HTMLElement>("#setup-error")!;
   const cancel = dialog.querySelector<HTMLButtonElement>("#setup-cancel")!;
   const reload = dialog.querySelector<HTMLButtonElement>("#setup-reload")!;
@@ -90,6 +90,8 @@ export function bindModelSetup(
       title.textContent = broken ? "Check model configuration" : required ? "Connect a model" : "Model settings";
       form.hidden = broken;
       invalid.hidden = !broken;
+      for (const control of [test, save]) control.hidden = broken;
+      for (const control of [folder, recheck]) control.hidden = !broken;
       if (broken) {
         file.textContent = current.file;
         showError(current.message);
