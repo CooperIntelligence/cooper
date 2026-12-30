@@ -319,6 +319,9 @@ jobs:
           ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
           if (-not $iscc) { throw 'ISCC.exe was not found after installing Inno Setup 7.' }
           "ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Verify installers do not propagate RedirectionGuard to child processes
+        shell: pwsh
+        run: ./scripts/windows/test-setup-redirection.ps1 -InnoCompiler $env:ISCC
       - name: Build CLI and Desktop installers
         shell: pwsh
         run: |

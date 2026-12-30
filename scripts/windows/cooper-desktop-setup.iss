@@ -19,6 +19,7 @@ DefaultDirName={localappdata}\Programs\{#CooperAppName}
 OutputDir={#SetupOutputDir}
 OutputBaseFilename=CooperDesktopSetup-{#CooperVersion}-windows-x64
 PrivilegesRequired=lowest
+RedirectionGuard=no
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
 DisableProgramGroupPage=yes
