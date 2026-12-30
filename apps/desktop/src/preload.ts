@@ -22,6 +22,7 @@ const cooper: DesktopApi = {
   stop: (runId) => ipcRenderer.invoke("cooper:stop", runId),
   approve: (id, outcome) => ipcRenderer.invoke("cooper:approve", id, outcome),
   openLink: (url) => ipcRenderer.invoke("cooper:link", url),
+  copyText: (text) => ipcRenderer.invoke("cooper:copy", text),
   subscribe(listener) {
     const forward = (_event: Electron.IpcRendererEvent, value: DesktopEvent) => listener(value);
     ipcRenderer.on("cooper:event", forward);

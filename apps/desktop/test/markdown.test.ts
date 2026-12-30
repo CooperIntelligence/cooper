@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { renderMarkdown } from "../src/markdown.js";
+import { codeLanguageLabel, renderMarkdown } from "../src/markdown.js";
 
 it("renders structural Markdown and handles wide tables without inline styles", () => {
   const result = renderMarkdown([
@@ -13,6 +13,12 @@ it("renders structural Markdown and handles wide tables without inline styles", 
   expect(result).toContain('<td class="align-right">3</td>');
   expect(result).toContain('<a href="https://example.com/">Docs</a>');
   expect(result).not.toContain("style=");
+});
+
+it("extracts code block language labels with a plain-text fallback", () => {
+  expect(codeLanguageLabel("language-ts")).toBe("ts");
+  expect(codeLanguageLabel("foo language-cpp bar")).toBe("cpp");
+  expect(codeLanguageLabel("")).toBe("text");
 });
 
 it("escapes raw HTML and displays image labels without fetching them", () => {

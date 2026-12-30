@@ -144,5 +144,6 @@ export type DesktopApi = {
   stop(runId?: string): Promise<void>;
   approve(id: string, outcome: ApprovalOutcome): Promise<void>;
   openLink(url: string): Promise<void>;
+  copyText(text: string): Promise<void>;
   subscribe(listener: (event: DesktopEvent) => void): () => void;
 };

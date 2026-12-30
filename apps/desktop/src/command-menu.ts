@@ -2,10 +2,11 @@ import { completeCommand, filterCommands, type CommandSpec } from "@cooper/host/
 
 export function bindCommandMenu(
   prompt: HTMLTextAreaElement,
-  menu: HTMLElement,
+  list: HTMLElement,
   commands: () => readonly CommandSpec[],
   onComplete: () => void,
 ) {
+  const wrapper = list.closest<HTMLElement>(".command-menu");
   let matches: CommandSpec[] = [];
   let selected = 0;
   let dismissed = false;
@@ -13,10 +14,10 @@ export function bindCommandMenu(
 
   function select(index: number): void {
     selected = index;
-    for (const [position, option] of Array.from(menu.children).entries()) {
+    for (const [position, option] of Array.from(list.children).entries()) {
       option.setAttribute("aria-selected", String(position === selected));
     }
-    const option = menu.children[selected];
+    const option = list.children[selected];
     if (option) {
       prompt.setAttribute("aria-activedescendant", option.id);
       option.scrollIntoView({ block: "nearest" });
@@ -28,13 +29,14 @@ export function bindCommandMenu(
     const visible = !dismissed && !composing && !prompt.disabled && !prompt.readOnly &&
       document.activeElement === prompt && /^\/\S*$/.test(prefix);
     matches = visible ? filterCommands(prompt.value, commands()) : [];
-    menu.hidden = matches.length === 0;
-    if (menu.hidden) {
+    list.hidden = matches.length === 0;
+    if (wrapper) wrapper.hidden = list.hidden;
+    if (list.hidden) {
       prompt.removeAttribute("aria-activedescendant");
-      menu.replaceChildren();
+      list.replaceChildren();
       return;
     }
-    menu.replaceChildren(...matches.map((spec, index) => {
+    list.replaceChildren(...matches.map((spec, index) => {
       const option = document.createElement("div");
       option.id = `command-option-${spec.name}`;
       option.setAttribute("role", "option");
@@ -83,7 +85,7 @@ export function bindCommandMenu(
     refresh,
     dismiss,
     handleKey(event: KeyboardEvent): boolean {
-      if (menu.hidden || composing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
+      if (list.hidden || composing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
       switch (event.key) {
         case "ArrowUp":
           select(Math.max(0, selected - 1));
