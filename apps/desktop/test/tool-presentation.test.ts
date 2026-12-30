@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatRelativeTime, presentToolRow, reasoningPreview, toolIconKind } from "../src/tool-presentation.js";
+import { formatDuration, formatProcessSummary, formatRelativeTime, presentToolRow, reasoningPreview, toolIconKind } from "../src/tool-presentation.js";
 
 describe("tool row presentation", () => {
   it("collapses shell summaries into a clean one-line description and keeps command + output in detail", () => {
@@ -48,6 +48,21 @@ describe("tool row presentation", () => {
     expect(toolIconKind("job_output")).toBe("job");
     expect(toolIconKind("mcp__fs__read_file")).toBe("read");
     expect(toolIconKind(undefined, "Unknown custom call")).toBe("tool");
+  });
+
+  it("formats process group summaries with stable counts and suppressed sub-second durations", () => {
+    expect(formatProcessSummary(1, 0)).toBe("1 tool");
+    expect(formatProcessSummary(4, 1, 18_420)).toBe("4 tools · 1 failed · 18s");
+    expect(formatProcessSummary(0, 0)).toBe("");
+    expect(formatProcessSummary(0, 0, 5_000)).toBe("5s");
+    expect(formatProcessSummary(2, 0, 400)).toBe("2 tools");
+  });
+
+  it("formats durations for seconds, minutes, and hours", () => {
+    expect(formatDuration(999)).toBe("0s");
+    expect(formatDuration(12_400)).toBe("12s");
+    expect(formatDuration(65_000)).toBe("1m 5s");
+    expect(formatDuration(3_720_000)).toBe("1h 2m");
   });
 
   it("formats reasoning previews and relative timestamps compactly", () => {
