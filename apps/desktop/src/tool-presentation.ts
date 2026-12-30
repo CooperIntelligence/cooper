@@ -88,6 +88,31 @@ export function reasoningPreview(text: string, maxChars = 160): string {
   return flat.length > maxChars ? `${flat.slice(0, maxChars - 1)}…` : flat;
 }
 
+export function groupSessionsByDate<T extends { updatedAt: string }>(
+  sessions: readonly T[],
+  nowMs = Date.now(),
+): { label: string; items: T[] }[] {
+  const midnight = new Date(nowMs);
+  midnight.setHours(0, 0, 0, 0);
+  const yesterdayDate = new Date(midnight);
+  yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+  const todayStart = midnight.getTime();
+  const yesterdayStart = yesterdayDate.getTime();
+
+  const buckets: { label: string; items: T[] }[] = [
+    { label: "Today", items: [] },
+    { label: "Yesterday", items: [] },
+    { label: "Earlier", items: [] },
+  ];
+  const sorted = [...sessions].sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
+  for (const session of sorted) {
+    const time = Date.parse(session.updatedAt);
+    const bucket = Number.isFinite(time) && time >= todayStart ? 0 : Number.isFinite(time) && time >= yesterdayStart ? 1 : 2;
+    buckets[bucket]!.items.push(session);
+  }
+  return buckets.filter((bucket) => bucket.items.length > 0);
+}
+
 export function formatRelativeTime(iso: string, nowMs = Date.now()): string {
   const time = Date.parse(iso);
   if (!Number.isFinite(time)) return "";
