@@ -116,6 +116,7 @@
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+img { -webkit-user-drag: none; user-select: none; }
 ::selection { background: var(--accent-soft-hover); color: var(--text); }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
