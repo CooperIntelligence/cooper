@@ -12,7 +12,7 @@ Component styles reference semantic CSS custom properties (`--sidebar`, `--paper
 
 `DESKTOP_CHROME_COLORS` in `apps/desktop/src/theme.ts` owns the titlebar background and symbol colors for Windows, and the main process updates `titleBarOverlay` and the window background on `nativeTheme` `"updated"`. `apps/desktop/test/styles.test.ts` enforces that hex literals only appear in custom-property lines and that `--sidebar` matches `DESKTOP_CHROME_COLORS` in both themes.
 
-Typography uses system font stacks (`Segoe UI Variable Text`/`Segoe UI`/`PingFang SC`/`Microsoft YaHei UI`, and `Cascadia Code`/`Cascadia Mono`/`Consolas`) rather than bundled font files. Interface icons are inline SVGs; `<select>` chevrons are percent-encoded SVG data URIs, and CSP adds only `data:` to `img-src` while `script-src` stays `'self'`. Brand PNGs use a brightness/invert filter in dark mode.
+Typography uses system font stacks (`Segoe UI Variable Text`/`Segoe UI`/`PingFang SC`/`Microsoft YaHei UI`, and `Cascadia Code`/`Cascadia Mono`/`Consolas`) rather than bundled font files. Interface icons and dropdown chevrons are inline SVGs; no native `<select>` elements remain, and CSP keeps `img-src` at `'self'` and `script-src` at `'self'`. Brand PNGs use a brightness/invert filter in dark mode.
 
 ## Alternatives considered
 
@@ -20,12 +20,13 @@ Typography uses system font stacks (`Segoe UI Variable Text`/`Segoe UI`/`PingFan
 
 **Manual light/dark toggle persisted in `localStorage`.** Not built: following `prefers-color-scheme` directly avoids an extra preference surface while the desktop UI is being restructured.
 
-**Native `<select>` arrows with `appearance: auto`.** Dropped because native Windows arrows and borders ignore surrounding styling and cannot be colored cleanly for dark mode; custom chevrons required allowing `data:` images in CSP.
+**Native `<select>` arrows with `appearance: auto`.** Dropped because native Windows arrows and borders ignore surrounding styling and cannot be colored cleanly for dark mode; native selects were later replaced entirely by the custom `Dropdown` component (see Related), so no `data:` image CSP exception is needed.
 
 ## Consequences
 
-Desktop themes track the OS light/dark setting immediately, including native selects, popovers, and the Windows window chrome. Dark brand marks become monochrome white rather than navy. Future desktop UI changes must style through tokens to pass `styles.test.ts` and should be checked in both color schemes.
+Desktop themes track the OS light/dark setting immediately, including popovers, dialogs, and the Windows window chrome. Dark brand marks become monochrome white rather than navy. Future desktop UI changes must style through tokens to pass `styles.test.ts` and should be checked in both color schemes.
 
 ## Related
 
 - [Electron Desktop Host](../architecture/2026-11-17-electron-desktop-host.md)
+- [Desktop custom dropdowns](./2026-12-30-desktop-custom-dropdowns.md)

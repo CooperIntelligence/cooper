@@ -1,3 +1,4 @@
+import { Dropdown } from "./dropdown.js";
 import { formatErrorMessage } from "./errors.js";
 import type { ConnectionInput, ConnectionStatus, DesktopApi, DesktopState } from "./ipc.js";
 
@@ -9,7 +10,19 @@ export function bindModelSetup(
   const dialog = document.querySelector<HTMLDialogElement>("#model-setup")!;
   const title = dialog.querySelector("#setup-title")!;
   const form = dialog.querySelector<HTMLFormElement>("#setup-form")!;
-  const protocol = form.querySelector<HTMLSelectElement>("#setup-protocol")!;
+  const protocol = new Dropdown(
+    dialog.querySelector<HTMLButtonElement>("#setup-protocol")!,
+    dialog.querySelector<HTMLElement>("#setup-protocol-menu")!,
+    {
+      options: [
+        { value: "openai-chat", label: "OpenAI Chat Completions" },
+        { value: "openai-responses", label: "OpenAI Responses" },
+        { value: "anthropic-messages", label: "Anthropic Messages" },
+      ],
+      placeholder: "Select a protocol",
+      preferAbove: false,
+    },
+  );
   const address = form.querySelector<HTMLInputElement>("#setup-address")!;
   const model = form.querySelector<HTMLInputElement>("#setup-model")!;
   const tierNote = form.querySelector<HTMLElement>("#setup-tier-note")!;
@@ -113,7 +126,13 @@ export function bindModelSetup(
   }
 
   async function submit(saveSettings: boolean): Promise<void> {
-    if (busy || !status || status.kind === "invalid" || !form.reportValidity()) return;
+    if (busy || !status || status.kind === "invalid") return;
+    if (!protocol.value) {
+      showError("Select an API protocol.");
+      protocol.focus();
+      return;
+    }
+    if (!form.reportValidity()) return;
     const input: ConnectionInput = {
       protocol: protocol.value as ConnectionInput["protocol"],
       baseURL: address.value.trim(),
@@ -166,7 +185,7 @@ export function bindModelSetup(
   dialog.addEventListener("cancel", (event) => {
     if (required || busy) event.preventDefault();
   });
-  dialog.addEventListener("close", () => { key.value = ""; });
+  dialog.addEventListener("close", () => { protocol.close(); key.value = ""; });
 
   return {
     start: read,

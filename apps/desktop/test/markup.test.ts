@@ -20,10 +20,11 @@ function sectionIds(id: string): Set<string> {
   return new Set(Array.from(sectionBody(id).matchAll(/id="([^"]+)"/g), (match) => match[1]!));
 }
 
-it("renders static chrome icons as inline SVG and allows data-URI images in CSP", () => {
+it("renders static chrome icons as inline SVG without native selects or data-URI CSP exceptions", () => {
   expect(html).not.toContain("⌨");
   expect(html).not.toContain("sidebar-icon");
-  expect(html).toContain("img-src 'self' data:");
+  expect(html).not.toContain("<select");
+  expect(html).toContain("img-src 'self';");
 });
 
 it("keeps every element() lookup backed by an element in index.html", () => {
