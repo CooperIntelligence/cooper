@@ -6,12 +6,12 @@ import {
   JobService, SessionGrants, SessionWriter, createRunCommandTool, createSkillTool, diffText, discoverSkills,
   hasSessionLocks, isDurableSessionVersion, isLegacyModelTier, isRuntimeNotice, jobScope, latestRuntimeNotice, listSessions, loadPermissionRules, loadProjectInstructions, loadSession, modelTierNames, newSessionId, permissionModeNotice,
   formatSessionRecoveryNotice, resumeSession, runAgent, sessionBackupFile, sessionWriterBusy, sessionsDir, workspaceKey,
-  firstUserPromptText, normalizeTitleLine, readSessionTitle, writeSessionTitle,
+  normalizeTitleLine, readSessionTitle, writeSessionTitle,
   type ApprovalOutcome, type ApprovalRequest, type LoadedSession, type Message, type ModelTier,
   type ModeName, type Provider, type RunPhase, type SkillCatalog, type StopCause, type Tool, type ToolCall,
 } from "@cooper/core";
 import {
-  buildSystemPrompt, compactForModel, configureWebSearchTool, createAuxiliaryReviewer, createProvider, generateSessionTitle,
+  buildSystemPrompt, compactForModel, configureWebSearchTool, createAuxiliaryReviewer, createProvider, firstUserPromptForTitle, generateSessionTitle,
   loadConfig, modelBudget, needsResumeBudgetCheck, prepareTools, readSettingsDocument, resolveAuxiliaryTarget, resolveSummaryTarget,
   selectModelTier, transitionMessage, type Config, type PreparedTools,
   writeSettingsDocument, type SettingsDocument,
@@ -938,11 +938,10 @@ export class DesktopRuntime {
       this.scheduledTitleIds.add(sessionId);
       return;
     }
-    this.scheduledTitleIds.add(sessionId);
 
     let firstText: string | undefined;
     try {
-      firstText = firstUserPromptText(loadSession(sessionFile).messages);
+      firstText = firstUserPromptForTitle(sessionFile);
     } catch {
       return;
     }
@@ -957,6 +956,7 @@ export class DesktopRuntime {
       return;
     }
 
+    this.scheduledTitleIds.add(sessionId);
     const controller = new AbortController();
     this.titleTasks.set(sessionId, controller);
     void generateSessionTitle(target, sessionFile, firstText, { signal: controller.signal })

@@ -8,6 +8,7 @@ import type { Provider } from "../src/provider/types.js";
 import { createAutoReviewer } from "../src/reviewer.js";
 import { execAction } from "../src/permission/action.js";
 import type { AskResolverInput } from "../src/permission/ask.js";
+import { summarizeMessages } from "../src/context/summarize.js";
 
 type Captured = { url: string; body: Record<string, unknown> };
 
@@ -175,5 +176,36 @@ describe("auxiliary ChatRequest parameters over the wire", () => {
       model: "reviewer-m", reasoning_effort: "low", max_completion_tokens: 4_096,
     });
     expect(captured[0]?.body?.tools).toBeUndefined();
+  });
+
+  it("omits output_config on Anthropic wire for summary and reviewer when effort is explicitly null", async () => {
+    const { baseURL, captured } = await mockProviderServer("anthropic");
+    const provider = new AnthropicProvider({ apiKey: "k", baseURL });
+
+    await summarizeMessages({
+      provider,
+      model: "claude-sonnet-4-5",
+      messages: [{ role: "user", content: "hi" }],
+      reasoningEffort: null,
+      maxOutputTokens: 4_096,
+    });
+    const reviewer = createAutoReviewer(
+      provider,
+      "claude-sonnet-4-5",
+      { workspace: "/w", network: false, isolation: "none" },
+      { reasoningEffort: null, maxOutputTokens: 4_096 },
+    );
+    // Reviewer mock returns "ok" (not JSON verdict) -> fail-closed verdict, but request wire is captured.
+    await reviewer({
+      callId: "c1", toolName: "shell", summary: "ls", input: { command: "ls" },
+      action: execAction("ls", "/w", { analyzable: true, segments: ["ls"] }),
+      messages: [{ role: "user", content: "list" }], context: { root: "/w" },
+    });
+
+    expect(captured).toHaveLength(2);
+    for (const entry of captured) {
+      expect(entry.body.max_tokens).toBe(4_096);
+      expect(entry.body.output_config).toBeUndefined();
+    }
   });
 });

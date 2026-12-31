@@ -98,7 +98,8 @@ export type ContextAction = {
 export type SummaryTarget = {
   provider: Provider;
   model: string;
-  reasoningEffort?: ReasoningEffort;
+  /** undefined = summarizer default ("low"); null = omit reasoning_effort / output_config on wire. */
+  reasoningEffort?: ReasoningEffort | null;
   maxOutputTokens?: number;
   /** Target model's context window, used to bound chunk sizes. */
   contextWindow?: number;

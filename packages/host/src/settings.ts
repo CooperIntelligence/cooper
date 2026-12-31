@@ -59,6 +59,7 @@ const auxiliaryTaskTargetSchema = z.union([
 const auxiliaryTaskSchema = z.strictObject({
   model: auxiliaryTaskTargetSchema.optional(),
   reasoningEffort: reasoningEffortSchema.optional(),
+  contextWindow: z.number().int().positive().optional(),
 });
 
 const auxiliarySchema = z.strictObject({
@@ -78,6 +79,7 @@ export type AuxiliaryTaskTargetSetting = "primary" | "auxiliary" | AuxiliaryDire
 export type AuxiliaryTaskSettings = {
   model?: AuxiliaryTaskTargetSetting;
   reasoningEffort?: z.infer<typeof reasoningEffortSchema>;
+  contextWindow?: number;
 };
 export type AuxiliarySettings = z.infer<typeof auxiliarySchema>;
 
@@ -122,7 +124,7 @@ function isDynamicShape(node: ShapeNode): node is { readonly dynamic: ShapeNode 
 }
 
 const taskTargetShape: ShapeNode = { model: true, connection: true };
-const taskShape: ShapeNode = { model: taskTargetShape, reasoningEffort: true };
+const taskShape: ShapeNode = { model: taskTargetShape, reasoningEffort: true, contextWindow: true };
 
 /** Shape used to report unknown keys (values are nested key names or dynamic-map descriptors). */
 const KNOWN_SHAPE: ShapeNode = {

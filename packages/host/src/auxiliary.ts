@@ -160,7 +160,9 @@ export function resolveAuxiliaryRef(
   const taskSetting = config.auxiliary?.tasks?.[task];
   const shared = config.auxiliary?.model;
   let ref: AuxiliaryTaskTargetSetting | undefined = taskSetting?.model;
-  const source: "config" | "default" = ref !== undefined || taskSetting?.reasoningEffort !== undefined ? "config" : "default";
+  const source: "config" | "default" = ref !== undefined || taskSetting?.reasoningEffort !== undefined || taskSetting?.contextWindow !== undefined
+    ? "config"
+    : "default";
 
   if (ref === undefined) {
     if (task === "title") {
@@ -177,7 +179,11 @@ export function resolveAuxiliaryRef(
     } else if (task === "summary" && config.context.summaryModel !== undefined) {
       return {
         task,
-        target: { ...primaryShape(config, primary), model: config.context.summaryModel },
+        target: {
+          ...primaryShape(config, primary),
+          model: config.context.summaryModel,
+          contextWindow: resolveContextWindow(config.context.summaryModel).window,
+        },
         explicitEffort: taskSetting?.reasoningEffort,
         explicitModel: true,
         source: "config",
@@ -197,7 +203,7 @@ export function resolveAuxiliaryRef(
       return { task, target: primaryShape(config, primary), explicitEffort: taskSetting?.reasoningEffort, explicitModel: false, source };
     }
     const shape = shared === "primary" ? primaryShape(config, primary) : sharedRefToShape(config, shared, primary, runtime);
-    return { task, target: shape, explicitEffort: taskSetting?.reasoningEffort, explicitModel: true, source };
+    return { task, target: shape, explicitEffort: taskSetting?.reasoningEffort, explicitModel: true, source: "config" };
   }
 
   // Concrete { model, connection? } object.
@@ -214,15 +220,20 @@ function effortSupported(protocol: ProtocolKind, baseURL: string, model: string,
   }
 }
 
-/** Lowest effort the known protocol/endpoint rules accept for this model. */
-export function lowestSupportedEffort(protocol: ProtocolKind, baseURL: string, model: string): ReasoningEffort {
+/**
+ * Lowest effort the known protocol/endpoint rules accept for this model, or
+ * `null` when it accepts none (e.g. claude-sonnet-4-5 / haiku-4-5 on
+ * api.anthropic.com): callers must omit `reasoning_effort` / `output_config`
+ * rather than send an unsupported default.
+ */
+export function lowestSupportedEffort(protocol: ProtocolKind, baseURL: string, model: string): ReasoningEffort | null {
   for (const candidate of ["none", "minimal", "low", "medium"] as const) {
     if (effortSupported(protocol, baseURL, model, candidate)) return candidate;
   }
-  return DEFAULT_SUMMARY_REASONING_EFFORT;
+  return null;
 }
 
-function defaultTaskEffort(task: AuxiliaryTaskKind, shape: TargetShape): ReasoningEffort {
+function defaultTaskEffort(task: AuxiliaryTaskKind, shape: TargetShape): ReasoningEffort | null {
   if (task === "title") return lowestSupportedEffort(shape.protocol, shape.baseURL, shape.model);
   const preferred = task === "review" ? DEFAULT_REVIEWER_REASONING_EFFORT : DEFAULT_SUMMARY_REASONING_EFFORT;
   if (effortSupported(shape.protocol, shape.baseURL, shape.model, preferred)) return preferred;
@@ -267,7 +278,8 @@ export type ResolvedAuxiliaryTarget = {
   /** Hostname (and non-default port) for `/status` display; never includes credentials. */
   host: string;
   model: string;
-  reasoningEffort: ReasoningEffort;
+  /** `null` means omit the effort parameter on the wire (provider default). */
+  reasoningEffort: ReasoningEffort | null;
   maxOutputTokens: number;
   contextWindow: number;
   provider: Provider;
@@ -287,7 +299,7 @@ export function resolveAuxiliaryTarget(
   const { target } = resolved;
   const reasoningEffort = resolved.explicitEffort ?? defaultTaskEffort(task, target);
   if (resolved.explicitEffort !== undefined) {
-    assertEffortSupported(target, task, reasoningEffort);
+    assertEffortSupported(target, task, resolved.explicitEffort);
   }
   const runtime = config.auxiliaryRuntime ?? new AuxiliaryRuntime();
   return {
@@ -299,7 +311,7 @@ export function resolveAuxiliaryTarget(
     model: target.model,
     reasoningEffort,
     maxOutputTokens: defaultTaskMaxOutputTokens(task),
-    contextWindow: target.contextWindow,
+    contextWindow: config.auxiliary?.tasks?.[task]?.contextWindow ?? target.contextWindow,
     provider: target.connectionLabel === "primary" && primary?.provider !== undefined
       ? primary.provider
       : runtime.providerFor(target),
@@ -358,5 +370,5 @@ export function resolveSummaryTarget(
 
 /** Format a compact, credential-free status summary for one task target. */
 export function describeAuxiliaryTarget(target: ResolvedAuxiliaryTarget): string {
-  return `${target.connection} · ${target.host} · ${target.model} · effort=${target.reasoningEffort} · maxOut=${target.maxOutputTokens}`;
+  return `${target.connection} · ${target.host} · ${target.model} · effort=${target.reasoningEffort ?? "provider-default"} · maxOut=${target.maxOutputTokens}`;
 }

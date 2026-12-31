@@ -61,15 +61,17 @@ DeepSeek Harness 在 `deepseek-ai/deepseek-harness` commit `c66d0951286d8351e851
 
 | 任务 | 默认 `model` | `auxiliary.model` 未配置时 | 默认 `reasoningEffort` | 默认 `maxOutputTokens` | 失败/超时/空结果本地兜底（不跨模型/provider 重试） |
 | --- | --- | --- | --- | --- | --- |
-| `title` | `"auxiliary"` | 回退 `"primary"`（会话模型） | `lowestSupportedEffort`：按 `["none","minimal","low","medium"]` 顺序取第一个通过 `validateModelRequest` 的档（如 Anthropic 为 `"low"`），兜底 `"low"` | `1_024`（`DEFAULT_TITLE_MAX_OUTPUT_TOKENS`） | 保留 `preview`（见 [Experimental Session Title](../feature/2026-12-31-experimental-session-title.md)） |
-| `summary` | `"primary"`（会话模型，保前缀缓存经济性） | 即 `"primary"` | `"low"`（不支持则按 `minimal`/`medium` 尝试） | `4_096`（`DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS`） | `prepareContext` 本地截断兜底，绝不阻塞请求（硬规则 12） |
-| `review` | `"primary"`（会话模型；不随 `auxiliary.model` 改变审批者） | 即 `"primary"` | `"low"`（同 `summary` 回退顺序） | `4_096`（`DEFAULT_REVIEWER_MAX_OUTPUT_TOKENS`） | fail-closed `deny`，绝不把问题退回人工审批（硬规则 18） |
+| `title` | `"auxiliary"` | 回退 `"primary"`（会话模型） | `lowestSupportedEffort`：按 `["none","minimal","low","medium"]` 顺序取第一个通过 `validateModelRequest` 的档（自适应 Anthropic 为 `"low"`，规则允许的 OpenAI 端点为 `"none"`）；**全部不支持时返回 `null` 省略参数，不再硬编码回退 `"low"`** | `1_024`（`DEFAULT_TITLE_MAX_OUTPUT_TOKENS`） | 保留 `preview`（见 [Experimental Session Title](../feature/2026-12-31-experimental-session-title.md)） |
+| `summary` | `"primary"`（会话模型，保前缀缓存经济性） | 即 `"primary"` | `"low"`（不支持则按 `minimal`/`medium`/最低支持档尝试；全部不支持返回 `null` 省略参数） | `4_096`（`DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS`） | `prepareContext` 本地截断兜底，绝不阻塞请求（硬规则 12） |
+| `review` | `"primary"`（会话模型；不随 `auxiliary.model` 改变审批者） | 即 `"primary"` | `"low"`（同 `summary` 回退顺序，全部不支持返回 `null` 省略参数） | `4_096`（`DEFAULT_REVIEWER_MAX_OUTPUT_TOKENS`） | fail-closed `deny`，绝不把问题退回人工审批（硬规则 18） |
 
 - 显式配置的 `auxiliary.tasks.<task>.reasoningEffort` 在 `resolveConfig` 加载时即通过 `validateModelRequest` 预检（错误含 `auxiliary.tasks.<task>.reasoningEffort` 字段路径）；若目标为 `"primary"` 且运行时切档后的模型不接受该显式 effort，`resolveAuxiliaryTarget` 在**派发前**再次 `validateModelRequest` 并抛错：
   - `createAuxiliaryReviewer` 捕获解析错误后返回直接 `deny` 的 `AskResolver`（不发起模型请求，理由固定英文且不泄露密钥），`runAgent` 对 `ask`/异常同样映射为 `deny` 且不调用人工 `approve`；
   - `resolveSummaryTarget` 捕获后返回 `null`（`PrepareContextOptions.summarizer = null` 跳过模型摘要直接本地截断，不盲目换参数重试）；
   - 标题调度器捕获后不调用模型、保留 `preview` 且不自动重试。
 - 所有任务默认请求都走 `ChatRequest.purpose`（`"title" | "summary" | "review"`）：适配器忽略构造器 `modelOptions` 与 `showReasoning` 的 `summary: "auto"`，Anthropic 不附带 `display: "summarized"`（且 `none`/`minimal` 映射到 `"low"`），只看请求显式 `reasoningEffort` / `maxOutputTokens`。请求 `tools: []`、无 `continuation`、纯文本输入、绝不写入主会话 `messages`。
+- **省略 effort 语义（PR #82 评审后修正）**：`ResolvedAuxiliaryTarget.reasoningEffort` 与 core `SummaryTarget.reasoningEffort` / `SummarizeOptions.reasoningEffort` / `createAutoReviewer` 的对应参数允许 `null`，表示「显式省略该参数，交由端点默认」；`undefined` 在 core 直接调用方中仍表示内置默认 `"low"`。host 在构造 `ChatRequest` 时把 `null` 转成**不带 `reasoningEffort` 字段**（适配器收到 `undefined` 即不发 `output_config` / `reasoning_effort`，Responses 也不加 `effort`）。这修掉了「`claude-sonnet-4-5`/`claude-haiku-4-5` 在 `api.anthropic.com` 上所有显式 effort 都过不了 `validateModelRequest`、默认却硬发 `output_config.effort: "low"` 且用户无法自救」的问题（主对话对这类模型同样省略 `output_config`）。`/status` 与 `describeAuxiliaryTarget` 对 `null` 显示 `effort=provider-default`；目标来自用户配置的共享 `auxiliary.model` 时 `source` 标为 `"config"` 而非 `"default"`。
+- **摘要目标窗口配置**：`auxiliary.tasks.<task>` 额外接受可选正整数 `contextWindow`（非未知键），覆盖 `resolveContextWindow` 推断值作为该任务目标窗口（供 `summary` 分块上限收窄），未配置时仍按模型窗口表推断；`resolveSummaryTarget` 的 legacy `context.summaryModel` 直接构造兜底分支也改用该摘要模型自己的窗口而非主模型窗口。
 
 ### Provider 实例与缓存
 
