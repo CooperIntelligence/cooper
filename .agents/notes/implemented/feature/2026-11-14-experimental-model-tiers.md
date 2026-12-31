@@ -47,3 +47,5 @@ TUI 与 Desktop 空闲时可用 `/fast`、`/pro` 切换（旧 `/sera`、`/cher`�
 ## Related
 
 三档命名、`cher` 默认档、256K 窗口下限、`/sera` `/cher` `/thr` 命令、`base` 下拉项与旧 `tier` 枚举直写已由 [Two-Tier Model Selection](../architecture/2026-12-31-two-tier-model-selection.md)（implemented）部分取代并交叉链接。跨厂商辅助任务模型路由已由 [Cross-provider auxiliary task model routing](../architecture/2026-12-31-auxiliary-task-model-routing.md)（implemented）落地，主对话请求与辅助请求参数隔离、摘要槽位解析与摘要模型分账 `model` 字段以该 Note 为准。
+
+设置界面从「只能切档与改当前档位 `model`」扩展为可定义/编辑档位结构的提案见 [配置体验与统一设置目录](../../proposed/feature/2026-12-31-config-experience-and-settings-catalog.md)（`proposed`），落地前本 Note 与上述 two-tier Note 的 UI 现状仍以代码为准。

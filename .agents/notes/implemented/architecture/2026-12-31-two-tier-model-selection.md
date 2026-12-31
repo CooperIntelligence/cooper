@@ -69,6 +69,7 @@ Cooper 原先的实验性模型档位写死了 `sera` / `cher` / `thr`（Seraphi
 - 旧版本二进制打开新版写过的会话时不会因 `modelSelection` 校验失败丢 checkpoint 或触发恢复降级；但旧二进制恢复时读到的是 `tier: null` + 快照字段，若继续发起对话会按它自身的 `tier: null` 语义回退顶层模型（符合预期的兼容降级，不损坏历史）。
 - 内存 `ModelSelection.tier` 与磁盘 `tier`/`tierId` 的转换集中在 `model-selection.ts` 的 `toStoredModelSelection`/`parseStoredModelSelection` 与 `session.ts` 的 `admit`/写入器中，不散落在调用方手工拼装。
 - `selectModelTier` 仍通过返回覆写后的 `config.model`/`maxOutputTokens`/`context` 供现有循环使用；把主循环 `modelOptions` 进一步改为显式逐请求参数不属于本次变更，未改动主循环 wire 请求（主循环测试断言保持不变）。
+- 当前 UI 只在 `/fast` `/pro` 与下拉切换档位、在 Desktop 模型设置弹窗改当前激活档位的 `model`，不能定义/编辑档位结构本身；结构化档位编辑器提案见 [配置体验与统一设置目录](../../proposed/feature/2026-12-31-config-experience-and-settings-catalog.md)（`proposed`，未落地前本 Note 的 UI 现状描述保持不变）。非档位基础模型的顶层 `reasoningEffort` 配置键也在该提案中。
 
 ## Verification
 

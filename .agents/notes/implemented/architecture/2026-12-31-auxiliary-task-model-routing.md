@@ -109,7 +109,7 @@ DeepSeek Harness 在 `deepseek-ai/deepseek-harness` commit `c66d0951286d8351e851
 - 用户可通过一个共享 `auxiliary.model`（或逐任务具名目标）让标题（以及可选的 summary/review）在跨厂商低价模型上运行；不配 `auxiliary` 时默认行为也已有收益：review 固定 `low` effort + 4096 输出，不再受切到 `pro` 档高 effort 影响。
 - 跨厂商 `title`（默认）会把首条用户消息前 4,000 字符发往配置的非主主机并产生费用；用户若把 `summary` 或 `review` 改到非主连接，也会把相应摘要片段或审批证据发往该主机。这是用户在 `config.json` 中的显式 opt-in，可通过 `/status` 核对各任务实际目标主机与模型。
 - 自定义低价 OpenAI 兼容端点对 `reasoning_effort`（尤其是 `"none"`）或 `max_completion_tokens` 的支持取决于端点自身；配置预检与已知规则（`validateModelRequest`）不能保证所有第三方网关接受每一个枚举值。若目标端点拒绝默认 effort，任务走各自的本地兜底（如标题回退 `preview`），用户可在 `auxiliary.tasks.<task>.reasoningEffort` 显式改为端点支持的档位。
-- `/config` TUI 表单与 Desktop 模型设置弹窗暂不编辑 `auxiliary` 命名连接与任务绑定；旧 `reviewModel` 仍显示在旧字段中并在保存/重载时产生迁移 warning。
+- `/config` TUI 表单（12 个固定字段）与 Desktop 模型设置弹窗（4 个连接字段）暂不编辑 `auxiliary` 命名连接与任务绑定，也不显示已废弃的 `context.summaryModel` 或 `reviewModel`（旧键仍由 schema 与 `parseSettings` 兼容读取并产生迁移 warning）。结构化辅助连接与任务设置入口的提案见 [配置体验与统一设置目录](../../proposed/feature/2026-12-31-config-experience-and-settings-catalog.md)（`proposed`，尚未落地）。
 
 ## Verification
 
