@@ -248,7 +248,6 @@ export async function prepareContext(
         const summary = await summarizeMessages({
           provider: options.provider,
           model: config.summaryModel ?? options.model,
-          useBaseModelOptions: config.summaryModel !== undefined,
           messages: prefix,
           budgetTokens: SUMMARY_BUDGET_TOKENS,
           chunkTokens: Math.min(

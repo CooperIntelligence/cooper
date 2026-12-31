@@ -148,6 +148,17 @@ Linux 的 shell 与 Windows、macOS 一样以当前用户直接在宿主执行�
 
 [`stream-lines.ts`](../apps/cli/src/stream-lines.ts)把增量拆成行：每个完整行只向 Ink 的 `<Static>` 提交一次，动态渲染区只保留未完成的尾行。Ink 无法擦除已经滚进回滚缓冲的行，若把整段不断增长的文本实时重绘，会在终端历史里重复内容（Windows 上尤其明显）。推理行遵循同样的追加规则。恢复的历史由 [`session-view.ts`](../apps/cli/src/session-view.ts) 重建。
 
+## 界面语言与文案边界
+
+界面语言与模型可见语言是两套数据：
+
+- **共享词典**：`packages/host/src/i18n/`（纯 TS，不依赖 Node/Electron API）通过子路径导出 `@cooper/host/i18n` 提供给 CLI、Desktop 主进程和沙箱 renderer。`en.ts` 的 key 定义 `I18nKey` 联合，`zh.ts` 类型为 `Record<I18nKey, string>`，漏 key 或多 key 由 `tsc` 直接拦截；测试另校验中英 `{placeholder}` 占位符集合一致且无 U+200B/U+FEFF。`t(locale, key, params)` 做 `{name}` 插值，未提供的占位符原样保留。语言集合封闭为 `"zh" | "en"`。
+- **配置与解析**：`settings.ts` 的 `language` 字段接受 `"auto" | "zh" | "en"`（默认 `"auto"`），`config.ts` 将其放入 `Config.language` 与 `sources.language`。`resolveLocale(preference, systemLocale)` 是纯函数：显式 `zh`/`en` 直接返回，`auto` 把 `zh*` 归为 `zh`、其余（含缺失与 `C`/`POSIX`）归为 `en`；TUI 的 `systemLocaleFrom` 按 `LC_ALL`、`LC_MESSAGES`、`LANG`、`Intl` 顺序取系统 tag，Desktop 主进程注入 `app.getLocale()`。语言保存在用户级 `config.json`，不写会话、resume 不恢复。
+- **切换与 `<Static>`**：TUI 的 `/language`（别名 `/lang`）只更新 `config.json`、内存语言状态与不含 provider 重建的 `config` 引用，不触碰消息历史或模型请求；切换只影响 live 区域、面板、补全框和之后新提交的 `notice`，已提交到 `<Static>` 的行不重译（硬规则 7）。Desktop 通过 `/language`（无参弹当前语言对话框）或输入框旁快捷键 popover 内的语言 `Dropdown` 调用 `setLanguage`（`cooper:language` IPC），更新 `DesktopState.locale`/`language` 后由 renderer 重新套用静态绑定表 `ui-strings.ts` 和 `t()`。
+- **命令元数据**：`CommandSpec` 的 `description` 保留英文回退，新增可选 `descriptionKey` / `descriptionParams`；`commandDescription(spec, t)` 在渲染帮助、补全弹窗时现查词典，不在模块顶层静态数组里预先翻译。`parseCommand`/`filterCommands`/`completeCommand` 与语言无关。
+- **不随语言变化的文本**：`buildSystemPrompt`、`<cooper-runtime>`、工具 `description`、`agent.ts` 的 `Permission denied` 工具结果、`reviewer.ts` 的规则和英文 `reason`（拼入模型拒绝文本）、`SUMMARY_SYSTEM`（含 `Write in English`）固定英文；headless（`-p`）stdout 与错误契约保持英文；`Tool.summarize()` 保持英文稳定文本以兼容 JSONL `ui.summary` 与 reviewer 证据。模型可见的 `runtime` 工具/预览正文（如 shell `purpose`、`preview.note`、MCP 描述）原样传给界面，不做二次猜测翻译。
+- **分批范围**：批次 1 已接入 TUI 审批面板与输入框/忙碌状态/斜杠帮助和补全描述，Desktop 审批区、侧栏、输入框、命令/授权对话框、模型设置弹窗与原生压缩确认框标题/按钮；其余工具行摘要正文、状态/指标格式化器和起步提示按钮留待后续批次，避免在档位命令未定型前反复翻译。
+
 ## 配置生命周期
 
 [`settings.ts`](../packages/host/src/settings.ts) 负责读取与写入 `~/.cooper/config.json`：

@@ -62,7 +62,7 @@ Options:
       --json          shorthand for --output-format json
       --metrics-out <file>
                       write a JSONL run ledger (with -p)
-      --tier <tier>   select sera | cher | thr (overrides a saved tier)
+      --tier <tier>   select fast | pro (overrides a saved tier)
       --sessions      list saved sessions for this workspace and exit
       --no-session    do not save this run's conversation
       --mcp-config <file>
@@ -242,7 +242,7 @@ async function main(): Promise<void> {
         resumeNotice = prepared.notice;
       }
     }
-    config = selectModelTier(config, args.tier ?? (resumed?.modelSelection ? resumed.modelSelection.tier : undefined));
+    config = selectModelTier(config, args.tier ?? (resumed?.modelSelection ? resumed.modelSelection.tier : undefined), resumed?.modelSelection);
 
     const resolution = resolveStartupMode(args.mode, config.defaultMode);
     mode = resolution.mode;

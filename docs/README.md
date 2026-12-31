@@ -33,6 +33,7 @@ apps/desktop/             Electron 宿主
   src/renderer.ts         桌面界面与交互
 packages/host/            CLI 和 Desktop 共用的 Node.js 装配
   src/config.ts           有效配置计算，src/settings.ts 读写 config.json
+  src/i18n/               纯函数中英界面词典、t() 与 locale 解析（经 @cooper/host/i18n 导出）
 packages/core/            内核：不依赖 Ink/React，不直接读写终端
   src/agent.ts            Agent 循环与事件
   src/metrics.ts          run 账本、token/缓存/时间/工具/审批汇总
@@ -54,3 +55,4 @@ docs/                     本组文档
 - 每页只写实现真正强制的行为：给出源码入口，数值常量与代码保持一致，避免描述「应该怎样」。
 - 用户可见但不涉及实现取舍的清单（参数、命令、配置字段、工具能力）留在 [USAGE](../USAGE.md)，这里不重复枚举；产品介绍与快速开始留在 [README](../README.md)。
 - 目录归属调整时同步上面的仓库地图；修改接口、默认值或边界时，同步更新对应页面及其测试链接。
+- 本组文档正文统一用中文编写，不维护翻译对应文件（见 [Remove Notes i18n Pairing](../.agents/notes/implemented/simplification/2026-12-31-remove-notes-i18n-pairing.md)）。

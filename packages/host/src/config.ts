@@ -3,6 +3,8 @@ import {
   resolveContextWindow,
   resolveContextConfig,
   contextInputLimit,
+  DEFAULT_TIER_REASONING_EFFORT,
+  isModelTier,
   modelTierNames,
   validateModelRequest,
   type CommandShell,
@@ -12,6 +14,7 @@ import {
   type ModeName,
 } from "@cooper/core";
 import { loadSettings, userConfigFile, type LoadedSettings, type Settings } from "./settings.js";
+import type { LanguageSetting } from "./i18n/index.js";
 
 export type ApprovalMode = ModeName;
 export type ProtocolKind = NonNullable<Settings["protocol"]>;
@@ -30,7 +33,8 @@ export type ConfigKey =
   | "context.window"
   | "context.reserveOutputTokens"
   | "context.compact"
-  | "context.summaryModel";
+  | "context.summaryModel"
+  | "language";
 
 const connectionFields = ["protocol", "model", "baseURL", "apiKey"] as const;
 type ConnectionField = (typeof connectionFields)[number];
@@ -51,6 +55,8 @@ export type Config = Required<ConnectionSettings> & {
   context: ContextSettings;
   contextWindowAssumed: boolean;
   showReasoning: boolean;
+  /** UI language preference ("auto" | "zh" | "en"); UI-only, never model-facing. */
+  language: LanguageSetting;
   defaultMode: Settings["mode"];
   shell: CommandShell;
   /** Raw permission rules from config.json; parsed by @cooper/core when loaded. */
@@ -72,35 +78,77 @@ export type Config = Required<ConnectionSettings> & {
   modelSelection?: ModelSelection;
   tierDisplayName?: string;
   tierFallback?: boolean;
+  /** True when the current selection is a restored session snapshot rather than a live config entry. */
+  modelSnapshot?: boolean;
 };
-
-const MIN_TIER_WINDOW = 256_000;
 
 function validateWindow(selection: Pick<ModelSelection, "contextWindow" | "maxOutputTokens">, field: string): void {
   const { contextWindow, maxOutputTokens } = selection;
-  if (contextWindow < MIN_TIER_WINDOW) {
-    throw new Error(`${field} resolves to ${contextWindow} tokens. Model tiers require at least ${MIN_TIER_WINDOW} tokens. Set the window supported by your service.`);
-  }
   if (maxOutputTokens !== undefined && maxOutputTokens >= contextWindow) {
     throw new Error(`${field}: maxOutputTokens (${maxOutputTokens}) must be less than the context window (${contextWindow}).`);
   }
 }
 
-/** Apply a user or session selection, or use the configured startup default. */
-export function selectModelTier(config: Config, tier?: ModelTier | null): Config {
+/**
+ * Apply a named tier (`fast`/`pro`), explicit `null` base, legacy saved tier
+ * snapshot (via `saved`), or configured startup default (`tier === undefined`).
+ */
+export function selectModelTier(config: Config, tier?: string | null, saved?: ModelSelection): Config {
   const tiers = config.modelTiers;
-  if (!tiers) return config;
+  const snapshotOnly = (base: ModelSelection, labelTier: string | null, tierFallback: boolean): Config => {
+    const context = {
+      ...config.context,
+      window: base.contextWindow,
+      maxOutputTokens: base.maxOutputTokens,
+    };
+    const selection: ModelSelection = {
+      ...base, tier: labelTier, inputLimit: contextInputLimit(resolveContextConfig(context)),
+    };
+    return {
+      ...config,
+      model: selection.model,
+      maxOutputTokens: selection.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
+      context,
+      contextWindowAssumed: false,
+      sources: {
+        ...config.sources,
+        "context.window": tiers?.fallbackWindowSource ?? "default",
+        maxOutputTokens: selection.maxOutputTokens === undefined
+          ? "default" : "config",
+      },
+      modelSelection: selection,
+      tierDisplayName: undefined,
+      tierFallback,
+      modelSnapshot: true,
+    };
+  };
+
+  if (!tiers) {
+    if (saved && (tier === undefined || tier === saved.tier)) {
+      return snapshotOnly(saved, saved.tier ?? null, false);
+    }
+    return config;
+  }
   const configured = Object.keys(tiers.entries).length > 0 || tiers.defaultTier !== undefined;
-  const selected = tier === undefined ? tiers.defaultTier ?? (configured ? "cher" : null) : tier;
+  const selected = tier === undefined
+    ? (tiers.defaultTier ?? (configured ? "fast" : null))
+    : tier;
+  const named = selected !== null && isModelTier(selected) ? selected : null;
+  const entry = named !== null ? tiers.entries[named] : undefined;
   const experimental = configured || selected !== null;
-  const entry = selected === null ? undefined : tiers.entries[selected];
+  const fromSaved = !entry && saved !== undefined && selected !== null && saved.tier === selected;
+
+  if (fromSaved) {
+    return snapshotOnly(saved, selected, named !== null);
+  }
+
   const base = entry?.selection ?? tiers.fallback;
   const context = {
     ...config.context,
     window: base.contextWindow,
     maxOutputTokens: experimental ? base.maxOutputTokens : undefined,
   };
-  const selection = { ...base, tier: selected, inputLimit: contextInputLimit(resolveContextConfig(context)) };
+  const selection: ModelSelection = { ...base, tier: selected, inputLimit: contextInputLimit(resolveContextConfig(context)) };
   if (experimental) validateWindow(tiers.fallback, "Fallback model context.window");
   return {
     ...config,
@@ -115,15 +163,16 @@ export function selectModelTier(config: Config, tier?: ModelTier | null): Config
         ? "default" : entry?.outputSource ?? tiers.fallbackOutputSource,
     },
     modelSelection: selection,
-    tierDisplayName: selected === null ? undefined : entry?.displayName ?? modelTierNames[selected],
+    tierDisplayName: selected === null ? undefined : (entry?.displayName ?? (named !== null ? modelTierNames[named] : undefined)),
     tierFallback: selected !== null && entry === undefined,
+    modelSnapshot: undefined,
   };
 }
 
 export function describeModel(config: Config): string {
   const tier = config.modelSelection?.tier;
   if (!tier) return config.model;
-  const name = modelTierNames[tier];
+  const name = isModelTier(tier) ? modelTierNames[tier] : (config.tierDisplayName ?? tier);
   const label = config.tierDisplayName && config.tierDisplayName !== name
     ? `${name} · ${config.tierDisplayName}` : name;
   return `${label} (${config.tierFallback ? "fallback: " : ""}${config.model})`;
@@ -200,9 +249,10 @@ export function resolveConfig(
   const webSearch: WebSearchConfig = searchSettings === undefined
     ? {}
     : webSearchApiKey ? { apiKey: webSearchApiKey } : false;
-  const settingsWarnings = searchSettings && !webSearchApiKey
+  const baseSettingsWarnings = searchSettings && !webSearchApiKey
     ? [...warnings, `Web search is disabled. Set a valid Tavily API key in ${searchSettings.apiKeyEnv}.`]
     : warnings;
+  const tierEffortWarnings: string[] = [];
 
   const fallbackOutput = settings?.maxOutputTokens ?? (protocol === "anthropic-messages" ? DEFAULT_MAX_OUTPUT_TOKENS : undefined);
   const makeSelection = (
@@ -224,17 +274,34 @@ export function resolveConfig(
     const explicitWindow = entry.contextWindow ?? configuredWindow;
     const resolved = explicitWindow === undefined
       ? resolveContextWindow(entry.model) : { window: explicitWindow, assumed: false };
-    const entrySelection = makeSelection(tier, entry.model, resolved.window,
-      entry.maxOutputTokens ?? fallbackOutput, entry.reasoningEffort,
-      entry.imageInput ?? settings?.imageInput);
+    let effort: ModelSelection["reasoningEffort"];
     const field = `modelTiers.${tier}`;
+    if (entry.reasoningEffort !== undefined) {
+      validateModelRequest(protocol, baseURL, entry.model, entry.reasoningEffort, field);
+      effort = entry.reasoningEffort;
+    } else {
+      // Unconfigured effort defaults to "high" (temporary policy), but falls back
+      // to provider default with a warning rather than breaking older models.
+      try {
+        validateModelRequest(protocol, baseURL, entry.model, DEFAULT_TIER_REASONING_EFFORT, field);
+        effort = DEFAULT_TIER_REASONING_EFFORT;
+      } catch {
+        effort = undefined;
+        tierEffortWarnings.push(
+          `${field}.reasoningEffort default "${DEFAULT_TIER_REASONING_EFFORT}" is unsupported for ${entry.model} on ${protocol}; using provider default. Set reasoningEffort explicitly to silence this warning.`,
+        );
+      }
+    }
+    const entrySelection = makeSelection(tier, entry.model, resolved.window,
+      entry.maxOutputTokens ?? fallbackOutput, effort,
+      entry.imageInput ?? settings?.imageInput);
     validateWindow(entrySelection, `${field}.contextWindow`);
-    validateModelRequest(protocol, baseURL, entry.model, entry.reasoningEffort, field);
     entries[tier] = {
       selection: entrySelection, displayName: entry.displayName, assumed: resolved.assumed,
       windowSource: source(explicitWindow), outputSource: source(entry.maxOutputTokens ?? settings?.maxOutputTokens),
     };
   }
+  const settingsWarnings = [...baseSettingsWarnings, ...tierEffortWarnings];
   const fallback = makeSelection(null, model, window, fallbackOutput, undefined, settings?.imageInput);
   return selectModelTier({
     protocol,
@@ -250,6 +317,7 @@ export function resolveConfig(
     },
     contextWindowAssumed: assumed,
     showReasoning: options.showReasoning || (settings?.showReasoning ?? false),
+    language: settings?.language ?? "auto",
     defaultMode: settings?.mode,
     shell: resolveCommandShell(settings?.shell),
     permissions: settings?.permissions ?? [],
@@ -262,6 +330,7 @@ export function resolveConfig(
       apiKey: "config",
       maxOutputTokens: source(settings?.maxOutputTokens),
       showReasoning: options.showReasoning ? "flag" : source(settings?.showReasoning),
+      language: source(settings?.language),
       shell: source(settings?.shell),
       "context.window": source(configuredWindow),
       "context.reserveOutputTokens": source(context?.reserveOutputTokens),

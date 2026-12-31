@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, shell, type IpcMainInvokeEvent } from "electron";
 import { cooperBuildChannel, type ModelTier } from "@cooper/core";
 import { probeEndpoint, userConfigFile } from "@cooper/host";
+import { t } from "@cooper/host/i18n";
 import { DesktopConnection } from "./connection.js";
 import { DraftStore } from "./drafts.js";
 import type { DesktopEvent } from "./ipc.js";
@@ -69,18 +70,19 @@ function openWindow(): void {
     emit({ type: "draft-error", key, message: `Could not save draft: ${String(error)}` });
   });
   const runtime = new DesktopRuntime(emit, drafts, undefined, undefined, async ({ message }) => {
+    const locale = runtime.locale();
     const { response } = await dialog.showMessageBox(window, {
       type: "question",
-      title: "Compact conversation history?",
-      message: "The conversation exceeds the selected model's input budget.",
-      detail: `${message}\n\nCooper can compact earlier history into a summary and continue. Older records remain in the session log.`,
-      buttons: ["Compact and continue", "Cancel"],
+      title: t(locale, "dialog.compactTitle"),
+      message: t(locale, "dialog.compactMessage"),
+      detail: t(locale, "dialog.compactDetail", { detail: message }),
+      buttons: [t(locale, "dialog.compactConfirm"), t(locale, "ui.cancel")],
       defaultId: 0,
       cancelId: 1,
       noLink: true,
     });
     return response === 0;
-  });
+  }, { systemLocale: () => app.getLocale() });
   const connection = new DesktopConnection();
   const currentTierParam = (): ModelTier | null | undefined => {
     const value = runtime.getState()?.modelTier;
@@ -140,6 +142,10 @@ function openWindow(): void {
   handle("cooper:tier", (tier) => {
     if (typeof tier !== "string") throw new Error("Unsupported model tier.");
     return runtime.setModelTier(tier);
+  });
+  handle("cooper:language", (language) => {
+    if (typeof language !== "string") throw new Error("Invalid language.");
+    return runtime.setLanguage(language);
   });
   handle("cooper:grants-clear", () => runtime.clearGrants());
   handle("cooper:draft", (key, text) => {

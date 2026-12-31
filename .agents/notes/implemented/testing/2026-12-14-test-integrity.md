@@ -24,7 +24,7 @@ Status: implemented
 - Auto reviewer：headless 测试断言 reviewer 证据包含 `isolation: none` 与 `network: outbound permitted`，确保边界声明与实际执行面一致。
 - 平台专属测试继续通过 `it.skipIf` 显式隔离，但不作为绕过跨平台逻辑的借口；共享逻辑在默认平台路径中覆盖。
 
-Notes 语料由 `scripts/check-notes.mjs`（`npm run check:notes`）机械检查，覆盖布局、头部与状态、章节骨架与顺序、相对链接、翻译配对与归档封印；它随 `npm test` 和 CI 一起执行。检查引入时修复了活动 note 的断链与章节顺序、归档 note 的两条错误旧哈希（冻结文件字节未改动），并同步了几份仍描述已删除 `PermissionPolicy`/旧审批按键的 note 事实。
+Notes 语料由 `scripts/check-notes.mjs`（`npm run check:notes`）机械检查，覆盖布局、头部与状态、章节骨架与顺序、相对链接与归档封印；它随 `npm test` 和 CI 一起执行。检查引入时修复了活动 note 的断链与章节顺序、归档 note 的两条错误旧哈希（冻结文件字节未改动），并同步了几份仍描述已删除 `PermissionPolicy`/旧审批按键的 note 事实。
 
 ## Alternatives considered
 

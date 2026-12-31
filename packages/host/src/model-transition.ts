@@ -3,6 +3,7 @@ import {
   type Message, type Provider, type Tool,
 } from "@cooper/core";
 import { describeModel, type Config } from "./config.js";
+import { t, type Language } from "./i18n/index.js";
 
 export function needsResumeBudgetCheck(config: Config, saved?: Config["modelSelection"]): boolean {
   return Boolean(config.modelSelection?.tier || saved?.tier ||
@@ -17,8 +18,13 @@ export function modelBudget(config: Config, messages: Message[], tools: Tool[], 
   return { estimated, limit: contextInputLimit(context), specs, context };
 }
 
-export function transitionMessage(config: Config, budget: { estimated: number; limit: number }): string {
-  return `${describeModel(config)} can accept about ${budget.limit.toLocaleString("en-US")} input tokens. Current context is about ${budget.estimated.toLocaleString("en-US")} tokens.`;
+export function transitionMessage(config: Config, budget: { estimated: number; limit: number }, locale: Language = "en"): string {
+  const numberLocale = locale === "zh" ? "zh-CN" : "en-US";
+  return t(locale, "tier.transitionSummary", {
+    model: describeModel(config),
+    limit: budget.limit.toLocaleString(numberLocale),
+    estimated: budget.estimated.toLocaleString(numberLocale),
+  });
 }
 
 export async function compactForModel(

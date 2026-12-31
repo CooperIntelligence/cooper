@@ -1,9 +1,21 @@
+import type { I18nKey, TranslateFn } from "./i18n/index.js";
+
 export type CommandSpec<Name extends string = string> = {
   name: Name;
   aliases: readonly string[];
   usage: string;
+  /** English fallback; UI renderers prefer descriptionKey via commandDescription(). */
   description: string;
+  descriptionKey?: I18nKey;
+  descriptionParams?: Record<string, string | number>;
 };
+
+/** Resolve a command's user-facing description in the current UI locale without mutating the spec. */
+export function commandDescription(spec: CommandSpec, translate: TranslateFn): string {
+  return spec.descriptionKey === undefined
+    ? spec.description
+    : translate(spec.descriptionKey, spec.descriptionParams);
+}
 
 export const BUILTIN_COMMANDS = [
   {
@@ -11,108 +23,133 @@ export const BUILTIN_COMMANDS = [
     aliases: [],
     usage: "/help",
     description: "show this help",
+    descriptionKey: "cmd.help",
   },
   {
     name: "plan",
     aliases: [],
     usage: "/plan",
     description: "read-only planning mode",
+    descriptionKey: "cmd.plan",
   },
   {
     name: "ask",
     aliases: [],
     usage: "/ask",
     description: "approve writes, commands, web requests, and MCP calls",
+    descriptionKey: "cmd.ask",
   },
   {
     name: "accept-edits",
     aliases: [],
     usage: "/accept-edits",
     description: "accept workspace edits; commands, web requests, and MCP calls still need approval",
+    descriptionKey: "cmd.acceptEdits",
   },
   {
     name: "auto",
     aliases: [],
     usage: "/auto",
     description: "accept edits and let an independent reviewer judge commands, web requests, and MCP calls",
+    descriptionKey: "cmd.auto",
   },
   {
     name: "clear",
     aliases: ["new", "reset"],
     usage: "/clear",
     description: "start a new conversation (aliases /new /reset)",
+    descriptionKey: "cmd.clear",
   },
   {
     name: "compact",
     aliases: [],
     usage: "/compact",
     description: "compact context now if above the summarize threshold",
+    descriptionKey: "cmd.compact",
   },
   {
     name: "sessions",
     aliases: [],
     usage: "/sessions",
     description: "list saved sessions for this workspace",
+    descriptionKey: "cmd.sessions",
   },
   {
     name: "resume",
     aliases: [],
     usage: "/resume <id>",
     description: "switch to a saved session (unique id prefix works)",
+    descriptionKey: "cmd.resume",
   },
   {
     name: "mcp",
     aliases: [],
     usage: "/mcp",
     description: "show MCP server status",
+    descriptionKey: "cmd.mcp",
   },
   {
     name: "tools",
     aliases: [],
     usage: "/tools",
     description: "list tools and their capabilities",
+    descriptionKey: "cmd.tools",
   },
   {
     name: "skill",
     aliases: [],
     usage: "/skill <name> [request]",
     description: "use a skill for this request",
+    descriptionKey: "cmd.skill",
   },
   {
     name: "skills",
     aliases: [],
     usage: "/skills",
     description: "list discovered skills",
+    descriptionKey: "cmd.skills",
   },
   {
     name: "status",
     aliases: [],
     usage: "/status",
     description: "show effective settings and where each value came from",
+    descriptionKey: "cmd.status",
   },
   {
     name: "metrics",
     aliases: [],
     usage: "/metrics",
     description: "show the last run's token, cache, latency, tool, and approval totals",
+    descriptionKey: "cmd.metrics",
   },
   {
     name: "config",
     aliases: [],
     usage: "/config [setting]",
     description: "edit and apply user configuration",
+    descriptionKey: "cmd.config",
   },
   {
     name: "reload",
     aliases: [],
     usage: "/reload",
     description: "apply edits to ~/.cooper/config.json",
+    descriptionKey: "cmd.reload",
+  },
+  {
+    name: "language",
+    aliases: ["lang"],
+    usage: "/language [auto|zh|en]",
+    description: "switch UI language (auto, zh, or en)",
+    descriptionKey: "cmd.language",
   },
   {
     name: "exit",
     aliases: [],
     usage: "/exit",
     description: "quit the TUI",
+    descriptionKey: "cmd.exit",
   },
 ] as const satisfies readonly CommandSpec[];
 

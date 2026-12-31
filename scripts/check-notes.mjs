@@ -2,7 +2,7 @@
 /**
  * Mechanical checks for the Agent Notes contract in `.agents/notes/README.md`.
  * Semantic quality stays a review question; this keeps the corpus structurally
- * honest: layout, headers, required sections, links, archive seal, and pairs.
+ * honest: layout, headers, required sections, links, and archive seal.
  *
  * Usage: node scripts/check-notes.mjs [--baseline <git-ref>]
  * With --baseline, archived seal entries from that ref must still exist with
@@ -19,7 +19,6 @@ const notesRoot = path.join(repoRoot, ".agents", "notes");
 const LIFECYCLES = ["proposed", "implemented", "rejected"];
 const CLASSES = ["feature", "bug-fix", "simplification", "architecture", "process", "testing"];
 const NOTE_NAME = /^(\d{4})-(\d{2})-(\d{2})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/;
-const COUNTERPART_NAME = /^(\d{4})-(\d{2})-(\d{2})-([a-z0-9]+(?:-[a-z0-9]+)*)\.([a-z]{2}(?:-[A-Za-z]{2,4})?)\.md$/;
 const ARCHIVED_LINE = /^Archived:\s+(\d{4}-\d{2}-\d{2})$/;
 const DATE_LINE = /^\d{4}-\d{2}-\d{2}$/;
 const errors = [];
@@ -246,62 +245,13 @@ function checkClassDirectory(base, cls, manifestFiles, archived) {
       fail(relative, "class directories may contain only regular files");
       continue;
     }
-    // Pairing records are validated when their translated counterpart is read.
-    if (name.endsWith(".i18n.yaml")) continue;
-    const counterpart = COUNTERPART_NAME.exec(name);
-    const note = NOTE_NAME.exec(name);
-    if (note === null && counterpart === null) {
+    if (!NOTE_NAME.test(name)) {
       fail(relative, "filename must be `yyyy-mm-dd-topic-title.md`");
       continue;
     }
     const dateText = name.slice(0, 10);
     if (!validDate(dateText)) {
       fail(relative, "filename date is not a valid date");
-      continue;
-    }
-    if (counterpart !== null) {
-      const baseName = name.slice(0, -`.${counterpart[5]}.md`.length) + ".md";
-      const baseFile = path.join(dir, baseName);
-      const pairFile = path.join(dir, `${name.slice(0, -`.${counterpart[5]}.md`.length)}.i18n.yaml`);
-      if (!isFile(baseFile)) {
-        fail(relative, `translated counterpart is missing its source ${baseName}`);
-        continue;
-      }
-      if (!isFile(pairFile)) {
-        fail(relative, `translated counterpart is missing its pairing record ${path.basename(pairFile)}`);
-        continue;
-      }
-      const pairBase = path.basename(pairFile).slice(0, -".i18n.yaml".length);
-      const expectedTranslation = `${pairBase}.${counterpart[5]}.md`;
-      if (name !== expectedTranslation) {
-        fail(relative, `pairing record name does not match counterpart (expected ${expectedTranslation})`);
-      }
-      const sourceLines = readText(baseFile).split("\n");
-      const translationLines = readText(full).split("\n");
-      const sourceMask = codeMask(sourceLines);
-      const translationMask = codeMask(translationLines);
-      const sourceHeadings = headingsOutsideFences(sourceLines, sourceMask).map(({ level, text }) => `${level}:${text}`);
-      const translationHeadings = headingsOutsideFences(translationLines, translationMask).map(({ level, text }) => `${level}:${text}`);
-      if (JSON.stringify(sourceHeadings) !== JSON.stringify(translationHeadings)) {
-        fail(relative, "translated counterpart headings do not mirror the source");
-      }
-      if (sourceLines[2] !== translationLines[2]) {
-        fail(relative, "translated counterpart status does not match the source");
-      }
-      if (archived && sourceLines[3] !== translationLines[3]) {
-        fail(relative, "translated counterpart Archived line does not match the source");
-      }
-      const recordText = readText(pairFile);
-      if (recordText.trim() === "") {
-        fail(relative, "pairing record is empty");
-      } else {
-        for (const part of [baseFile, full]) {
-          const hash = hashFile(part);
-          if (!recordText.includes(hash)) {
-            fail(relative, `pairing record does not bind ${path.basename(part)}`);
-          }
-        }
-      }
       continue;
     }
     const lifecycle = archived ? "archived" : path.relative(notesRoot, base).split(path.sep)[0];

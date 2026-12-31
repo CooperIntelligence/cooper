@@ -162,7 +162,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
         const value = inline ?? takeValue(index, name);
         if (inline === undefined) index += 1;
         const tier = modelTierSchema.safeParse(value);
-        if (!tier.success) throw new Error(`Invalid --tier "${value}". Use sera, cher, or thr.`);
+        if (!tier.success) throw new Error(`Invalid --tier "${value}". Use fast, pro.`);
         parsed.tier = tier.data;
         break;
       }

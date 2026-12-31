@@ -125,17 +125,15 @@ Moving a file between lifecycle folders means updating the `Status:` line and re
 - **`implemented/` updates**: edit facts in place — paths, names, defaults, mechanisms — in the same change that alters them. Do not append change history. This is tracking where the decision lives, not rewriting the decision.
 - **A note is never edited into a different decision.** Write a new note and cross-link the old one; a fully superseded note may be deleted only through the consolidation rule.
 
-When a note moves, update its inbound links and its translation pairing record in the same change.
+When a note moves, update its inbound links in the same change.
 
 ### Language
 
-A note's content may be written in the project's working language. The structural tokens stay in English verbatim: `# Agent Note: `, `Status:`, `Archived:`, and the canonical section headings.
-
-If the project keeps translated counterparts, name them `<name>.<lang>.md` and keep a pairing record `<name>.i18n.yaml` that binds both sides' content. A counterpart mirrors the source section-for-section and is re-recorded together with it; a translation that does not mirror the structure is not a counterpart. Pairing is optional unless the project's check requires it.
+A note's body is written in Chinese. The structural tokens stay in English verbatim: `# Agent Note: `, `Status:`, `Archived:`, and the canonical section headings. Notes are not translated into counterpart files and carry no `.i18n.yaml` pairing records; class directories only admit `yyyy-mm-dd-topic-title.md` files.
 
 ## Supersession and consolidation
 
-An implemented note that is fully superseded may be consolidated into the current owning note and deleted. Before deletion, the owner must preserve every unique rationale, alternative, consequence, required verification, and named coverage gap; repair every inbound link; and delete the translated counterpart and pairing record in the same change. Partial supersession does not qualify: keep both notes cross-linked and update every fact that remains current.
+An implemented note that is fully superseded may be consolidated into the current owning note and deleted. Before deletion, the owner must preserve every unique rationale, alternative, consequence, required verification, and named coverage gap, and repair every inbound link in the same change. Partial supersession does not qualify: keep both notes cross-linked and update every fact that remains current.
 
 Consolidation must not rewrite the old file into its opposite or rely on git history as the only copy of rationale.
 
@@ -143,13 +141,13 @@ A feature-addition note may be consolidated into the later removal note only whe
 
 ## Archiving and deletion
 
-Delete an implemented note that only describes small UI adjustments or purely mechanical changes; delete its source, translated counterpart, and pairing record together and repair or remove inbound links. A local bug fix, performance change, new capability, or substantive behavior decision does not qualify merely because its implementation is small.
+Delete an implemented note that only describes small UI adjustments or purely mechanical changes; delete the note and repair or remove inbound links in the same change. A local bug fix, performance change, new capability, or substantive behavior decision does not qualify merely because its implementation is small.
 
 Archive other implemented notes only when the shipped decision is complete, its rationale is unlikely to guide future work, and the record still has historical decision value. Keep a note active when its alternatives, ownership boundary, negative guarantee, durable or wire semantics, security rule, or reintroduction condition remains useful.
 
 Never archive or delete a proposed note: reject an obsolete proposal. Keep a rejected note only while it prevents a plausible mistake; otherwise delete its complete set. Do not archive toward a quota; word count and age are discovery aids, never criteria.
 
-The archive is path-encoded as `archived/{class}/yyyy-mm-dd-topic-title.md`; `implemented` is deliberately absent because only implemented notes can enter it. An archival change moves the complete set — the source and, when present, its translated counterpart and pairing record — retains `Status: implemented`, inserts the same `Archived: YYYY-MM-DD` line immediately below that status in every language file, re-records the pairing record, and repairs or deletes inbound links. The archive date may not predate the filename date. These are the only permitted content changes during archival. Existing title punctuation, blank-line layout, and language-switcher wording do not block archival; preserve them with the body.
+The archive is path-encoded as `archived/{class}/yyyy-mm-dd-topic-title.md`; `implemented` is deliberately absent because only implemented notes can enter it. An archival change moves the note to its archive path, retains `Status: implemented`, inserts the same `Archived: YYYY-MM-DD` line immediately below that status, and repairs or deletes inbound links. The archive date may not predate the filename date. These are the only permitted content changes during archival. Existing title punctuation and blank-line layout do not block archival; preserve them with the body.
 
 ### The frozen seal
 
@@ -177,7 +175,6 @@ A repository adopting this contract should enforce these rules mechanically; sem
 - **Structure** — the notes root contains only `README.md`, `AGENTS.md`, the three active lifecycles, and `archived/`; only the six fixed classes sit under them; every active note is at `{lifecycle}/{class}/yyyy-mm-dd-topic.md`; every archived note is at `archived/{class}/yyyy-mm-dd-topic.md`; no `INDEX.md`; no stray folders or files.
 - **Format** — exact header; status agrees with the folder and appears once; `## Problem` first; required sections present; no proposal-era headings in `implemented/`; `## Alternatives considered` present.
 - **Links** — every relative link in an active note resolves. Archived outbound links are exempt.
-- **Pairs** — a translated counterpart mirrors the source's heading structure, carries the same status (and, when archived, the same archive date), and its pairing record matches both sides.
 - **Archive** — every artifact is sealed with a matching hash; no seal changed or disappeared; metadata is correct; the set is complete.
 
 Run the checks in the same change that edits the notes (`npm run check:notes`, which runs `scripts/check-notes.mjs`). A violation is fixed, not described.

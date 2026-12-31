@@ -20,12 +20,13 @@ Cooper 需要一个长期保存决策理由的地方。代码、测试和 README
 - 生命周期目录为 `proposed/`、`implemented/`、`rejected/`；每层只允许六个固定
   分类：`feature`、`bug-fix`、`simplification`、`architecture`、`process`、
   `testing`。
-- 每条 Note 的路径是 `{lifecycle}/{class}/yyyy-mm-dd-topic-title.md`；正文语言
-  可以用中文，但 `# Agent Note:`、`Status:` 和规范章节标题保持英文原文。
+- 每条 Note 的路径是 `{lifecycle}/{class}/yyyy-mm-dd-topic-title.md`；正文用中文
+  编写，`# Agent Note:`、`Status:` 和规范章节标题保持英文原文；不维护翻译对应文件
+  或 `.i18n.yaml` 配对记录（见 [Remove Notes i18n Pairing](../simplification/2026-12-31-remove-notes-i18n-pairing.md)）。
 - `archived/` 只存放已实现的冻结记录，并有追加式 `manifest.json` 哈希封印；
   归档内容不得编辑、移动、翻译或删除。
 - 机械检查由 `scripts/check-notes.mjs`（`npm run check:notes`）执行，覆盖目录布局、
-  头部/状态/章节骨架、活动 note 的相对链接、翻译配对与归档封印哈希；主干测试与
+  头部/状态/章节骨架、活动 note 的相对链接与归档封印哈希；主干测试与
   CI 都会运行它。归档封印支持 `--baseline <ref>` 对比变更前提交，保证旧条目不被
   修改或删除。
 - 2026-12-14 首次接通检查时发现两条已归档 note 的 manifest 哈希在归档提交里记录

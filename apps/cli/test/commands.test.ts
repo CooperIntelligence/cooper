@@ -163,15 +163,18 @@ describe("filterCommands", () => {
       "clear",
       "compact",
       "config",
-      "cher",
     ]);
     expect(filterCommands("/s").map((spec) => spec.name)).toEqual([
       "sessions",
       "skill",
       "skills",
       "status",
-      "sera",
     ]);
+    expect(filterCommands("/f").map((spec) => spec.name)).toEqual(["fast"]);
+    expect(filterCommands("/p").map((spec) => spec.name)).toEqual(["plan", "pro"]);
+    expect(filterCommands("/sera")).toEqual([]);
+    expect(filterCommands("/cher")).toEqual([]);
+    expect(filterCommands("/thr")).toEqual([]);
   });
 
   it("ignores args after the command token when filtering", () => {
@@ -272,6 +275,7 @@ describe("formatStatus", () => {
     context: { window: 200_000, reserveOutputTokens: 16_384, enabled: true },
     contextWindowAssumed: false,
     showReasoning: false,
+    language: "auto",
     defaultMode: undefined,
     shell: { kind: "sh", executable: "/bin/sh" },
     permissions: [],

@@ -17,17 +17,36 @@ export type AssistantMessage = {
   providerData?: ProviderData;
 };
 
+export type ChatRequestPurpose = "summary" | "review" | "title";
+
 export type ChatRequest = {
   model: string;
   messages: Message[];
   tools: ToolSpec[];
   signal?: AbortSignal;
-  /** Explicitly configured summary requests use the service's base options. */
-  purpose?: "summary";
+  /**
+   * Marks a non-conversation auxiliary call. When set, adapters ignore the
+   * provider's constructor `modelOptions` (and `showReasoning` summaries) and
+   * use the request's explicit `reasoningEffort` and `maxOutputTokens` instead.
+   * Omitted for main conversation turns so their wire requests stay unchanged.
+   */
+  purpose?: ChatRequestPurpose;
+  /** Explicit per-request reasoning effort (used when `purpose` is set). */
+  reasoningEffort?: ReasoningEffort;
+  /** Explicit per-request output token budget (used when `purpose` is set). */
+  maxOutputTokens?: number;
 };
 
 export function modelOptionsForRequest(request: ChatRequest, options?: ModelRequestOptions): ModelRequestOptions | undefined {
-  return request.purpose !== "summary" && options?.model === request.model ? options : undefined;
+  if (request.purpose !== undefined) {
+    if (request.reasoningEffort === undefined && request.maxOutputTokens === undefined) return undefined;
+    return {
+      model: request.model,
+      ...(request.reasoningEffort === undefined ? {} : { reasoningEffort: request.reasoningEffort }),
+      ...(request.maxOutputTokens === undefined ? {} : { maxOutputTokens: request.maxOutputTokens }),
+    };
+  }
+  return options?.model === request.model ? options : undefined;
 }
 
 /**

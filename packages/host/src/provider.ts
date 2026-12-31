@@ -20,7 +20,8 @@ export function createProvider(
   );
   try {
     for (const [name] of sdkEnvironment) delete process.env[name];
-    const modelOptions = config.modelSelection?.tier && !config.tierFallback
+    const modelOptions = config.modelSelection?.tier &&
+      (!config.tierFallback || config.modelSnapshot === true)
       ? config.modelSelection : undefined;
     const fallback = config.modelTiers?.fallback;
     if (config.protocol === "anthropic-messages") {

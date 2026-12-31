@@ -207,22 +207,30 @@ export class OpenAIResponsesProvider implements Provider {
     const { owner, tools, input, prefix } = this.wireInput(request);
     const model = modelOptionsForRequest(request, this.options.modelOptions);
     const effort = model?.reasoningEffort;
-    const create = (summary: boolean) => this.client.responses.create({
-      model: request.model,
-      input,
-      tools: tools.length > 0 ? tools : undefined,
-      max_output_tokens: model?.maxOutputTokens ?? this.options.maxOutputTokens,
-      stream: true,
-      store: false,
-      include: ["reasoning.encrypted_content"],
-      reasoning: summary || effort !== undefined ? { ...(summary ? { summary: "auto" } : {}), effort } : undefined,
-    }, { signal: request.signal });
+    const create = (summary: boolean) => {
+      const auxiliary = request.purpose !== undefined;
+      const reasoning = summary || effort !== undefined
+        ? { ...(summary ? { summary: "auto" as const } : {}), ...(effort === undefined ? {} : { effort }) }
+        : undefined;
+      return this.client.responses.create({
+        model: request.model,
+        input,
+        tools: tools.length > 0 ? tools : undefined,
+        max_output_tokens: auxiliary
+          ? request.maxOutputTokens
+          : (model?.maxOutputTokens ?? this.options.maxOutputTokens),
+        stream: true,
+        store: false,
+        include: ["reasoning.encrypted_content"],
+        reasoning,
+      }, { signal: request.signal });
+    };
 
     let stream;
     try {
-      stream = await create(this.options.requestReasoningSummary === true);
+      stream = await create(request.purpose === undefined && this.options.requestReasoningSummary === true);
     } catch (error) {
-      if (!this.options.requestReasoningSummary || !rejectsReasoningSummary(error)) throw error;
+      if (!this.options.requestReasoningSummary || request.purpose !== undefined || !rejectsReasoningSummary(error)) throw error;
       stream = await create(false);
     }
 

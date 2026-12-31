@@ -441,31 +441,31 @@ it("persists model selections so a resumed session keeps its tier after the defa
     defaultTier,
     context: { window: 300_000 },
     modelTiers: {
-      sera: { model: "model-sera", contextWindow: 300_000, maxOutputTokens: 4_096 },
-      thr: { model: "model-thr", contextWindow: 300_000, maxOutputTokens: 4_096 },
+      fast: { model: "model-fast", contextWindow: 300_000, maxOutputTokens: 4_096 },
+      pro: { model: "model-pro", contextWindow: 300_000, maxOutputTokens: 4_096 },
     },
   });
-  await writeFile(configPath, withDefaultTier("sera"));
+  await writeFile(configPath, withDefaultTier("fast"));
   await runtime.openWorkspace(root);
   replies = [done];
-  const first = await runtime.send("use sera");
-  expect(requests.at(-1)?.model).toBe("model-sera");
+  const first = await runtime.send("use fast");
+  expect(requests.at(-1)?.model).toBe("model-fast");
   const saved = resumeSession({ cwd: root, home, id: first.sessionId! });
-  expect(saved.modelSelection?.tier).toBe("sera");
-  expect(saved.modelSelection?.model).toBe("model-sera");
+  expect(saved.modelSelection?.tier).toBe("fast");
+  expect(saved.modelSelection?.model).toBe("model-fast");
 
-  await writeFile(configPath, withDefaultTier("thr"));
+  await writeFile(configPath, withDefaultTier("pro"));
   await runtime.dispose();
   runtime = new DesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
   await runtime.openWorkspace(root);
   replies = [done, done];
   await runtime.send("new chat uses new default");
-  expect(requests.at(-1)?.model).toBe("model-thr");
+  expect(requests.at(-1)?.model).toBe("model-pro");
 
-  expect((await runtime.newChat(first.sessionId!))!.model).toBe("model-sera");
-  await runtime.send("resumed chat keeps sera");
-  expect(requests.at(-1)?.model).toBe("model-sera");
-  expect(resumeSession({ cwd: root, home, id: first.sessionId! }).modelSelection?.tier).toBe("sera");
+  expect((await runtime.newChat(first.sessionId!))!.model).toBe("model-fast");
+  await runtime.send("resumed chat keeps fast");
+  expect(requests.at(-1)?.model).toBe("model-fast");
+  expect(resumeSession({ cwd: root, home, id: first.sessionId! }).modelSelection?.tier).toBe("fast");
 });
 
 it("flushes queued mode notices during continueTurn after recovery and before the recovery instruction", async () => {
@@ -891,40 +891,48 @@ it("switches model tiers by selector and slash command and saves tier model edit
   await writeFile(configPath, JSON.stringify({
     ...base,
     model: "base-model",
-    defaultTier: "sera",
+    defaultTier: "fast",
     context: { window: 300_000 },
     modelTiers: {
-      sera: { model: "model-sera", contextWindow: 300_000, maxOutputTokens: 4_096 },
-      thr: { model: "model-thr", contextWindow: 300_000, maxOutputTokens: 4_096 },
+      fast: { model: "model-fast", contextWindow: 300_000, maxOutputTokens: 4_096 },
+      pro: { model: "model-pro", contextWindow: 300_000, maxOutputTokens: 4_096 },
     },
   }));
   await runtime.openWorkspace(root);
 
-  const switched = (await runtime.setModelTier("thr"))!;
-  expect(switched).toMatchObject({ model: "model-thr", modelTier: "thr" });
-  expect(switched.modelTierOptions.length).toBeGreaterThan(0);
-  expect(await runtime.submit(switched.draft.key, "/sera")).toMatchObject({
-    kind: "command", state: { model: "model-sera", modelTier: "sera" },
+  const switched = (await runtime.setModelTier("pro"))!;
+  expect(switched).toMatchObject({ model: "model-pro", modelTier: "pro" });
+  // Only configured fast/pro options, never an extra duplicate "base" option.
+  expect(switched.modelTierOptions.map((o) => o.value)).toEqual(["fast", "pro"]);
+  expect(await runtime.submit(switched.draft.key, "/fast")).toMatchObject({
+    kind: "command", state: { model: "model-fast", modelTier: "fast" },
   });
-  expect(await runtime.submit(switched.draft.key, "/sera extra")).toMatchObject({
-    kind: "command-error", message: expect.stringContaining("Usage: /sera"),
+  expect(await runtime.submit(switched.draft.key, "/fast extra")).toMatchObject({
+    kind: "command-error", message: expect.stringContaining("Usage: /fast"),
   });
+  // Retired /sera /cher /thr are rejected with a migration message, not a model switch.
+  for (const retired of ["/sera", "/cher", "/thr"]) {
+    expect(await runtime.submit(switched.draft.key, retired)).toMatchObject({
+      kind: "command-error", message: expect.stringMatching(/retired|已废弃/),
+    });
+  }
+  expect(runtime.getState()?.model).toBe("model-fast");
 
   const connection = new DesktopConnection(home);
-  const status = connection.read("sera");
+  const status = connection.read("fast");
   if (status.kind !== "ready") throw new Error("Expected ready connection");
   const { config, document, values, tier } = connection.prepare(status.revision, {
-    protocol: status.fields.protocol!, baseURL: status.fields.baseURL!, model: "sera-edited", tier: "sera",
+    protocol: status.fields.protocol!, baseURL: status.fields.baseURL!, model: "fast-edited", tier: "fast",
   });
   const saved = (await runtime.saveConnection(config, document, values, tier))!;
-  expect(saved).toMatchObject({ model: "sera-edited", modelTier: "sera" });
-  const onDisk = JSON.parse(await readFile(configPath, "utf8")) as { model: string; modelTiers: { sera: { model: string } } };
+  expect(saved).toMatchObject({ model: "fast-edited", modelTier: "fast" });
+  const onDisk = JSON.parse(await readFile(configPath, "utf8")) as { model: string; modelTiers: { fast: { model: string } } };
   expect(onDisk.model).toBe("base-model");
-  expect(onDisk.modelTiers.sera.model).toBe("sera-edited");
+  expect(onDisk.modelTiers.fast.model).toBe("fast-edited");
 
   replies = [done];
-  await runtime.send("use edited sera");
-  expect(requests.at(-1)?.model).toBe("sera-edited");
+  await runtime.send("use edited fast");
+  expect(requests.at(-1)?.model).toBe("fast-edited");
 });
 
 it("confirms and compacts an over-budget tier switch and leaves everything unchanged on cancel", async () => {
@@ -933,11 +941,11 @@ it("confirms and compacts an over-budget tier switch and leaves everything uncha
   await writeFile(configPath, JSON.stringify({
     ...base,
     model: "base-model",
-    defaultTier: "sera",
+    defaultTier: "fast",
     context: { window: 300_000 },
     modelTiers: {
-      sera: { model: "model-sera", contextWindow: 300_000, maxOutputTokens: 4_096 },
-      thr: { model: "thr-small", contextWindow: 256_000, maxOutputTokens: 210_000 },
+      fast: { model: "model-fast", contextWindow: 300_000, maxOutputTokens: 4_096 },
+      pro: { model: "pro-small", contextWindow: 128_000, maxOutputTokens: 100_000 },
     },
   }));
   await runtime.dispose();
@@ -953,24 +961,24 @@ it("confirms and compacts an over-budget tier switch and leaves everything uncha
   expect(before.run?.status).toBe("completed");
   const configBefore = await readFile(configPath, "utf8");
 
-  expect(await runtime.setModelTier("thr")).toBeNull();
+  expect(await runtime.setModelTier("pro")).toBeNull();
   expect(confirmations).toHaveLength(1);
   expect(confirmations[0]!).toMatchObject({ kind: "tier", estimated: expect.any(Number), limit: expect.any(Number) });
   expect(confirmations[0]!.estimated).toBeGreaterThan(confirmations[0]!.limit);
-  expect(runtime.getState()).toMatchObject({ model: "model-sera", modelTier: "sera", sessionId: before.sessionId });
+  expect(runtime.getState()).toMatchObject({ model: "model-fast", modelTier: "fast", sessionId: before.sessionId });
   expect(runtime.getState()!.messages).toEqual(before.messages);
   expect(await readFile(configPath, "utf8")).toBe(configBefore);
 
   confirmAnswer = true;
   replies = Array.from({ length: 12 }, () => ({ content: "Compacted background.", toolCalls: [] }));
-  const switched = (await runtime.setModelTier("thr"))!;
-  expect(switched).toMatchObject({ model: "thr-small", modelTier: "thr" });
+  const switched = (await runtime.setModelTier("pro"))!;
+  expect(switched).toMatchObject({ model: "pro-small", modelTier: "pro" });
   expect(switched.messages.some((message) => message.role === "context-note")).toBe(true);
-  expect(resumeSession({ cwd: root, home, id: before.sessionId! }).modelSelection?.tier).toBe("thr");
+  expect(resumeSession({ cwd: root, home, id: before.sessionId! }).modelSelection?.tier).toBe("pro");
 
   const after = await runtime.send("continue after confirmed switch");
   expect(after.run?.status).toBe("completed");
-  expect(requests.at(-1)?.model).toBe("thr-small");
+  expect(requests.at(-1)?.model).toBe("pro-small");
   expect(requests.at(-1)?.messages.some((message) => message.content.startsWith("[Earlier conversation summary"))).toBe(true);
 });
 
@@ -979,10 +987,10 @@ it("confirms and compacts over-budget resume and leaves current chat open on can
   const base = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
   const bigConfig = {
     ...base,
-    defaultTier: "sera",
+    defaultTier: "fast",
     context: { window: 300_000 },
     modelTiers: {
-      sera: { model: "model-sera", contextWindow: 300_000, maxOutputTokens: 4_096 },
+      fast: { model: "model-fast", contextWindow: 300_000, maxOutputTokens: 4_096 },
     },
   };
   await writeFile(configPath, JSON.stringify(bigConfig));
@@ -992,7 +1000,7 @@ it("confirms and compacts over-budget resume and leaves current chat open on can
 
   await writeFile(configPath, JSON.stringify({
     ...bigConfig,
-    modelTiers: { sera: { model: "model-sera", contextWindow: 256_000, maxOutputTokens: 210_000 } },
+    modelTiers: { fast: { model: "model-fast", contextWindow: 128_000, maxOutputTokens: 100_000 } },
   }));
   await runtime.dispose();
   let confirmAnswer = false;
@@ -1009,7 +1017,7 @@ it("confirms and compacts over-budget resume and leaves current chat open on can
   const resumed = (await runtime.newChat(seeded.sessionId!))!;
   expect(resumed.sessionId).toBe(seeded.sessionId);
   expect(resumed.messages.some((message) => message.role === "context-note")).toBe(true);
-  expect(resumeSession({ cwd: root, home, id: seeded.sessionId! }).modelSelection?.tier).toBe("sera");
+  expect(resumeSession({ cwd: root, home, id: seeded.sessionId! }).modelSelection?.tier).toBe("fast");
 });
 
 

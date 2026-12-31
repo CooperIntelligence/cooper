@@ -14,6 +14,7 @@ const cooper: DesktopApi = {
   restoreSession: (id) => ipcRenderer.invoke("cooper:restore", id),
   setMode: (mode) => ipcRenderer.invoke("cooper:mode", mode),
   setModelTier: (tier) => ipcRenderer.invoke("cooper:tier", tier),
+  setLanguage: (language) => ipcRenderer.invoke("cooper:language", language),
   clearGrants: () => ipcRenderer.invoke("cooper:grants-clear"),
   saveDraft: (key, text) => ipcRenderer.invoke("cooper:draft", key, text),
   keepEditingDraft: (key) => ipcRenderer.invoke("cooper:draft-edit", key),

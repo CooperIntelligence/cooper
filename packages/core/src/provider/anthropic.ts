@@ -421,6 +421,8 @@ export class AnthropicProvider implements Provider {
     const { system, messages, historyHash } = this.wireInput(request);
     const model = modelOptionsForRequest(request, this.options.modelOptions);
     const effort = model?.reasoningEffort;
+    const auxiliary = request.purpose !== undefined;
+    const anthropicEffort = effort === "none" || effort === "minimal" ? "low" : effort;
     const params: Anthropic.MessageStreamParams = {
       model: request.model,
       max_tokens: model?.maxOutputTokens ?? this.maxTokens,
@@ -429,13 +431,20 @@ export class AnthropicProvider implements Provider {
       ...(request.tools.length > 0
         ? { tools: toAnthropicTools(request.tools) }
         : {}),
-      // Summarized display makes --show-reasoning useful; thinking itself is
-      // on by default on these models and unrelated to display.
-      ...(supportsAdaptiveThinking(request.model)
-        ? { thinking: { type: "adaptive" as const, display: "summarized" as const } }
-        : {}),
-      ...(effort === undefined || effort === "none" || effort === "minimal"
-        ? {} : { output_config: { effort } }),
+      // Main conversation keeps its wire contract unchanged. Auxiliary calls
+      // never force adaptive thinking unconditionally: on adaptive models they
+      // only think at the requested explicit effort (minimum "low").
+      ...(auxiliary
+        ? (supportsAdaptiveThinking(request.model)
+          ? { thinking: { type: "adaptive" as const } }
+          : {})
+        : (supportsAdaptiveThinking(request.model)
+          ? { thinking: { type: "adaptive" as const, display: "summarized" as const } }
+          : {})),
+      ...(auxiliary
+        ? (anthropicEffort === undefined ? {} : { output_config: { effort: anthropicEffort } })
+        : (effort === undefined || effort === "none" || effort === "minimal"
+          ? {} : { output_config: { effort } })),
     };
 
     const stream = this.client.messages.stream(params, {

@@ -492,6 +492,7 @@ main[data-view="new"] #composer { --prompt-min-height: 88px; }
 }
 #send-options .composer-label { display: block; }
 #send-options .dropdown-trigger { margin-top: 6px; width: 100%; padding: 5px 9px; }
+#send-options .send-option-group { margin-top: 12px; }
 .composer-readouts { display: flex; justify-content: flex-end; align-items: center; flex: none; margin-left: auto; gap: 8px; min-width: 0; }
 .composer-readouts > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
 #activity {

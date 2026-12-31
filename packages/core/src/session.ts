@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { AgentEvent } from "./agent.js";
 import { cooperHome } from "./home.js";
-import { modelSelectionSchema, type ModelSelection } from "./model-selection.js";
+import { parseStoredModelSelection, toStoredModelSelection, type ModelSelection } from "./model-selection.js";
 import { acquireSessionLock } from "./session-lock.js";
 import {
   lifecycleRecordSchema, messageMetaSchema, type LifecycleRecord, type MessageMeta,
@@ -624,8 +624,9 @@ export function loadSession(file: string): LoadedSession {
 
       case "checkpoint": {
         const messages = parseMessageArray(value.messages, current.version >= IMAGE_SESSION_VERSION);
-        const selection = modelSelectionSchema.optional().safeParse(value.modelSelection);
-        if (messages === null || !selection.success) {
+        const rawSelection = value.modelSelection;
+        const selection = rawSelection === undefined ? undefined : parseStoredModelSelection(rawSelection) ?? undefined;
+        if (messages === null || (rawSelection !== undefined && selection === undefined)) {
           skippedRecords += 1;
           evidenceDowngraded = true;
           return;
@@ -635,13 +636,13 @@ export function loadSession(file: string): LoadedSession {
           message,
           ui: ui[index] ?? undefined,
         }));
-        modelSelection = selection.data ?? modelSelection;
+        modelSelection = selection ?? modelSelection;
         return;
       }
 
       case "model-selection": {
-        const selection = modelSelectionSchema.safeParse(value.selection);
-        if (selection.success) modelSelection = selection.data;
+        const selection = parseStoredModelSelection(value.selection);
+        if (selection !== null) modelSelection = selection;
         else {
           skippedRecords += 1;
           evidenceDowngraded = true;
@@ -1028,7 +1029,11 @@ export class SessionWriter {
   }
 
   appendModelSelection(selection: ModelSelection): Error | null {
-    return this.append({ type: "model-selection", at: new Date().toISOString(), selection });
+    return this.append({
+      type: "model-selection",
+      at: new Date().toISOString(),
+      selection: toStoredModelSelection(selection),
+    });
   }
 
   /**
@@ -1054,7 +1059,7 @@ export class SessionWriter {
       action,
       messages: body,
       ui,
-      ...(modelSelection === undefined ? {} : { modelSelection }),
+      ...(modelSelection === undefined ? {} : { modelSelection: toStoredModelSelection(modelSelection) }),
     });
   }
 

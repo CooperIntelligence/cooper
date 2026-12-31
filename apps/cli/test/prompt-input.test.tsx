@@ -51,6 +51,7 @@ function fixture(callsFor: (prompt: string) => ToolCall[] = () => [], delayMs = 
   stdout.on("data", (chunk) => { output += String(chunk); });
   const app = render(
     <App
+      systemLocale="en-US"
       config={config}
       root={root}
       mode="ask"

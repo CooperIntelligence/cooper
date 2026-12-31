@@ -1,6 +1,6 @@
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Box, Static, Text, useApp, useInput, usePaste, useWindowSize, type RenderOptions } from "ink";
 import { PromptInput } from "./prompt-input.js";
 import Spinner from "ink-spinner";
@@ -44,6 +44,7 @@ import {
 import {
   commandHelp,
   completeCommand,
+  commandDescription,
   filterCommands,
   formatMcp,
   formatRunMetrics,
@@ -74,6 +75,11 @@ import { parseSettings, readSettingsDocument, writeSettingsDocument, type Settin
 import { splitCompletedLines, splitContent } from "./stream-lines.js";
 import { MetricsLedger, readLastRunSummary } from "./metrics-ledger.js";
 import { buildSystemPrompt, describeInstructions } from "@cooper/host";
+import {
+  createTranslator, isLanguageSetting, languageSettingLabel, resolveLocale, systemLocaleFrom, t,
+  type LanguageSetting, type Language,
+} from "@cooper/host/i18n";
+import { isLegacyModelTier } from "@cooper/core";
 import type { UiItem } from "./ui-types.js";
 import { toolDisplayOutput } from "./tool-output.js";
 
@@ -87,22 +93,20 @@ type ModelConfirmation = { text: string; resolve: (confirmed: boolean) => void }
 
 
 
-function ModelConfirmationPanel({ confirmation }: { confirmation: ModelConfirmation }) {
+function ModelConfirmationPanel({ confirmation, locale = "en" }: { confirmation: ModelConfirmation; locale?: Language }) {
   const { columns, rows } = useWindowSize();
   const width = Math.max(2, columns - 4);
   const [inputReady, setInputReady] = useState(false);
   const options = [
-    { number: "1", label: "Compact and switch", value: true },
-    { number: "2", label: "Keep current session", value: false },
+    { number: "1", label: t(locale, "tier.compactAndSwitch"), value: true },
+    { number: "2", label: t(locale, "tier.keepCurrent"), value: false },
   ];
   const choose = (index: number) => {
     const option = options[index];
     if (option) confirmation.resolve(option.value);
   };
 
-  const hint = rows >= 5
-    ? "↑↓ Select · Enter Confirm (after selection) · Esc Keep current session"
-    : "";
+  const hint = rows >= 5 ? t(locale, "tier.confirmHint") : "";
   const menu = useNumericMenu({
     options,
     width,
@@ -378,6 +382,7 @@ export function App({
   resumed,
   resumeNotice,
   rules: flagRules,
+  systemLocale: systemLocaleProp,
 }: {
   config: Config;
   root: string;
@@ -402,9 +407,14 @@ export function App({
   resumeNotice?: string;
   /** Command-line allow rules (--allow / --allow-exec), applied last. */
   rules?: readonly Rule[];
+  /** Explicit system locale override (tests); defaults to POSIX env + Intl detection. */
+  systemLocale?: string;
 }) {
   const { exit } = useApp();
   const { columns } = useWindowSize();
+  const systemLocale = useMemo(() => systemLocaleProp ?? systemLocaleFrom(process.env, Intl.DateTimeFormat().resolvedOptions().locale),
+    [systemLocaleProp]);
+  const [languageSetting, setLanguageState] = useState<LanguageSetting>(initialConfig.language);
   const active = useRef({
     config: initialConfig,
     provider: initialProvider,
@@ -416,6 +426,10 @@ export function App({
   // prompt deliberately stays mode-neutral.
   const modeRef = useRef<ApprovalMode>(mode);
   const [modeState, setModeState] = useState<ApprovalMode>(mode);
+  const locale = resolveLocale(languageSetting, systemLocale);
+  const translate = createTranslator(locale);
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
   // Tracked separately so /status can say where the current mode came from;
   // in-session switches count as "command".
   const [modeSourceState, setModeSourceState] = useState<
@@ -639,6 +653,7 @@ export function App({
     if (previous.kind !== shell.kind || executableKey(previous.executable) !== executableKey(shell.executable)) {
     }
     active.current = next;
+    setLanguageState(next.config.language);
   };
 
   const prepareModelHistory = async (
@@ -649,7 +664,7 @@ export function App({
     if (!check) return messages;
     const budget = modelBudget(next.config, messages, next.tools, next.provider);
     if (budget.estimated <= budget.limit) return messages;
-    const text = transitionMessage(next.config, budget);
+    const text = transitionMessage(next.config, budget, localeRef.current);
     if (!budget.context.enabled) throw new Error(`${text} Context compaction is disabled.`);
     busyRef.current = true;
     setBusy(true);
@@ -742,7 +757,7 @@ export function App({
   const reloadConfig = async () => {
     try {
       const config = selectModelTier(loadConfig({ showReasoning: showReasoningFlag }),
-        active.current.config.modelSelection?.tier);
+        active.current.config.modelSelection?.tier, active.current.config.modelSelection);
       const rules = await reloadRules(config);
       if (await applyModelConfig(prepareConfig(config))) reportConfig(config, "reloaded");
       for (const warning of rules.warnings) notice(`Permission rule: ${warning}`);
@@ -773,7 +788,7 @@ export function App({
     try {
       const settings = parseSettings(values, document.file);
       const config = selectModelTier(resolveConfig(settings, { showReasoning: showReasoningFlag }),
-        active.current.config.modelSelection?.tier);
+        active.current.config.modelSelection?.tier, active.current.config.modelSelection);
       const next = prepareConfig(config);
       if (await applyModelConfig(next, () => writeSettingsDocument(document, values))) {
         setConfigEdit(null);
@@ -895,7 +910,7 @@ export function App({
         repairNotice = formatSessionRecoveryNotice(loaded);
       }
       next = prepareConfig(selectModelTier(active.current.config,
-        loaded.modelSelection ? loaded.modelSelection.tier : undefined));
+        loaded.modelSelection ? loaded.modelSelection.tier : undefined, loaded.modelSelection));
       changed = modelSelectionChanged(loaded.modelSelection, next.config);
       const original: Message[] = [history.current[0]!, ...loaded.messages, modeMessage];
       const result = await prepareModelHistory(next, original, needsResumeBudgetCheck(next.config, loaded.modelSelection));
@@ -1017,17 +1032,63 @@ export function App({
     }
   };
 
+  const changeLanguage = (args: string) => {
+    const currentLocale = localeRef.current;
+    const value = args.trim().toLowerCase();
+    if (!value) {
+      notice([
+        t(currentLocale, "language.current", {
+          setting: languageSettingLabel(languageSetting, currentLocale),
+          resolved: languageSettingLabel(locale, currentLocale),
+        }),
+        t(currentLocale, "language.usage"),
+      ].join("\n"));
+      return;
+    }
+    if (!isLanguageSetting(value)) {
+      notice(t(currentLocale, "language.invalid", { value: args.trim() }), "error");
+      return;
+    }
+    try {
+      const document = readSettingsDocument();
+      const values = { ...document.raw, language: value };
+      writeSettingsDocument(document, values);
+      const nextLocale = resolveLocale(value, systemLocale);
+      setLanguageState(value);
+      active.current = {
+        ...active.current,
+        config: {
+          ...active.current.config,
+          language: value,
+          sources: { ...active.current.config.sources, language: "config" },
+        },
+      };
+      notice(t(nextLocale, "language.changed", { name: languageSettingLabel(value, nextLocale) }));
+    } catch (error) {
+      notice(t(currentLocale, "language.saveFailed", {
+        error: error instanceof Error ? error.message : String(error),
+      }), "error");
+    }
+  };
+
   const handleCommand = async (command: ParsedCommand) => {
     if (command.kind === "unknown") {
-      const shown = command.name.length > 0 ? ` /${command.name}` : " /";
-      notice(`Unknown command${shown}. Type /help to list commands.`, "error");
+      if (isLegacyModelTier(command.name)) {
+        notice(t(locale, "tier.retiredCommand", { command: `/${command.name}` }), "error");
+        return;
+      }
+      const shown = command.name.length > 0 ? `/${command.name}` : "/";
+      notice(t(locale, "tui.unknownCommand", { command: shown }), "error");
       return;
     }
     if (command.kind !== "command") return;
 
     switch (command.name) {
       case "help":
-        notice(commandHelp(modeState));
+        notice(commandHelp(modeState, locale));
+        return;
+      case "language":
+        changeLanguage(command.args);
         return;
       case "clear":
         clearConversation();
@@ -1038,9 +1099,8 @@ export function App({
       case "resume":
         await resumeConversation(command.args);
         return;
-      case "sera":
-      case "cher":
-      case "thr":
+      case "fast":
+      case "pro":
         if (command.args.trim()) notice(`Usage: /${command.name}`, "error");
         else await switchTier(command.name);
         return;
@@ -1234,12 +1294,12 @@ export function App({
           id: nextId.current++,
           kind: "notice",
           tone: "info",
-          text: "Wait for the current turn to finish (or press Esc) before using commands.",
+          text: t(localeRef.current, "tui.busyCommandNotice"),
         });
         return;
       }
       if (sessionWriter && !sessionWriter.hasWriteAccess && parsed.kind === "command" &&
-          !["resume", "clear", "exit", "help", "status", "sessions", "tools", "mcp", "skills"].includes(parsed.name)) {
+          !["resume", "clear", "exit", "help", "status", "sessions", "tools", "mcp", "skills", "language"].includes(parsed.name)) {
         notice("This session is not writable. Use /resume or /clear to start a new conversation.", "info");
         return;
       }
@@ -1409,7 +1469,7 @@ export function App({
       const now = Date.now();
       if (now - lastHintAt >= 120) {
         lastHintAt = now;
-        setReasoningHint(`reasoning ${formatCount(reasoningChars)} chars`);
+        setReasoningHint(t(localeRef.current, "tui.reasoningChars", { count: formatCount(reasoningChars) }));
       }
     };
 
@@ -1723,6 +1783,7 @@ export function App({
           <ApprovalPanel
             key={pendingApproval.id}
             request={pendingApproval.request}
+            locale={locale}
             onDecision={resolveApproval}
             onInterrupt={() => {
               abortRef.current?.abort();
@@ -1730,7 +1791,7 @@ export function App({
             }}
           />
         ) : modelConfirmation ? (
-          <ModelConfirmationPanel confirmation={modelConfirmation} />
+          <ModelConfirmationPanel confirmation={modelConfirmation} locale={locale} />
         ) : configEdit !== null && !busy ? (
           <ConfigEditor
             initial={configEdit.document.raw}
@@ -1745,7 +1806,7 @@ export function App({
               <Spinner type="dots" />
             </Text>
             <Text dimColor>
-              {`  ${reasoningHint ?? "working"} · ${modeState} · esc to interrupt`}
+              {`  ${reasoningHint ?? t(locale, "tui.working")} · ${modeState} · ${t(locale, "tui.escToInterrupt")}`}
             </Text>
           </Text>
         ) : (
@@ -1765,7 +1826,7 @@ export function App({
                   >
                     {spec.usage.padEnd(usageWidth)}
                     {"  "}
-                    {spec.description}
+                    {commandDescription(spec, translate)}
                   </Text>
                 ))}
               </Box>
@@ -1794,7 +1855,7 @@ export function App({
                     }
                     void submit(value);
                   }}
-                  placeholder="Ask Cooper to inspect or change the project…"
+                  placeholder={t(locale, "tui.placeholder")}
                   multiline
                   pasteTargetRef={pasteTargetRef}
                 />

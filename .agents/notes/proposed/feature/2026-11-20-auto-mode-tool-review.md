@@ -39,7 +39,7 @@ Linux 已接入一次独立审核；Ask/Auto 共用同一宿主执行面。脚�
 
 ## Supersession
 
-`auto` 预设已退役，审核器不再作为独立模式，只作为 `ask` 动作的可选实现。本提案中与逐调用审核、证据组织、两阶段筛查相关的部分仍然适用；预设与平台矩阵部分由 [Permission Action Model](../../implemented/architecture/2026-11-26-permission-action-model.md) 取代。
+`auto` 预设已退役，审核器不再作为独立模式，只作为 `ask` 动作的可选实现。本提案中与逐调用审核、证据组织、两阶段筛查相关的部分仍然适用；预设与平台矩阵部分由 [Permission Action Model](../../implemented/architecture/2026-11-26-permission-action-model.md) 取代。审核模型的路由默认值与辅助模型统一配置的进一步提案见 [跨厂商辅助任务模型路由](../architecture/2026-12-31-auxiliary-task-model-routing.md)（proposed，当前实现未变）。
 
 ## Alternatives considered
 
