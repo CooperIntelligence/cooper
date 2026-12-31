@@ -1230,4 +1230,112 @@ describe("context budget recovery and calibration", () => {
     expect(calls).toBe(1);
     expect(messages).toHaveLength(1);
   });
+
+  it.each([
+    "max_tokens exceeds the maximum allowed value of 8192 for this model",
+    "Invalid parameter: context window is not configurable on this endpoint",
+    "See https://docs.example.com/context-windows for configuration details",
+    "Token limit exceeded on tokens per min (TPM): Limit 30000, Requested 45000",
+  ])("never compacts or resends history for non-overflow parameter/limit error: %s", async (message) => {
+    let mainCalls = 0;
+    const provider: Provider = {
+      async *stream() {
+        mainCalls += 1;
+        throw new Error(message);
+      },
+    };
+    const messages: Message[] = [{ role: "user", content: "start" }];
+    for (let index = 0; index < 6; index += 1) {
+      messages.push({
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: `c${index}`, name: "read", arguments: "{}" }],
+      });
+      messages.push({ role: "tool", toolCallId: `c${index}`, content: "z".repeat(12_000) });
+    }
+    const before = structuredClone(messages);
+    let caught: unknown;
+    const compactedEvents: string[] = [];
+    try {
+      for await (const event of runAgent({
+        provider, model: "test-model", tools: [], messages,
+        context: { root: process.cwd() }, mode: "ask",
+        contextBudget: { window: 1_000_000, reserveOutputTokens: 0 },
+        summarizer: null, retryModelRequests: false,
+      })) {
+        if (event.type === "context-compacted") compactedEvents.push(event.action);
+      }
+    } catch (error) {
+      caught = error;
+    }
+    expect((caught as Error).message).toBe(message);
+    expect(mainCalls).toBe(1);
+    expect(compactedEvents).toEqual([]);
+    expect(messages).toEqual(before);
+  });
+
+  it.each([
+    Object.assign(new Error("Rate limit reached for model"), { code: "rate_limit_exceeded" }),
+    Object.assign(new Error("Quota exhausted"), { error: { code: "insufficient_quota" } }),
+  ])("honors error.code rate/quota signals without status field and never compacts", async (providerError) => {
+    let mainCalls = 0;
+    const provider: Provider = {
+      async *stream() {
+        mainCalls += 1;
+        throw providerError;
+      },
+    };
+    const messages: Message[] = [{ role: "user", content: "start" }];
+    for (let index = 0; index < 4; index += 1) {
+      messages.push({ role: "tool", toolCallId: `t${index}`, content: "q".repeat(10_000) });
+    }
+    const before = structuredClone(messages);
+    let caught: unknown;
+    let compacted = 0;
+    try {
+      for await (const event of runAgent({
+        provider, model: "test-model", tools: [], messages,
+        context: { root: process.cwd() }, mode: "ask",
+        contextBudget: { window: 1_000_000, reserveOutputTokens: 0 },
+        summarizer: null, retryModelRequests: false,
+      })) {
+        if (event.type === "context-compacted") compacted += 1;
+      }
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBe(providerError);
+    expect(mainCalls).toBe(1);
+    expect(compacted).toBe(0);
+    expect(messages).toEqual(before);
+  });
+
+  it("treats code context_length_exceeded without HTTP status as recoverable overflow", async () => {
+    let mainCalls = 0;
+    const provider: Provider = {
+      async *stream() {
+        mainCalls += 1;
+        if (mainCalls === 1) {
+          throw Object.assign(new Error("request failed"), { code: "context_length_exceeded" });
+        }
+        yield { type: "done", finishReason: "stop", message: { role: "assistant", content: "Recovered code overflow", toolCalls: [] } };
+      },
+    };
+    const messages: Message[] = [{ role: "user", content: "start" }];
+    for (let index = 0; index < 6; index += 1) {
+      messages.push({ role: "assistant", content: "", toolCalls: [{ id: `c${index}`, name: "read", arguments: "{}" }] });
+      messages.push({ role: "tool", toolCallId: `c${index}`, content: "w".repeat(12_000) });
+    }
+    let answer = "";
+    for await (const event of runAgent({
+      provider, model: "test-model", tools: [], messages,
+      context: { root: process.cwd() }, mode: "ask",
+      contextBudget: { window: 40_000, reserveOutputTokens: 0 },
+      summarizer: null,
+    })) {
+      if (event.type === "assistant-done") answer = event.content;
+    }
+    expect(mainCalls).toBe(2);
+    expect(answer).toBe("Recovered code overflow");
+  });
 });

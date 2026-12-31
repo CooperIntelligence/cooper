@@ -283,6 +283,10 @@ export async function prepareContext(
       1024,
       Math.floor(target) - SUMMARY_BUDGET_TOKENS,
     );
+    // Cut-point sizing uses per-message local heuristics (continuation payloads
+    // included conservatively, with calibration applied) because adapter wire
+    // estimates are whole-request prefix hashes and cannot price an arbitrary
+    // standalone suffix. The commit decision below always uses wire `estimate()`.
     const proposedCut = findCompactionCut(
       messages,
       keepTokens,
@@ -318,6 +322,7 @@ export async function prepareContext(
         : defaultChunk;
       let summaryUsage: TokenUsage | undefined;
       const summaryCosts: ProviderCost[] = [];
+      let replacementInserted = false;
       try {
         const summary = await summarizeMessages({
           provider: summaryProvider,
@@ -344,8 +349,10 @@ export async function prepareContext(
           ].join("\n"),
         };
         messages.splice(systemEnd, cut - systemEnd, replacement);
+        replacementInserted = true;
         const after = estimate();
         if (after < before) {
+          replacementInserted = false;
           current = after;
           pushAction({
             action: "summarize",
@@ -362,10 +369,17 @@ export async function prepareContext(
           // handle it above the hard limit rather than shipping a larger transcript.
           messages.splice(systemEnd, 1, ...prefix);
           current = before;
+          replacementInserted = false;
           noteSummaryFailure();
         }
       } catch {
-        // Never block the request on a failed summary; user cancellation still wins.
+        // Never block the request on a failed summary; user cancellation still
+        // wins. If an error (e.g. from a custom estimateInputTokens) interrupted
+        // after the splice, roll back the unaccounted replacement too.
+        if (replacementInserted) {
+          messages.splice(systemEnd, 1, ...prefix);
+        }
+        current = before;
         options.signal?.throwIfAborted();
         noteSummaryFailure();
       }

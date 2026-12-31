@@ -157,7 +157,14 @@ async function summarizeTranscript(
       options.onUsage?.(event.usage, event.cost);
       if (
         event.finishReason !== null &&
-        ["length", "max_tokens", "model_context_window_exceeded", "content_filter"].includes(event.finishReason)
+        [
+          "length",
+          "max_tokens",
+          "model_context_window_exceeded",
+          "content_filter",
+          "refusal",
+          "pause_turn",
+        ].includes(event.finishReason)
       ) {
         throw new Error(`Summarizer stopped before completion (${event.finishReason}).`);
       }
@@ -207,6 +214,11 @@ async function foldPartials(
   partials: readonly string[],
   options: SummarizeOptions,
 ): Promise<string> {
+  // Always terminates: `current.length` strictly decreases every round (batch
+  // grouping reduces it, otherwise ceil(n/2) pairing reduces it). Batches stay
+  // near `chunkTokens` (floor 2,000); extreme single oversized partials fall
+  // back to pairing bounded by ~2 * maxOutputTokens rather than unbounded input,
+  // and an endpoint rejection there fails summary safely without blocking chat.
   const maxInputTokens = Math.max(2_000, options.chunkTokens ?? 60_000);
   const budgetTokens = options.budgetTokens ?? 1200;
   let current = [...partials];

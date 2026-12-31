@@ -8,7 +8,7 @@ import type {
   ToolResultBlockParam,
 } from "@anthropic-ai/sdk/resources/messages";
 import type { Message, ToolCall, ToolSpec } from "../types.js";
-import { appendImagePlaceholders, readImageAttachment } from "../attachments.js";
+import { readImageAttachment } from "../attachments.js";
 import { estimateMessageImageTokens, estimateTextTokens } from "../context/estimator.js";
 import { modelOptionsForRequest } from "./types.js";
 import type {
@@ -77,6 +77,35 @@ type ThinkingScope = {
   model: string;
   allowLegacy: boolean;
 };
+
+/**
+ * Canonicalizes image blocks for rolling `historyAnchor` hashing only: the
+ * exact `data` bytes never change between `stream` and `estimateInputTokens`,
+ * so prefix anchors agree with and without image attachment reads. Text-only
+ * wire messages are returned unchanged.
+ */
+function hashableWire(wire: MessageParam): MessageParam {
+  if (typeof wire.content === "string") return wire;
+  return {
+    ...wire,
+    content: wire.content.map((block) => {
+      if (block.type === "image" && block.source.type === "base64") {
+        return { ...block, source: { ...block.source, data: "<image>" } };
+      }
+      if (block.type === "tool_result" && Array.isArray(block.content)) {
+        return {
+          ...block,
+          content: block.content.map((part) =>
+            part.type === "image" && part.source.type === "base64"
+              ? { ...part, source: { ...part.source, data: "<image>" } }
+              : part,
+          ),
+        };
+      }
+      return block;
+    }),
+  } as MessageParam;
+}
 
 /**
  * Legacy path for session files written before `Message.continuation`: signed
@@ -208,7 +237,10 @@ export function toAnthropicMessages(
 
   const pushWire = (wire: MessageParam) => {
     out.push(wire);
-    historyHash = extendHistoryHash(historyHash, wire);
+    // Hash image blocks with a fixed marker instead of volatile base64 bytes so
+    // estimateInputTokens (which must not read disk/base64) advances the exact
+    // same rolling anchor as real requests. Text-only blocks hash unchanged.
+    historyHash = extendHistoryHash(historyHash, hashableWire(wire));
   };
 
   const flushToolResults = () => {
@@ -224,21 +256,23 @@ export function toAnthropicMessages(
     if (message.role === "tool") {
       const images = message.images ?? [];
       let content: ToolResultBlockParam["content"] = message.content;
-      if (images.length > 0 && attachmentOptions.includeImages === false) {
-        content = appendImagePlaceholders(message.content, images, "not sent: estimate only");
-      } else if (images.length > 0) {
+      if (images.length > 0) {
         const blocks: Exclude<ToolResultBlockParam["content"], string | undefined> = [];
         if (message.content.length > 0) blocks.push({ type: "text", text: message.content });
         for (const image of images) {
-          const bytes = readImageAttachment(image.ref, {
-            ...(attachmentOptions.home === undefined ? {} : { home: attachmentOptions.home }),
-          });
+          // In estimate mode keep the exact wire block shape with empty data
+          // (image tokens are added separately by geometry); never read disk.
+          const data = attachmentOptions.includeImages === false
+            ? ""
+            : readImageAttachment(image.ref, {
+                ...(attachmentOptions.home === undefined ? {} : { home: attachmentOptions.home }),
+              }).toString("base64");
           blocks.push({
             type: "image",
             source: {
               type: "base64",
               media_type: image.ref.mediaType,
-              data: bytes.toString("base64"),
+              data,
             },
           });
         }

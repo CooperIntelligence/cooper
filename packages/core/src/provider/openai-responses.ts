@@ -9,7 +9,7 @@ import type {
 } from "openai/resources/responses/responses";
 import { z } from "zod";
 import type { Message, ToolCall } from "../types.js";
-import { appendImagePlaceholders, imageAttachmentDataUrl } from "../attachments.js";
+import { imageAttachmentDataUrl } from "../attachments.js";
 import { estimateMessageImageTokens, estimateTextTokens } from "../context/estimator.js";
 import { modelOptionsForRequest } from "./types.js";
 import {
@@ -105,21 +105,18 @@ export function toInputItems(
       if (images.length === 0) {
         return [{ type: "function_call_output", call_id: message.toolCallId, output: message.content }];
       }
-      if (!options.includeImages) {
-        return [{
-          type: "function_call_output",
-          call_id: message.toolCallId,
-          output: appendImagePlaceholders(message.content, images, "not sent: estimate only"),
-        }];
-      }
       const content: ResponseFunctionCallOutputItemList = [];
       if (message.content.length > 0) content.push({ type: "input_text", text: message.content });
       for (const image of images) {
         content.push({
           type: "input_image",
-          image_url: imageAttachmentDataUrl(image.ref, {
-            ...(options.attachmentHome === undefined ? {} : { home: options.attachmentHome }),
-          }),
+          // Estimate mode keeps the wire item structure with empty data URLs
+          // (no disk/base64 read) and prices images separately by geometry.
+          image_url: options.includeImages
+            ? imageAttachmentDataUrl(image.ref, {
+                ...(options.attachmentHome === undefined ? {} : { home: options.attachmentHome }),
+              })
+            : "",
         });
       }
       return [{ type: "function_call_output", call_id: message.toolCallId, output: content }];
@@ -147,6 +144,24 @@ export function toInputItems(
       return items;
     }
   }
+}
+
+/**
+ * Canonicalizes `input_image` URLs to a fixed marker for rolling prefix hashing
+ * so `estimateInputTokens` (empty image_url, no disk read) matches the exact
+ * `historyAnchor` progression of real `stream` requests. Text-only items and
+ * text parts hash unchanged.
+ */
+function hashableItem(item: ResponseInputItem): ResponseInputItem {
+  if (item.type === "function_call_output" && Array.isArray(item.output)) {
+    return {
+      ...item,
+      output: item.output.map((part) =>
+        part.type === "input_image" ? { ...part, image_url: "<image>" } : part,
+      ),
+    };
+  }
+  return item;
 }
 
 function rejectsReasoningSummary(error: unknown): boolean {
@@ -192,7 +207,7 @@ export class OpenAIResponsesProvider implements Provider {
     for (const message of request.messages) {
       for (const item of toInputItems(message, owner, prefix, options)) {
         input.push(item);
-        prefix = extendHistoryHash(prefix, item);
+        prefix = extendHistoryHash(prefix, hashableItem(item));
       }
     }
     return { owner, tools, input, prefix };

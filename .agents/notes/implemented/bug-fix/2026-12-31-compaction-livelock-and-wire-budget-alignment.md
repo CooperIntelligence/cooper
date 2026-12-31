@@ -33,7 +33,7 @@ The active tool round requires its original history.
 ### 输入预算与校准（`estimator.ts`、各适配器、`agent.ts`）
 
 - `prepareContext()` 与 `runAgent` 的 `model-attempt` 估算默认使用 `provider.estimateInputTokens`（`useProviderEstimate !== false` 时优先；传 `false` 强制核心启发式）。`context.enabled = false`（`context.compact: false`）在正常循环下直接返回 `[]`、不压缩也不抛错（与 `useProviderEstimate` 取值无关）；关闭自动压缩时的硬预算收敛只由 `requireFit: true` 触发，不再借用 `useProviderEstimate` 兼任切换检查标记。
-- 三个内置适配器的 `estimateInputTokens` 都在不含 base64 的 wire 形状上补加 `estimateMessageImageTokens(request.messages)`，修掉 Anthropic / Responses 漏算图片几何 token 的问题（其 `stream` 始终发送图片，因此无条件补加与 `stream` 一致）。
+- 三个内置适配器的 `estimateInputTokens` 都在不含 base64 的 wire 形状上补加 `estimateMessageImageTokens(request.messages)`，修掉 Anthropic / Responses 漏算图片几何 token 的问题。Anthropic 与 Responses 的滚动 `historyAnchor` 在两种模式下都对图片 `data`/`image_url` 归一化为固定标记后再哈希（纯文本消息哈希不变），估算模式生成同构空图片块而不读磁盘附件、不注入 `"not sent"` 占位文字——修掉了初版用字符串占位推进哈希导致**图片工具结果之后所有 thinking/reasoning 在估算里被误判 anchor 失配剥除**的低估问题（PR #83 评审发现）。存量带图会话升级后首轮旧锚点若失配，按既有安全分支剥除 thinking 重放，随后新产生的锚点即与新规则一致。
 - 核心启发式兜底跳过 `continuation.stale === true` 的载荷。`invalidatePrefixContinuations()` 仍保留 payload 供 `toAnthropicMessages` 投影可见块、只剥 thinking；持久化 `Message.continuation` 的规则不变。
 - `runAgent` 把**未校准基线估算**（`baseEstimated`：`estimateInputTokens` 或不含校准的启发式）传给 `updateCalibration`，修掉把已乘 `ratio` 的 `estimated` 再次当分母导致收敛到 `√R` 的错误；`updateCalibration` 的加权公式本身不变。
 - `RunAgentOptions.calibrationState` 允许宿主在同一会话内跨 `runAgent` 共享校准结果；当 `model` 与 holder 中记录的不同时自动重置为 `INITIAL_CALIBRATION`。Desktop 挂在 `Chat.calibrationState` 上，TUI 用 ref 持有。
@@ -42,21 +42,21 @@ The active tool round requires its original history.
 
 - 从 `Provider` 接口和 `AnthropicProvider` 中**删除 `protectedToolHistoryLength`**，删除 `canEditPrefix` 门控与前缀锁分支。
 - **第 1 步（`pruneAt`）**：`keepRecent` 依次取 `[keepRecentToolResults, 4, 2]`；某一档 `pruned === 0` 改为 `continue` 继续降档，不再 `break` 卡死。相邻多次 `prune` 动作合并成一条 `ContextAction`（`before` 取首次、`after` 取末次），减少无意义重复动作。
-- **第 2 步（`summarizeAt`）**：仅在 `summarizer !== null` 且未熔断时执行；失败/空文本/半截摘要或 `after >= before`「不回本」都还原前缀并计一次熔断失败，**不触发丢组**。成功提交摘要后熔断计数清零。用户 `signal` 中止时在 `catch` 内先 `throwIfAborted()`，不被吞掉。`summaryCircuit`（默认由 `runAgentLoop` 每次运行持有一个实例）在连续 3 次失败后 `paused = true`，本次运行后续调用跳过模型摘要但照常本地剪枝和发请求。
+- **第 2 步（`summarizeAt`）**：仅在 `summarizer !== null` 且未熔断时执行；失败/空文本/半截摘要或 `after >= before`「不回本」都还原前缀并计一次熔断失败（包括替换后 `estimate()` 自身抛错时也显式回滚已插入的 replacement，不把未记账摘要混进后续提交），**不触发丢组**。成功提交摘要后熔断计数清零。用户 `signal` 中止时在 `catch` 内先 `throwIfAborted()`，不被吞掉。`summaryCircuit`（默认由 `runAgentLoop` 每次运行持有一个实例）在连续 3 次失败后 `paused = true`，本次运行后续调用跳过模型摘要但照常本地剪枝和发请求。
 - **硬限预剪与第 3 步组丢弃（`force || current > hardLimit`）**：先在 `current > hardLimit` 时对最后一个非 tool 消息之后的工具结果尝试 `minChars: 0` 的 stub（`pruneToolOutputs` 自身仍保证 `reclaimed > 0` 才替换）。组丢弃仍在组边界进行并保留最新组；**普通模式目标为 `min(hardLimit, summarizeLimit)`（默认约 80%）而不是 45%**，只有 `force: true`（手动 `/compact` 或 overflow 强制压缩）才用 `targetAfterSummary`（默认 45%）。本步「删了但没变小」只回滚本步快照，不撤销第 1、2 步已取得的缩减。
 - **默认不本地拒发（`requireFit` 默认 `false`）**：最终估算即使仍高于 `hardLimit`，只要产生了至少一个缩减动作就提交这些改进并返回动作，`runAgent` 照常向端点发请求。最新用户消息文本不被原地截断，最新组与最新权限模式通知保留；提交时照常调用 `invalidatePrefixContinuations()` 标记非 `message` 续传为 `stale`。
 - **`requireFit: true` 用于显式预算收敛**：`compactForModel()`（切模型/恢复会话超预算确认压缩）传 `requireFit: true`，仍超限时抛 `Context exceeds the configured limit (...)` 且不改动原始历史。
 
 ### 真实端点溢出恢复与错误识别（`agent.ts`）
 
-- `isContextLengthError` 覆盖 HTTP `413`、`payload too large`、`request entity too large`、context length/window 超限、`token limit exceeded`、输入过长与 `model_context_window_exceeded` 等，并先排除 `429` 及按分钟/天/小时速率限制、日配额等限流文案，避免把 TPM 限流误判成窗口溢出。
-- 捕获到上下文溢出且流可安全重试（未输出正文，`canRetryStream` 成立）时：以 `budgetOverride = floor(estimated / 2)` 调 `compact(true, budgetOverride)`；**仅当 `actions.length > 0` 且压缩后的同口径估算 `afterEstimated < estimated` 才重发**（`retried` 保证每轮最多一次）。不满足条件或重发再失败时 `throw error` 抛**原始 provider 错误**，会话不被锁死，后续回合可以继续发送。
+- `isContextLengthError` 覆盖 HTTP `413`、`code: "context_length_exceeded"`、`payload too large`、`request entity too large`、明确的 context length/window `exceeded`/`reached`、`maximum context length/window`、输入过长与 `model_context_window_exceeded` 等；正向匹配刻意收窄为明确超限短语，不再匹配裸 `exceeds the maximum`（避免 `max_tokens exceeds the maximum allowed value` 参数 400 触发破坏性砍历史写 checkpoint）或单独 `context window` / `context-windows` URL。排除项先查 `status === 429` 与 `code`/`error.code` 的 `rate_limit_exceeded` / `insufficient_quota` / `too_many_requests`（覆盖 Responses SSE `response.failed` 无 HTTP `status` 的情况），再查限流文案（含 `per min`、`per sec`、`TPM`/`RPM`、按天/小时限制与 `insufficient_quota`）。
+- 捕获到上下文溢出且流可安全重试（未输出正文，`canRetryStream` 成立）时：在**候选副本**（浅拷贝 Message 并克隆其 `continuation`，避免 `invalidatePrefixContinuations` 原地改共享对象）上以 `budgetOverride = floor(estimated / 2)` 调 `prepareContext`；**仅当 `actions.length > 0` 且压缩后的同口径估算 `afterEstimated < estimated` 才提交回 `messages`、发出 `context-compacted` 事件并重发**（`retried` 保证每轮最多一次）。不满足条件时原历史完全不变并抛原始 `error`；若重发后再次失败，抛出该次请求的 provider 错误，绝不抛本地压缩/预算拒发错误，会话不被锁死。
 
 ### 摘要请求自身完整性（`summarize.ts`）
 
 - `chunkMessages` 改为按 `renderMessage` 实际输出的渲染文本用 `estimateTextTokens` 估算组大小，切块仍只在 `groupMessages()` 边界。
 - 抽出 `summarizeTranscript`（直接拼 `<transcript>`，不经过逐消息 `renderMessage` 截断）。多块结果的 fold 由 `foldPartials` 把完整 partial 直接组成 `PART i:\n...` 批次发送，单批估算输入预算取 `max(2_000, chunkTokens ?? 60_000)`；单批 partial 过大导致预算切分无法减少批数时退化为两两配对，保证每轮批数严格下降、任意 partial 都完整到达 fold 模型。
-- `summarizeTranscript` 必须收到 `done` 事件，且 `finishReason` 不属于 `length` / `max_tokens` / `model_context_window_exceeded` / `content_filter`，且文本非空；流无 `done` 结束同样抛错。失败仍由 `prepareContext` 的非阻塞回退接管。
+- `summarizeTranscript` 必须收到 `done` 事件，且 `finishReason` 不属于 `length` / `max_tokens` / `model_context_window_exceeded` / `content_filter` / `refusal` / `pause_turn`（Anthropic 拒答与暂停回合不作为有效摘要），且文本非空；流无 `done` 结束同样抛错。失败仍由 `prepareContext` 的非阻塞回退接管。
 
 ## Alternatives considered
 
@@ -90,7 +90,7 @@ The active tool round requires its original history.
 ## Verification
 
 - `packages/core/test/context.test.ts`：更新丢组/不可约超限用例区分默认 best-effort 与 `requireFit: true`；新增默认优先用 `provider.estimateInputTokens`（显式 `false` 才走启发式）、80%–92% 摘要失败不丢组不改历史、`summaryCircuit` 第 3 次失败后熔断且暂停后零摘要调用、`prune` 阶梯在空档后仍降到 `keepRecent: 2` 的用例。
-- `packages/core/test/agent.test.ts`：新增带 continuation 的大工具轮在强制启发式超限时仍向 provider 发出请求、循环默认用 wire 估算而不触发压缩、校准对未校准基线收敛到 1.5 而非 `√1.5` 并通过 `calibrationState` 跨 `runAgent` 保留且在换模型时重置、不可缩减时抛出原始 provider 错误且不盲目重试、HTTP 413 触发压缩重试、每分钟 token 限流不误判为 context overflow 的用例。
+- `packages/core/test/agent.test.ts`：新增带 continuation 的大工具轮在强制启发式超限时仍向 provider 发出请求、循环默认用 wire 估算而不触发压缩、校准对未校准基线收敛到 1.5 而非 `√1.5` 并通过 `calibrationState` 跨 `runAgent` 保留且在换模型时重置、不可缩减时抛出原始 provider 错误且不盲目重试、HTTP 413 与纯 `code: context_length_exceeded`（无 status）触发压缩重试、每分钟 token 限流不误判为 context overflow，以及 `max_tokens` 参数上限 400、`context window is not configurable`、文档 URL、`per min (TPM)` 与无 `status` 仅有 `code` 的限流/配额错误绝不触发压缩的用例；`context.test.ts` 补替换后估算抛错完整回滚；`images.test.ts` 补真实 Anthropic SDK / Responses 流产生图片后 thinking/reasoning continuation 后，断言第二次真实 wire 与 `estimateInputTokens`（删除磁盘附件后）都包含该 thinking/reasoning。
 - `packages/core/test/summarize.test.ts`（新增）：断言所有分块 partial 的末尾标记都完整出现在 fold 请求输入中（不经 1,200 字符截断）、拒绝 `length`/`max_tokens`/`model_context_window_exceeded` 截断摘要、拒绝无 `done` 结束的流、`chunkMessages` 不受超大 continuation 干扰。
 - `packages/core/test/estimator.test.ts`、`anthropic.test.ts`、`images.test.ts`：覆盖 `stale` continuation 启发式跳过、图片 token 汇总辅助、Anthropic/Responses `estimateInputTokens` 计入图片几何 token，以及多步签名工具轮在前缀编辑后 wire 剥离 thinking 但保留全部 `tool_use`/`tool_result` 配对、新轮 thinking 不被误标 stale。
 - `apps/cli/test/auxiliary-routing.test.ts`：分块测试源消息数增至 80 对，使**渲染后**前缀确实超过 32K 目标摘要模型窗口的分块上限，继续验证多块 + fold、目标模型/参数隔离和 `summarizer: null` 不走模型摘要。

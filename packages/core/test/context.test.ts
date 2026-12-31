@@ -489,4 +489,39 @@ describe("compaction strategy regressions", () => {
     expect(actions.some((a) => a.action === "prune")).toBe(true);
     expect(estimateConversationTokens(messages)).toBeLessThanOrEqual(65_000);
   });
+
+  it("rolls back an inserted summary replacement if post-replacement estimation throws", async () => {
+    const messages = chatHistory(60, 2_000);
+    const beforeSnapshot = structuredClone(messages);
+    const base = estimateConversationTokens(messages);
+    const window = Math.ceil(base / 0.85);
+    const config = resolveContextConfig({ window, reserveOutputTokens: 0 });
+    const summaryCircuit = { failures: 0, paused: false };
+    let estimateCalls = 0;
+    const estimateProvider: Provider = {
+      estimateInputTokens({ messages: list }) {
+        estimateCalls += 1;
+        // Call 1 prices the initial history; call 2 runs right after splice.
+        if (estimateCalls === 2) throw new Error("transient estimator failure");
+        return estimateConversationTokens(list);
+      },
+      async *stream() {
+        yield { type: "done", finishReason: "stop", message: { content: "short summary", toolCalls: [] } };
+      },
+    };
+
+    const actions = await prepareContext({
+      messages,
+      tools: [],
+      provider: estimateProvider,
+      model: "main",
+      config,
+      summaryCircuit,
+      useProviderEstimate: true,
+    });
+
+    expect(actions).toEqual([]);
+    expect(messages).toEqual(beforeSnapshot);
+    expect(summaryCircuit).toEqual({ failures: 1, paused: false });
+  });
 });
