@@ -11,12 +11,10 @@ import {
   createRunCommandTool,
   contextInputBudget,
   formatSessionRecoveryNotice,
-  firstUserPromptText,
   isDurableSessionVersion,
   jobScope,
   listSessions,
   loadPermissionRules,
-  loadSession,
   normalizeTitleLine,
   permissionModeNotice,
   readSessionTitle,
@@ -68,7 +66,7 @@ import type { ModeResolution } from "./args.js";
 import { describeModel, loadConfig, modelRequestError, modelSelectionChanged, resolveConfig, selectModelTier, type ApprovalMode, type Config } from "@cooper/host";
 import { compactForModel, modelBudget, needsResumeBudgetCheck, transitionMessage } from "@cooper/host";
 import {
-  createAuxiliaryReviewer, generateSessionTitle, resolveAuxiliaryTarget, resolveSummaryTarget,
+  createAuxiliaryReviewer, firstUserPromptForTitle, generateSessionTitle, resolveAuxiliaryTarget, resolveSummaryTarget,
 } from "@cooper/host";
 import fs from "node:fs";
 import { ConfigEditor, configFieldIndex } from "./config-editor.js";
@@ -714,7 +712,7 @@ export function App({
       });
       if (!confirmed) return null;
       return await compactForModel(next.config, next.provider, messages, budget, controller.signal,
-        resolveSummaryTarget(next.config, { model: next.config.model, contextWindow: next.config.context.window }));
+        resolveSummaryTarget(next.config, { model: next.config.model, contextWindow: next.config.context.window, provider: next.provider }));
     } finally {
       abortRef.current = null;
       busyRef.current = false;
@@ -1108,13 +1106,9 @@ export function App({
       scheduledTitleIds.current.add(sessionId);
       return;
     }
-    // Mark before doing any async work: at most one automatic attempt per session in this
-    // process, so failures never cause background retries on subsequent user messages.
-    scheduledTitleIds.current.add(sessionId);
-
     let firstText: string | undefined;
     try {
-      firstText = firstUserPromptText(loadSession(sessionFile).messages);
+      firstText = firstUserPromptForTitle(sessionFile);
     } catch {
       return;
     }
@@ -1130,6 +1124,10 @@ export function App({
       return;
     }
 
+    // Mark only once valid input and target exist (before async work): at most one
+    // automatic model attempt per session in this process, without burning the
+    // attempt on a transient local read/resolve failure.
+    scheduledTitleIds.current.add(sessionId);
     const controller = new AbortController();
     titleControllers.current.set(sessionId, controller);
     void generateSessionTitle(target, sessionFile, firstText, { signal: controller.signal })

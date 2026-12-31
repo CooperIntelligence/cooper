@@ -55,7 +55,14 @@ describe("summarizeMessages", () => {
   });
 
   it("rejects summarizer responses truncated by output or context limits", async () => {
-    for (const finishReason of ["length", "max_tokens", "model_context_window_exceeded"]) {
+    for (const finishReason of [
+      "length",
+      "max_tokens",
+      "model_context_window_exceeded",
+      "content_filter",
+      "refusal",
+      "pause_turn",
+    ]) {
       const provider: Provider = {
         async *stream() {
           yield { type: "text", delta: "half a summary" };

@@ -23,7 +23,6 @@ const FIELDS: readonly Field[] = [
   { name: "context.window", kind: "number" },
   { name: "context.reserveOutputTokens", kind: "number" },
   { name: "context.compact", kind: "boolean" },
-  { name: "context.summaryModel" },
   { name: "language" },
 ];
 
