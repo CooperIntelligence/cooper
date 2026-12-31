@@ -21,6 +21,39 @@ export type SessionTitleOutcome =
 type TitleTarget = Pick<ResolvedAuxiliaryTarget, "provider" | "model" | "reasoningEffort" | "maxOutputTokens">;
 
 /**
+ * Original first non-runtime, non-empty user `message` record from the raw JSONL
+ * audit log (before applying any compaction checkpoint), matching the origin of
+ * `previewOf` so auto titles describe the user's actual opening prompt rather
+ * than a `[Earlier conversation summary ...]` stub on resumed compacted sessions.
+ */
+export function firstUserPromptForTitle(sessionFile: string): string | undefined {
+  let text: string;
+  try {
+    text = fs.readFileSync(sessionFile, "utf8");
+  } catch {
+    return undefined;
+  }
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line.startsWith("{")) continue;
+    let record: unknown;
+    try {
+      record = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (record === null || typeof record !== "object") continue;
+    const entry = record as { type?: unknown; message?: unknown };
+    if (entry.type !== "message" || entry.message === null || typeof entry.message !== "object") continue;
+    const message = entry.message as { role?: unknown; content?: unknown; runtime?: unknown };
+    if (message.role !== "user" || message.runtime !== undefined || typeof message.content !== "string") continue;
+    const trimmed = message.content.trim();
+    if (trimmed.length > 0) return trimmed;
+  }
+  return undefined;
+}
+
+/**
  * Generate one experimental session title via a resolved `title` slot target.
  *
  * Never blocks or mutates the main conversation: uses `purpose: "title"`, `tools: []`,
@@ -59,7 +92,7 @@ export async function generateSessionTitle(
       messages: buildTitleMessages(firstUserText),
       tools: [],
       purpose: "title",
-      reasoningEffort: target.reasoningEffort,
+      ...(target.reasoningEffort == null ? {} : { reasoningEffort: target.reasoningEffort }),
       maxOutputTokens: target.maxOutputTokens,
       signal,
     })) {

@@ -192,14 +192,14 @@ Desktop 目前支持模式命令、`/help`、`/clear`（及别名 `/new` `/reset
 | `context.window` | 按模型窗口表推断，未知模型按 200,000 tokens |
 | `context.reserveOutputTokens` | 16,384 |
 | `context.compact` | `true` |
-| `context.summaryModel` | **已废弃（兼容迁移）**：映射为 `auxiliary.tasks.summary.model` 并写迁移 warning；默认使用会话模型（摘要默认 `low` 推理强度、`4096` 输出上限） |
+| `context.summaryModel` | **已废弃（兼容迁移）**：映射为 `auxiliary.tasks.summary.model` 并写迁移 warning；不在 `/config` 表单中显示，请直接配置 `auxiliary.tasks.summary` |
 | `reviewModel` | **已废弃（兼容迁移）**：映射为 `auxiliary.tasks.review.model`（主连接上的该模型）并写迁移 warning |
 | `auxiliary` | 跨厂商辅助连接与任务绑定（见下节「辅助任务模型路由」） |
 | `shell` | Windows 默认使用系统 Windows PowerShell（5.1），Linux 默认 Bash，macOS 默认 zsh |
 | `webSearch` | 默认使用 Tavily 免费免 Key 搜索，设为 `false` 可关闭 |
 
 - 首次在交互界面启动且缺少必填字段时进入引导：选择协议、模型 ID（必填）、可选的上下文窗口、服务地址与密钥，再用该配置请求一次模型列表（10 秒超时）验证连接；验证失败可重试、修改或跳过，放弃则退出并提示手工写入。无头或重定向启动不会进入引导，直接报错。
-- 编辑器可改四个连接字段、`maxOutputTokens`、`showReasoning`、`language`、`mode`、`shell` 和四个 `context.*`（其中 `context.summaryModel` 为已废弃兼容项）。`webSearch`、`defaultTier`、`modelTiers`、`auxiliary` 只能手改文件后用 `/reload` 应用。
+- 编辑器可改 12 个字段：四个连接字段、`maxOutputTokens`、`showReasoning`、`language`、`mode`、`shell` 和 `context.window`、`context.reserveOutputTokens`、`context.compact`。`context.summaryModel`（已废弃）、`reviewModel`、`webSearch`、`imageInput`、`permissions`、`defaultTier`、`modelTiers`、`auxiliary` 只能手改文件后用 `/reload` 应用。
 - **界面语言边界**：`language: "auto"` 按系统 locale 解析（中文语言 tag 归为 `zh`，其余包括 `C`/`POSIX` 归为 `en`）；`language` 随用户级 `config.json` 保存，不随会话保存或恢复，也不改变权限模式。界面切换只改界面文案：发往模型的系统提示、工具 `description`、`<cooper-runtime>`、拒绝工具结果和审核/摘要提示始终为英文，主模型回复语言由模型跟随用户消息；headless（`-p`）输出契约保持英文。已提交的 TUI `<Static>` 历史行和会话 JSONL 里已存的工具 `ui.summary` 不因切语言而重写。已本地化的界面文案包括：TUI 审批面板框架标签与按钮、斜杠帮助与补全描述、输入框 placeholder 与忙碌行、未知/忙碌命令提示、`/fast`/`/pro` 超预算确认面板与切档提示、废弃档位命令提示、`/rename` 与会话标题提示、`/status`、`/metrics`、`/sessions`、`/mcp`、`/tools`、`/skills`、`/config` 编辑器标签与按键提示、`/config`/`/reload` 结果提示以及压缩/恢复/审批结果等 TUI 通知；Desktop 侧栏、空态与起步提示按钮、输入框、模式/语言/档位下拉、审批面板标签与常用预览标题、`/status` 与 `/language` 等命令对话框、模型设置弹窗、原生压缩确认框、运行状态详情横幅（`#run-detail`）以及新渲染的 trace 分组标题、工具状态徽章、推理标签和上下文压缩提示。仍保持英文的界面相关文本：工具行 `summarize()` 摘要正文与工具结果正文、首次启动引导向导（TUI `onboarding.tsx`）、配置迁移警告与权限规则警告正文（`settingsWarnings` 等）、core `formatSessionRecoveryNotice` 恢复横幅、reviewer 英文 `reason`（模型可见原文），以及非交互 CLI（`-p`、`--sessions`）输出契约。Desktop 消息流已有 DOM 在切语言时不整体重建（与 TUI `<Static>` 同理），运行状态横幅、下拉与静态绑定立即刷新，新产生的消息流项按当前语言渲染。
 - 未知字段、疑似密钥的其他字段、旧的 `env` 对象、`mode: "auto"` 都只是警告并忽略；JSON 语法错误或类型不匹配是硬错误，不会静默改变行为。
 - `/config` 保存时先写同目录临时文件（POSIX 上权限 `0600`）再替换，并检查保存期间是否被外部修改；`/reload` 应用外部编辑，校验失败时继续使用已生效的配置。
@@ -219,9 +219,9 @@ Cooper 有三类非主对话的辅助模型调用，可通过用户级 `config.j
 
 | 任务 | 默认目标 | 未配置 `auxiliary.model` 时 | 默认推理强度 / 输出预算 | 运行时失败、超时或不可用结果（均不换模型重试） |
 | --- | --- | --- | --- | --- |
-| `title`（会话标题） | 共享辅助模型 `auxiliary` | 回退会话模型 `primary` | 目标支持的最低思考档（Anthropic 为 `low`，规则允许的 OpenAI 端点为 `none` 等）/ `1024` tokens | 保留首条消息截断的 `preview` 标题，不在后续消息自动重试 |
-| `summary`（上下文压缩摘要） | 会话模型 `primary`（保留前缀缓存经济性） | 即会话模型 `primary` | `low` / `4096` tokens | 跳过本次模型摘要，先用无模型剪枝并照常发送主请求；连续失败触发本次运行的摘要熔断，超硬限才做有界组丢弃 |
-| `review`（Auto 权限审批） | 会话模型 `primary`（安全默认：换便宜辅助模型不会顺带换掉审批者） | 即会话模型 `primary` | `low` / `4096` tokens | fail-closed 拒绝（`deny`），不会退回人工审批面板 |
+| `title`（会话标题） | 共享辅助模型 `auxiliary` | 回退会话模型 `primary` | 目标支持的最低思考档（自适应 Anthropic 为 `low`，规则允许的 OpenAI 端点为 `none` 等；目标不支持任何显式档时**省略 effort 参数**）/ `1024` tokens | 保留首条消息截断的 `preview` 标题，不在后续消息自动重试 |
+| `summary`（上下文压缩摘要） | 会话模型 `primary`（保留前缀缓存经济性） | 即会话模型 `primary` | `low`（不支持则依次尝试 `minimal`/`medium`/最低支持档，全不支持则省略 effort 参数）/ `4096` tokens | 跳过本次模型摘要，先用无模型剪枝并照常发送主请求；连续失败触发本次运行的摘要熔断，超硬限才做有界组丢弃 |
+| `review`（Auto 权限审批） | 会话模型 `primary`（安全默认：换便宜辅助模型不会顺带换掉审批者） | 即会话模型 `primary` | `low`（同 `summary` 回退顺序，全不支持则省略 effort 参数）/ `4096` tokens | fail-closed 拒绝（`deny`），不会退回人工审批面板 |
 
 ```json
 {
@@ -246,6 +246,8 @@ Cooper 有三类非主对话的辅助模型调用，可通过用户级 `config.j
 - **连接元组与引用**：`connections.<name>` 必须完整给出 `protocol`（`openai-chat`/`anthropic-messages`/`openai-responses`）、`baseURL`、`apiKey`（`strictObject` 拒绝多余字段；暂不支持 `apiKeyEnv`）。`connection` 省略表示主连接（`baseURL`/`apiKey`/`protocol` 取顶层连接，仅换 `model` ID）；指定 `connection` 必须能在 `auxiliary.connections` 中找到，否则配置加载直接报错并指出字段路径（绝不静默回退主模型）。`"primary"` 与 `"auxiliary"` 是保留名，不能用作连接名。
 - **`model` 取值**：`"primary"`（当前会话模型与主连接，切 `/fast`/`/pro` 档后随之变化）、`"auxiliary"`（引用共享的 `auxiliary.model`）或 `{ "model": "...", "connection"?: "..." }` 指定具体模型与连接。显式写 `"auxiliary"` 但未配置 `auxiliary.model` 会报错；只有 `title` 任务未显式指定 model 且未配 `auxiliary.model` 时才按默认值回退 `primary`。`auxiliary.model` 可以是 `"primary"` 或 `{ "model", "connection"? }`（不能是 `"auxiliary"` 自身）。
 - **推理强度覆盖与预检**：`tasks.<task>.reasoningEffort` 可显式覆盖默认档（可选 `none`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`）。显式值在配置加载时做规则预检、运行派发前再按当前目标模型复核；不支持时在派发前终止，分别走各任务的本地兜底（如显式给 `title` 配了目标不支持的 `reasoningEffort`，标题回退 `preview`，不会擅自改发别的 effort 重试）。
+- **默认 effort 省略规则**：当目标模型在已知规则下不支持任何显式 `reasoningEffort`（典型为官方 `https://api.anthropic.com` 上的非 `effort` 模型，如 `claude-sonnet-4-5`、`claude-haiku-4-5`——规则只允许这类模型用 provider 默认，因此显式 `reasoningEffort` 也会在加载期被拒）时，默认解析返回 `null` 并在请求中**完全省略 `reasoning_effort` / `output_config`**，与主对话对这些模型省略 `output_config` 的行为一致，不会硬发一个已被规则判定不支持的 `"low"`。`/status` 中对应 effort 显示为 `provider-default`。
+- **摘要目标窗口覆盖（`tasks.<task>.contextWindow`）**：每个任务可选填正整数 `contextWindow` 覆盖目标模型窗口（例如手写给自定义小窗口摘要模型设 `32768`）；未填时按内置模型窗口表推断（未知模型按 200,000）。`summary` 的分块上限在目标窗口小于主窗口时按目标输入预算（`targetBudget × 0.8`）收窄。其他配置里写未知键同样告警。
 - **参数隔离与密钥边界**：所有辅助请求固定 `tools: []`、纯文本输入、无 `continuation`，不进主会话历史；不会带 `showReasoning` 的 `summary: "auto"`，Anthropic 也不会带 `display: "summarized"`。命名辅助连接的 `apiKey` 只保存在内存私有结构中，不出现在 `/status` 或错误/warning 文本中；密钥只从用户级 `~/.cooper/config.json` 读取，不从环境变量或工作区配置读取。
 - **查看生效目标**：运行 `/status` 会显示 `auxiliary.title`、`auxiliary.summary`、`auxiliary.review` 三行的实际连接名、目标主机名、模型 ID、effort 和最大输出 token，并注明 review 目标负责审批 auto 模式下的命令/网页/MCP 操作。改完 `config.json` 后运行 `/reload` 或重启生效（`/config` 表单与 Desktop 模型设置弹窗暂不编辑 `auxiliary` 嵌套块）。
 - **旧键迁移**：`reviewModel` 与 `context.summaryModel` 仍可读，会自动映射为 `auxiliary.tasks.review.model` 与 `auxiliary.tasks.summary.model`（主连接上的模型）并给出迁移 warning；若同时设置了新的 `auxiliary.tasks.*.model`，以新键为准并提示旧键已忽略。建议手动迁移到 `auxiliary` 块后删掉旧字段。
@@ -255,7 +257,7 @@ Cooper 有三类非主对话的辅助模型调用，可通过用户级 `config.j
 ## 会话标题（实验性）
 
 - 交互式 TUI 与 Desktop **默认开启**首条消息标题自动生成（headless `-p` 不生成，避免批跑额外付费）。首条非系统通知、非空的用户消息持久化后，后台异步发起一次 `auxiliary.tasks.title` 模型调用；主对话流式输出**不需要等待**标题完成。
-- 标题只取首条用户消息的前 4,000 个字符作为输入；标题语言**跟随用户消息内容的语言**（中文对话出中文标题、英文对话出英文标题），**不跟随界面 `language` 设置**。
+- 标题只取原始日志中首条非 runtime 用户消息（不取压缩 checkpoint 后的摘要占位）的前 4,000 个字符作为输入；标题语言**跟随用户消息内容的语言**（中文对话出中文标题、英文对话出英文标题），**不跟随界面 `language` 设置**。
 - 标题存放在会话文件旁的独立 sidecar 文件 `<id>.title.json`（不写进 `.jsonl`，因此不增加消息历史、不影响会话恢复或旧版本兼容，也不争抢写锁）。TUI `/sessions`、CLI `--sessions` 和 Desktop 侧栏与标题栏优先显示 sidecar 标题，没有有效 sidecar 时显示首条消息截断的 `preview`。标题模型调用的 token 用量与费用记录在 sidecar 的 `usage`/`cost` 字段中，不混入主对话 run 的 token 统计。
 - 失败、超时（60 秒）、返回空文本或结果不可用时不重试、不换模型，保留 `preview` 兜底；每条会话在进程内最多自动尝试一次，已有模型标题或用户已改名的会话再次打开也不会重复自动生成。
 - 用 `/rename <标题>` 可随时手动改名（TUI 和 Desktop 均支持）：自动做单行与长度规范化（最长 120 UTF-8 字节），写入 `source: "user"` 固定标题——以后不再自动生成，正在途中的慢模型响应也不能覆盖你的改名。空标题报用法错误；`--no-session` 或尚未落盘会话文件（如 Desktop 还没发首条消息的新对话）时报不可用，不会创建孤儿标题文件。

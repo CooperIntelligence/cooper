@@ -22,8 +22,8 @@ export type SummarizeOptions = {
   signal?: AbortSignal;
   /** @deprecated Ignored: summary requests always send explicit per-request parameters. */
   useBaseModelOptions?: boolean;
-  /** Explicit reasoning effort for summary calls (defaults to "low"). */
-  reasoningEffort?: ReasoningEffort;
+  /** Explicit reasoning effort for summary calls; null omits the parameter (defaults to "low" when undefined). */
+  reasoningEffort?: ReasoningEffort | null;
   /** Explicit output token cap for summary calls (defaults to 4096). */
   maxOutputTokens?: number;
   /** Called once per completed summarizer request. */
@@ -146,7 +146,7 @@ async function summarizeTranscript(
     ],
     tools: [],
     purpose: "summary",
-    reasoningEffort: options.reasoningEffort ?? DEFAULT_SUMMARY_REASONING_EFFORT,
+      ...(options.reasoningEffort === null ? {} : { reasoningEffort: options.reasoningEffort ?? DEFAULT_SUMMARY_REASONING_EFFORT }),
     maxOutputTokens: options.maxOutputTokens ?? DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS,
     signal: withTimeout(options.signal, options.timeoutMs ?? 60_000),
   })) {

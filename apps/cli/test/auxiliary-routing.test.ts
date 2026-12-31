@@ -15,6 +15,7 @@ import {
   resolveContextConfig,
   runAgent,
   sessionTitleFile,
+  summarizeMessages,
   writeSessionTitle,
   type ChatRequest,
   type Message,
@@ -25,6 +26,8 @@ import {
 import { z } from "zod";
 import {
   createAuxiliaryReviewer,
+  describeAuxiliaryTarget,
+  firstUserPromptForTitle,
   parseSettings,
   resolveAuxiliaryTarget,
   resolveConfig,
@@ -270,15 +273,21 @@ describe("task defaults, tier independence and caching", () => {
     withShared.auxiliary = { ...withShared.auxiliary, tasks: { review: { model: "auxiliary" } } };
     expect(resolveAuxiliaryTarget(withShared, "review")).toMatchObject({ model: "mimo-flash", connection: "mimo" });
 
-    // Anthropic title effort is "low" (validateModelRequest rejects none/minimal).
+    // Adaptive Anthropic models accept "low"; non-adaptive ones on api.anthropic.com
+    // (claude-haiku-4-5) support no explicit effort at all and must omit it.
     const anthro = configFor({
       protocol: "anthropic-messages", baseURL: "https://api.anthropic.com", model: "claude-sonnet-4-6", modelTiers: undefined,
       auxiliary: {
         connections: { anthro2: { protocol: "anthropic-messages", baseURL: "https://api.anthropic.com", apiKey: MIMO_KEY } },
-        model: { connection: "anthro2", model: "claude-haiku-4-5" },
+        model: { connection: "anthro2", model: "claude-sonnet-4-6" },
       },
     }).config;
     expect(resolveAuxiliaryTarget(anthro, "title")).toMatchObject({ reasoningEffort: "low", maxOutputTokens: 1_024 });
+    anthro.auxiliary = {
+      ...anthro.auxiliary,
+      model: { connection: "anthro2", model: "claude-haiku-4-5" },
+    };
+    expect(resolveAuxiliaryTarget(anthro, "title").reasoningEffort).toBeNull();
 
     // Model with "none" disallowed on api.openai.com falls to "minimal".
     const astra = configFor({
@@ -629,5 +638,96 @@ describe("/status auxiliary display", () => {
     expect(status).toContain("command, web, and MCP");
     expect(status).not.toContain(MIMO_KEY);
     expect(status).not.toContain(PRIMARY_KEY);
+  });
+
+  it("omits effort end-to-end on Anthropic models that support none and cannot be configured to send one", async () => {
+    const seen: ChatRequest[] = [];
+    const fakeProvider: Provider = {
+      async *stream(request) {
+        seen.push(request);
+        const content = request.purpose === "review"
+          ? JSON.stringify({ decision: "allow", reason: "safe" })
+          : request.purpose === "summary"
+            ? "- summary notes"
+            : "Session Title";
+        yield { type: "done", finishReason: "stop", message: { role: "assistant", content, toolCalls: [] } };
+      },
+    };
+    const config = configFor({
+      protocol: "anthropic-messages",
+      baseURL: "https://api.anthropic.com",
+      model: "claude-sonnet-4-5",
+      modelTiers: undefined,
+    }).config;
+    const primary = { model: config.model, contextWindow: config.context.window, provider: fakeProvider };
+
+    for (const task of ["title", "summary", "review"] as const) {
+      const resolved = resolveAuxiliaryTarget(config, task, primary);
+      expect(resolved.reasoningEffort).toBeNull();
+      expect(describeAuxiliaryTarget(resolved)).toContain("effort=provider-default");
+    }
+
+    const summaryTarget = resolveSummaryTarget(config, primary)!;
+    await summarizeMessages({
+      provider: summaryTarget.provider,
+      model: summaryTarget.model,
+      messages: [{ role: "user", content: "hello" }],
+      reasoningEffort: summaryTarget.reasoningEffort,
+      maxOutputTokens: summaryTarget.maxOutputTokens,
+    });
+
+    const reviewer = createAuxiliaryReviewer(config, { workspace: "/w", network: false, isolation: "none" }, primary);
+    const review = await reviewer({
+      callId: "c1", toolName: "shell", summary: "ls", input: { command: "ls" },
+      action: execAction("ls", "/w", { analyzable: true, segments: ["ls"] }),
+      messages: [{ role: "user", content: "list files" }], context: { root: "/w" },
+    });
+    expect(review.decision).toBe("allow");
+
+    const dir = tempDir();
+    const sessionFile = path.join(dir, "s.jsonl");
+    fs.writeFileSync(sessionFile, '{"type":"session"}\n');
+    const titleOutcome = await generateSessionTitle(resolveAuxiliaryTarget(config, "title", primary), sessionFile, "hello");
+    expect(titleOutcome.status).toBe("written");
+
+    // title (default), summary, review (all resolved to primary fakeProvider above):
+    const purposes = seen.map((request) => request.purpose);
+    expect(purposes).toEqual(expect.arrayContaining(["summary", "review", "title"]));
+    for (const request of seen) {
+      expect("reasoningEffort" in request).toBe(false);
+      expect(request.reasoningEffort).toBeUndefined();
+      expect(request.tools).toEqual([]);
+    }
+  });
+
+  it("marks shared auxiliary.model source as config and honors per-task contextWindow override without warnings", () => {
+    const { loaded, config } = configFor({
+      auxiliary: {
+        connections: { mimo: { protocol: "openai-chat", baseURL: "https://mimo.example/v1", apiKey: MIMO_KEY } },
+        model: { connection: "mimo", model: "mimo-flash" },
+        tasks: { summary: { contextWindow: 32_000 } },
+      },
+    });
+    expect(resolveAuxiliaryTarget(config, "title").source).toBe("config");
+    expect(resolveSummaryTarget(config)?.contextWindow).toBe(32_000);
+    expect(loaded.warnings).toEqual([]);
+
+    expect(() => parseSettings(baseSettings({
+      auxiliary: { tasks: { summary: { contextWindow: 0 } } },
+    }), "config.json")).toThrow(/contextWindow/);
+  });
+
+  it("reads the original first user prompt before compaction checkpoints for auto titles", () => {
+    const dir = tempDir();
+    const file = path.join(dir, "title-source.jsonl");
+    const rows = [
+      { type: "session", id: "s1", cwd: dir, model: "m", version: 3 },
+      { type: "message", message: { role: "user", runtime: "permission-mode", content: "Mode: ask" } },
+      { type: "message", message: { role: "user", content: "  Original opening question  " } },
+      { type: "checkpoint", messages: [{ role: "user", content: "[Earlier conversation summary — compacted]" }] },
+    ];
+    fs.writeFileSync(file, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+    expect(firstUserPromptForTitle(file)).toBe("Original opening question");
+    expect(firstUserPromptForTitle(path.join(dir, "missing.jsonl"))).toBeUndefined();
   });
 });

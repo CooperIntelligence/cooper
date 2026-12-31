@@ -150,9 +150,8 @@ export function createAutoReviewer(
   provider: Provider,
   model: string,
   boundary: ReviewerBoundary,
-  options: { reasoningEffort?: ReasoningEffort; maxOutputTokens?: number } = {},
+  options: { reasoningEffort?: ReasoningEffort | null; maxOutputTokens?: number } = {},
 ): AskResolver {
-  const reasoningEffort = options.reasoningEffort ?? DEFAULT_REVIEWER_REASONING_EFFORT;
   const maxOutputTokens = options.maxOutputTokens ?? DEFAULT_REVIEWER_MAX_OUTPUT_TOKENS;
   return async (input) => {
     const evidence = buildEvidence(input, boundary);
@@ -188,7 +187,7 @@ export function createAutoReviewer(
         messages: [{ role: "system", content: rules }, { role: "user", content: evidence }],
         tools: [],
         purpose: "review",
-        reasoningEffort,
+        ...(options.reasoningEffort === null ? {} : { reasoningEffort: options.reasoningEffort ?? DEFAULT_REVIEWER_REASONING_EFFORT }),
         maxOutputTokens,
         signal,
       })) {
