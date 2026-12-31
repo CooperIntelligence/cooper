@@ -10,7 +10,6 @@ import {
   SessionWriter,
   createRunCommandTool,
   contextInputBudget,
-  estimateContextTokens,
   formatSessionRecoveryNotice,
   firstUserPromptText,
   isDurableSessionVersion,
@@ -481,6 +480,9 @@ export function App({
   const jobsRef = useRef(new JobService());
   const jobOwnerRef = useRef(randomUUID());
   const preserveFittingHistory = useRef(false);
+  const calibrationRef = useRef<{ model?: string; current: { ratio: number; samples: number } }>({
+    current: { ratio: 1, samples: 0 },
+  });
   const modelConfirmationRef = useRef<ModelConfirmation | null>(null);
   const [modelConfirmation, setModelConfirmation] = useState<ModelConfirmation | null>(null);
   const sessionFailureShown = useRef(false);
@@ -996,9 +998,7 @@ export function App({
     }
 
     const specs = tools.map(toToolSpec);
-    const estimate = config.modelSelection?.tier
-      ? modelBudget(config, history.current, tools, provider).estimated
-      : estimateContextTokens(history.current, specs);
+    const estimate = modelBudget(config, history.current, tools, provider).estimated;
     const usable = contextInputBudget(contextConfig);
     const summarizeLimit = usable * contextConfig.summarizeAt;
     if (estimate <= summarizeLimit) {
@@ -1022,7 +1022,7 @@ export function App({
         config: contextConfig,
         signal: controller.signal,
         force: true,
-        useProviderEstimate: Boolean(config.modelSelection?.tier),
+        useProviderEstimate: true,
         summarizer: resolveSummaryTarget(config, { model: config.model, contextWindow: config.context.window, provider }),
       });
       if (actions.length === 0) {
@@ -1257,9 +1257,7 @@ export function App({
             config,
             mode: modeState,
             modeSource: modeSourceState,
-            contextTokens: config.modelSelection?.tier
-              ? modelBudget(config, history.current, tools, provider).estimated
-              : estimateContextTokens(history.current, tools.map(toToolSpec)),
+            contextTokens: modelBudget(config, history.current, tools, provider).estimated,
             locale,
           }),
         ].join("\n"));
@@ -1666,7 +1664,8 @@ export function App({
           : undefined,
         contextBudget: config.context,
         summarizer: resolveSummaryTarget(config, { model: config.model, contextWindow: config.context.window, provider }),
-        useProviderEstimate: Boolean(config.modelSelection?.tier),
+        useProviderEstimate: true,
+        calibrationState: calibrationRef.current,
         preserveFittingInitialHistory: preserve,
         signal: controller.signal,
         beforeTool: run?.beforeTool,

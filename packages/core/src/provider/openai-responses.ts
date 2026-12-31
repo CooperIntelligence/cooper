@@ -10,7 +10,7 @@ import type {
 import { z } from "zod";
 import type { Message, ToolCall } from "../types.js";
 import { appendImagePlaceholders, imageAttachmentDataUrl } from "../attachments.js";
-import { estimateTextTokens } from "../context/estimator.js";
+import { estimateMessageImageTokens, estimateTextTokens } from "../context/estimator.js";
 import { modelOptionsForRequest } from "./types.js";
 import {
   extendHistoryHash,
@@ -200,7 +200,7 @@ export class OpenAIResponsesProvider implements Provider {
 
   estimateInputTokens(request: ChatRequest): number {
     const { input, tools } = this.wireInput(request, false);
-    return estimateTextTokens(JSON.stringify({ input, tools }));
+    return estimateTextTokens(JSON.stringify({ input, tools })) + estimateMessageImageTokens(request.messages);
   }
 
   async *stream(request: ChatRequest): AsyncIterable<ProviderEvent> {

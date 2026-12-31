@@ -117,8 +117,6 @@ export type ProviderEvent =
  */
 export interface Provider {
   stream(request: ChatRequest): AsyncIterable<ProviderEvent>;
-  /** Number of leading history messages to keep verbatim during a tool round. */
-  protectedToolHistoryLength?(request: ChatRequest): number;
   /** Estimates serialized input, including only continuation eligible for replay. */
   estimateInputTokens?(request: ChatRequest): number;
 }

@@ -243,7 +243,7 @@ continuation 的失效边界由 `scope` 决定。实现采用保守策略：只�
 
 实现上：
 
-- 自动压缩、上下文超限重试和手动压缩共用 `prepareContext`。活跃的 Anthropic 签名工具轮次由适配器标出受保护前缀，压缩延后到工具轮次结束。超过硬上限时可以缩小本次尚未发送的工具结果，因为它们位于签名覆盖的前缀之后。前缀和必需内容仍超限时，本地报错并保留原历史。
+- 自动压缩和手动压缩共用 `prepareContext`（端点拒绝后的强制压缩重试由 `runAgent` 单独驱动）。原先「由 `protectedToolHistoryLength` 标出受保护前缀、压缩延后到工具轮次结束并在超限时本地报错」已被部分取代，当前压缩与恢复契约见 [上下文压缩死锁与 wire 预算对齐修复](../bug-fix/2026-12-31-compaction-livelock-and-wire-budget-alignment.md)；现在压缩按工具平衡组边界进行，失配 thinking 由 wire 投影剥除，不再锁前缀。
 - 普通压缩提交前调用 `invalidatePrefixContinuations(messages)`。payload 仍保存有序的可见块，适配器继续按 `historyAnchor` 和 `stale` 判断思考块能否重放。
 - `scope: "message"` 不因前缀变化而失效；只有所属 assistant 消息被删除或改写时才丢弃。
 - `scope: "prefix"` / `"response"` 在压缩后一律标记 stale。Anthropic 的 thinking 块被过滤后，保留的 assistant tool_use 消息在 adaptive thinking 下仍然合法（thinking 块存在时必须伴随 tool_use，不存在时不强制）；如果将来启用 manual extended thinking，则要连同该 tool_use 组一起删除，避免“有 tool_use 无 thinking 块”的 400。
@@ -260,9 +260,7 @@ continuation 的失效边界由 `scope` 决定。实现采用保守策略：只�
 
 #### token 预算
 
-- `estimateMessageTokens` 必须把 continuation payload 计入。对明文 reasoning 用现有的 `estimateTextTokens`；对加密/签名块用序列化长度估算（base64 约 4 字符/token）。
-- 否则会在第一次带 reasoning 的请求上严重低估输入 token，压缩触发过晚，最终 context-length 400。
-- 计入后压缩会更早触发，这是正确的：这些 token 确实会被计费。
+- 输入预算默认优先使用适配器 `estimateInputTokens()` 按真实 wire 投影计算 continuation（只计符合重放条件的部分，不重复计算 `text`/`tool_use`，并补加图片几何 token）；核心启发式兜底跳过 `stale` continuation。原先「`estimateMessageTokens` 对任何 continuation 全额累加 `JSON.stringify(payload)`」的做法已被部分取代，具体口径归 [上下文压缩死锁与 wire 预算对齐修复](../bug-fix/2026-12-31-compaction-livelock-and-wire-budget-alignment.md) 所有。
 - 摘要请求不发送 continuation，所以 `summarizeMessages` 的内部预算不需要计入它；只有主请求的 `estimateContextTokens` 需要。
 
 ### 7. 现有决策文档的修正
@@ -296,7 +294,7 @@ continuation 的失效边界由 `scope` 决定。实现采用保守策略：只�
 - `anthropic.ts`：保存完整有序的 `message.content`，在 `scope: "prefix"` 的 continuation 中保存；重放时原样 echo。`historyAnchor` 不匹配时保留可见块、只丢弃 thinking；`allowLegacyThinking` 默认 `false`。
 - `agent.ts` 把 continuation 挂到 assistant 消息并带上 `assistant-done`。`context/budget.ts` 处理压缩前缀保护、失效标记和最终预算检查。
 - `session.ts`：消息和 checkpoint 持久化 continuation；旧 `providerData` 继续可读。
-- `estimator.ts`：把 continuation payload 计入输入 token。
+- `estimator.ts`：初版把 continuation payload 计入输入 token；现改为仅在启发式兜底中计入未 `stale` 的 continuation，主路径默认使用适配器 `estimateInputTokens`（见 [后续预算与压缩决策](../bug-fix/2026-12-31-compaction-livelock-and-wire-budget-alignment.md)）。
 
 - `openai-responses.ts`：无状态重放 Responses items。服务端仅需处理当前 `input`，会话恢复与压缩以本地消息历史为准。
 

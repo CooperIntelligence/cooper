@@ -4,7 +4,9 @@ import {
   INITIAL_CALIBRATION,
   applyCalibration,
   estimateConversationTokens,
+  estimateImageTokens,
   estimateMessageTokens,
+  estimateMessageImageTokens,
   estimateTextTokens,
   estimateToolSpecTokens,
   updateCalibration,
@@ -72,6 +74,33 @@ describe("estimateMessageTokens", () => {
     expect(estimateMessageTokens(withContinuation)).toBeGreaterThan(
       estimateMessageTokens(plain) + 200,
     );
+
+    const stale: Message = {
+      role: "assistant",
+      content: "answer",
+      continuation: {
+        protocol: "openai-chat",
+        endpoint: "endpoint",
+        model: "model",
+        scope: "message",
+        messageAnchor: "anchor",
+        stale: true,
+        payload: { reasoningContent: "x".repeat(1000) },
+      },
+    };
+    // Stale continuation payloads are not counted by the heuristic fallback.
+    expect(estimateMessageTokens(stale)).toBe(estimateMessageTokens(plain));
+  });
+
+  it("sums image tokens from tool result image references", () => {
+    const ref = { id: "a".repeat(64), mediaType: "image/png" as const, bytes: 100, width: 1500, height: 1500 };
+    const image = { type: "image" as const, ref };
+    const messages: Message[] = [
+      { role: "tool", toolCallId: "c1", content: "one", images: [image] },
+      { role: "user", content: "not an image tool message" },
+      { role: "tool", toolCallId: "c2", content: "two", images: [image, image] },
+    ];
+    expect(estimateMessageImageTokens(messages)).toBe(3 * estimateImageTokens(image));
   });
 });
 

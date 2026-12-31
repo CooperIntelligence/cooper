@@ -242,7 +242,18 @@ describe("prepareContext", () => {
   });
 
   it("drops whole groups, never half a tool exchange", async () => {
-    const messages = toolHistory(3, 40_000);
+    // Large tool-call arguments with tiny tool outputs cannot be reclaimed by
+    // pruneToolOutputs, so group dropping is what brings this under the limit.
+    const messages: Message[] = [SYSTEM, { role: "user", content: "start" }];
+    for (let index = 0; index < 5; index += 1) {
+      const id = `call_${index}`;
+      messages.push({
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id, name: "write_file", arguments: JSON.stringify({ content: "y".repeat(35_000) }) }],
+      });
+      messages.push({ role: "tool", toolCallId: id, content: "ok" });
+    }
 
     const actions = await prepareContext({
       messages,
@@ -259,6 +270,7 @@ describe("prepareContext", () => {
     expect(actions.some((action) => action.action === "truncate")).toBe(true);
     expect(messages[0]?.role).toBe("system");
     expect(estimateConversationTokens(messages)).toBeLessThanOrEqual(30_000 * 0.92);
+    expect(messages.some((m) => m.role === "assistant" && m.toolCalls?.some((c) => c.id === "call_4"))).toBe(true);
     for (const { messages: [first, ...rest] } of groupMessages(messages)) {
       expect(first?.role).not.toBe("tool");
       if (first?.role !== "assistant") continue;
@@ -300,9 +312,29 @@ describe("prepareContext", () => {
     ]);
   });
 
-  it("rejects an irreducible oversized prompt without changing it", async () => {
+  it("never vetoes an irreducible oversized prompt locally by default", async () => {
     const latest: Message = { role: "user", content: "word ".repeat(8000) };
     const messages: Message[] = [SYSTEM, { role: "user", content: "prior" }, latest];
+    const provider = new ScriptedProvider("summary");
+
+    const actions = await prepareContext({
+      messages,
+      tools: [],
+      provider,
+      model: "test",
+      config: resolveContextConfig({ window: 2048, reserveOutputTokens: 0 }),
+    });
+
+    // Local best-effort compaction may keep its reductions or return [], but
+    // the latest user request is never truncated and prepareContext never throws.
+    expect(Array.isArray(actions)).toBe(true);
+    expect(messages.at(-1)).toEqual(latest);
+    expect(messages[0]).toEqual(SYSTEM);
+    expect(provider.requests).toHaveLength(0);
+  });
+
+  it("rejects an irreducible prompt without committing when requireFit is set", async () => {
+    const messages: Message[] = [SYSTEM, { role: "user", content: "prior" }, { role: "user", content: "word ".repeat(8000) }];
     const original = structuredClone(messages);
     const provider = new ScriptedProvider("summary");
 
@@ -312,7 +344,8 @@ describe("prepareContext", () => {
       provider,
       model: "test",
       config: resolveContextConfig({ window: 2048, reserveOutputTokens: 0 }),
-    })).rejects.toThrow(/context.*limit/i);
+      requireFit: true,
+    })).rejects.toThrow(/Context exceeds/);
     expect(messages).toEqual(original);
     expect(provider.requests).toHaveLength(0);
   });
@@ -324,6 +357,7 @@ describe("prepareContext", () => {
       tools: [],
       provider: new ScriptedProvider("unused"),
       model: "test",
+      useProviderEstimate: true,
       config: resolveContextConfig({
         window: 30_000,
         reserveOutputTokens: 0,
@@ -333,5 +367,126 @@ describe("prepareContext", () => {
 
     expect(actions).toEqual([]);
     expect(messages).toHaveLength(82);
+  });
+});
+
+describe("compaction strategy regressions", () => {
+  it("uses provider wire estimates by default and only forces heuristic on explicit false", async () => {
+    const build = () => toolHistory(20, 30_000);
+    const wireEstimate = 12_000;
+    const summary = new ScriptedProvider("summary");
+    const provider: Provider = {
+      estimateInputTokens: () => wireEstimate,
+      stream: (req) => summary.stream(req),
+    };
+    const windowConfig = resolveContextConfig({ window: 100_000, reserveOutputTokens: 0 });
+    const heuristicEstimate = estimateConversationTokens(toolHistory(20, 30_000));
+    expect(heuristicEstimate).toBeGreaterThan(92_000);
+
+    const defaultMessages = build();
+    const defaultSnapshot = structuredClone(defaultMessages);
+    const defaultActions = await prepareContext({
+      messages: defaultMessages, tools: [], provider, model: "test", config: windowConfig,
+    });
+    expect(defaultActions).toEqual([]);
+    expect(defaultMessages).toEqual(defaultSnapshot);
+    expect(summary.requests).toHaveLength(0);
+
+    const heuristicMessages = build();
+    const heuristicActions = await prepareContext({
+      messages: heuristicMessages, tools: [], provider, model: "test", config: windowConfig,
+      useProviderEstimate: false,
+    });
+    expect(heuristicActions.length).toBeGreaterThan(0);
+  });
+
+  it("does not drop groups or block requests when a summary fails in the 80-92% band", async () => {
+    const messages = chatHistory(30, 1_000);
+    const estimate = estimateConversationTokens(messages);
+    const window = Math.ceil(estimate / 0.85);
+    const before = structuredClone(messages);
+
+    const actions = await prepareContext({
+      messages,
+      tools: [],
+      provider: new FailingProvider(),
+      model: "test",
+      config: resolveContextConfig({ window, reserveOutputTokens: 0 }),
+    });
+
+    expect(actions).toEqual([]);
+    expect(messages).toEqual(before);
+  });
+
+  it("pauses repeated failing summaries via summaryCircuit while still allowing local pruning", async () => {
+    let summaryCalls = 0;
+    const failSummaryProvider: Provider = {
+      async *stream() {
+        summaryCalls += 1;
+        throw new Error("summary model down");
+      },
+    };
+    const messages = chatHistory(60, 2_000);
+    const window = Math.ceil(estimateConversationTokens(messages) / 0.85);
+    const config = resolveContextConfig({ window, reserveOutputTokens: 0 });
+    const summaryCircuit = { failures: 0, paused: false };
+
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      await prepareContext({
+        messages, tools: [], provider: failSummaryProvider, model: "main", config, summaryCircuit,
+      });
+    }
+
+    // History stays in the 80-92% band where failed summaries never drop
+    // groups, so each unpaused call attempts one summary until the 3rd opens
+    // the circuit. Later calls while paused skip model summaries entirely.
+    expect(summaryCircuit.failures).toBe(3);
+    expect(summaryCircuit.paused).toBe(true);
+    expect(summaryCalls).toBe(3);
+
+    const before = structuredClone(messages);
+    const beforeCalls = summaryCalls;
+    await prepareContext({
+      messages, tools: [], provider: failSummaryProvider, model: "main", config, summaryCircuit,
+    });
+    expect(summaryCalls).toBe(beforeCalls);
+    expect(messages).toEqual(before);
+  });
+
+  it("escalates prune keepRecent past small results that pruned nothing", async () => {
+    const messages: Message[] = [SYSTEM, { role: "user", content: "start" }];
+    const lengths = [
+      ...Array.from({ length: 12 }, () => 12_000),
+      ...Array.from({ length: 4 }, () => 500),
+      ...Array.from({ length: 4 }, () => 60_000),
+    ];
+    lengths.forEach((chars, index) => {
+      const id = `call_${index}`;
+      messages.push({
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id, name: "read_file", arguments: JSON.stringify({ path: `${index}.txt` }) }],
+      });
+      messages.push({ role: "tool", toolCallId: id, content: (chars === 500 ? "s" : "z").repeat(chars) });
+    });
+
+    const actions = await prepareContext({
+      messages,
+      tools: [],
+      provider: new FailingProvider(),
+      model: "test",
+      config: resolveContextConfig({ window: 100_000, reserveOutputTokens: 0 }),
+    });
+
+    const toolResults = messages.filter((m) => m.role === "tool");
+    expect(toolResults).toHaveLength(20);
+    // Old break stopped at keepRecent 4 (positions 12..15 are 500-char results
+    // that pruneToolOutputs skips), never reaching keepRecent 2 to stub 16 and 17.
+    expect(toolResults[16]?.content).toContain("elided");
+    expect(toolResults[17]?.content).toContain("elided");
+    expect(toolResults[18]?.content.startsWith("z")).toBe(true);
+    expect(toolResults[19]?.content.startsWith("z")).toBe(true);
+    expect(actions.some((a) => a.action === "prune")).toBe(true);
+    expect(estimateConversationTokens(messages)).toBeLessThanOrEqual(65_000);
   });
 });

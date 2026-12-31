@@ -16,8 +16,8 @@ import { estimateImageTokens, estimateMessageTokens, estimateTextTokens, estimat
 import { pruneToolOutputs } from "../src/context/prune.js";
 import { summarizeMessages } from "../src/context/summarize.js";
 import { OpenAICompatibleProvider, toOpenAIMessages } from "../src/provider/openai-compatible.js";
-import { toInputItems } from "../src/provider/openai-responses.js";
-import { toAnthropicMessages } from "../src/provider/anthropic.js";
+import { OpenAIResponsesProvider, toInputItems } from "../src/provider/openai-responses.js";
+import { AnthropicProvider, toAnthropicMessages } from "../src/provider/anthropic.js";
 import type { Provider, ProviderEvent } from "../src/provider/types.js";
 import { SessionWriter, loadSession } from "../src/session.js";
 import { viewImageTool } from "../src/tools/image.js";
@@ -618,6 +618,30 @@ describe("Chat Completions tool result images projection", () => {
     expect(textOnlyProvider.estimateInputTokens({ model: "m", messages, tools: [] })).toBe(
       estimateTextTokens(JSON.stringify(textOnlyWire)) + estimateToolSpecTokens([]),
     );
+  });
+
+  it("counts image geometry tokens in Anthropic and Responses wire estimates", () => {
+    const home = tempDir("cooper-other-providers-est-home-");
+    const image = namedImage(png(2000, 2000), "big.png", home);
+    const messages: Message[] = [
+      { role: "assistant", content: "check", toolCalls: [{ id: "c1", name: "view_image", arguments: "{}" }] },
+      { role: "tool", toolCallId: "c1", content: "Viewed.", images: [image] },
+    ];
+    const withoutImages: Message[] = [
+      messages[0]!,
+      { role: "tool", toolCallId: "c1", content: "Viewed." },
+    ];
+    const imageTokens = estimateImageTokens(image);
+
+    for (const provider of [
+      new AnthropicProvider({ apiKey: "test", attachmentHome: home }),
+      new OpenAIResponsesProvider({ apiKey: "test", baseURL: "https://api.openai.com/v1", attachmentHome: home }),
+    ]) {
+      const withImage = provider.estimateInputTokens!({ model: "m", messages, tools: [] });
+      const textOnly = provider.estimateInputTokens!({ model: "m", messages: withoutImages, tools: [] });
+      expect(withImage - textOnly).toBeGreaterThanOrEqual(imageTokens);
+      expect(withImage - textOnly).toBeLessThan(imageTokens + 500);
+    }
   });
 
   it("keeps session JSONL and resumed history free of the synthesized user message", () => {

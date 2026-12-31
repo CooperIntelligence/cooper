@@ -338,7 +338,7 @@ describe("AnthropicProvider", () => {
     expect(messages).toEqual([{ role: "user", content: "go" }]);
   });
 
-  it("preserves the signed request prefix and flags failed results when pruning would change the prefix", async () => {
+  it("prunes old results during a signed tool round and filters stale thinking on wire", async () => {
     const signed = { type: "thinking", thinking: "plan", signature: "sig-original" } as const;
     const redacted = { type: "redacted_thinking", data: "opaque-data" } as const;
     const { bodies, execute, run } = agentFixture([
@@ -358,14 +358,27 @@ describe("AnthropicProvider", () => {
 
     expect(execute).toHaveBeenCalledTimes(1);
     expect(bodies).toHaveLength(2);
-    expect(bodies[1]?.messages).toEqual([
-      ...bodies[0]!.messages,
-      { role: "assistant", content: [signed, redacted, { type: "tool_use", id: "toolu_current", name: "echo", input: {} }] },
-      { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_current", content: "lookup failed", is_error: true }] },
-    ]);
+    const second = bodies[1]!.messages;
+    const wireJson = JSON.stringify(second);
+    // Old tool output is stubbed in place; every tool_use still has a tool_result.
+    expect(wireJson).toContain("elided");
+    // Prefix edit invalidated the older thinking, which wire projection drops
+    // without refusing the request or deleting the assistant's tool_use.
+    expect(wireJson).not.toContain("sig-original");
+    expect(wireJson).not.toContain("opaque-data");
+    expect(second.at(-1)).toEqual({
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: "toolu_current", content: "lookup failed", is_error: true }],
+    });
+    const continuedAssistants = messages.filter((m) => m.role === "assistant" && m.continuation);
+    expect(continuedAssistants.length).toBeGreaterThan(0);
+    // Assistant #1 existed before pruning and was marked stale; assistant #2
+    // was generated after pruning and keeps its fresh continuation.
+    expect(continuedAssistants.some((m) => m.role === "assistant" && m.continuation?.stale === true)).toBe(true);
+    expect(continuedAssistants.some((m) => m.role === "assistant" && m.continuation?.stale !== true)).toBe(true);
   });
 
-  it("shrinks only the latest result when a multi-step signed tool round exceeds the budget", async () => {
+  it("shrinks the oversized result without prefix locks and drops stale thinking on wire", async () => {
     const signed = { type: "thinking", thinking: "plan", signature: "sig-original" } as const;
     const { bodies, execute, run } = agentFixture([
       messageStart + thinkingEvents(signed) + toolEvents("{}", 1) + messageEnd("tool_use", 5),
@@ -380,15 +393,18 @@ describe("AnthropicProvider", () => {
 
     expect(execute).toHaveBeenCalledTimes(2);
     expect(bodies).toHaveLength(3);
-    expect(bodies[2]?.messages).toEqual([
-      ...bodies[1]!.messages,
-      { role: "assistant", content: [{ type: "tool_use", id: "toolu_second", name: "echo", input: {} }] },
-      { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_second", content: expect.stringContaining("elided"), is_error: true }] },
-    ]);
+    // Before the prefix was edited at turn 3, assistant #1's thinking replayed.
     expect(bodies[1]?.messages).toContainEqual({
       role: "assistant",
       content: [signed, { type: "tool_use", id: "toolu_current", name: "echo", input: {} }],
     });
+    expect(bodies[2]?.messages).toEqual([
+      { role: "user", content: "original request ".repeat(200) },
+      { role: "assistant", content: [{ type: "tool_use", id: "toolu_current", name: "echo", input: {} }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_current", content: "first result" }] },
+      { role: "assistant", content: [{ type: "tool_use", id: "toolu_second", name: "echo", input: {} }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_second", content: expect.stringContaining("elided"), is_error: true }] },
+    ]);
   });
 
   it("does not replay an unfinished thinking block from a text-only max_tokens response", async () => {

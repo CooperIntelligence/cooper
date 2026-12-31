@@ -62,12 +62,12 @@ DeepSeek Harness 在 `deepseek-ai/deepseek-harness` commit `c66d0951286d8351e851
 | 任务 | 默认 `model` | `auxiliary.model` 未配置时 | 默认 `reasoningEffort` | 默认 `maxOutputTokens` | 失败/超时/空结果本地兜底（不跨模型/provider 重试） |
 | --- | --- | --- | --- | --- | --- |
 | `title` | `"auxiliary"` | 回退 `"primary"`（会话模型） | `lowestSupportedEffort`：按 `["none","minimal","low","medium"]` 顺序取第一个通过 `validateModelRequest` 的档（如 Anthropic 为 `"low"`），兜底 `"low"` | `1_024`（`DEFAULT_TITLE_MAX_OUTPUT_TOKENS`） | 保留 `preview`（见 [Experimental Session Title](../feature/2026-12-31-experimental-session-title.md)） |
-| `summary` | `"primary"`（会话模型，保前缀缓存经济性） | 即 `"primary"` | `"low"`（不支持则按 `minimal`/`medium` 尝试） | `4_096`（`DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS`） | `prepareContext` 本地截断兜底，绝不阻塞请求（硬规则 12） |
+| `summary` | `"primary"`（会话模型，保前缀缓存经济性） | 即 `"primary"` | `"low"`（不支持则按 `minimal`/`medium` 尝试） | `4_096`（`DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS`） | 跳过本次模型摘要，先无模型剪枝并照常发送主请求（摘要熔断不阻塞对话，硬规则 12） |
 | `review` | `"primary"`（会话模型；不随 `auxiliary.model` 改变审批者） | 即 `"primary"` | `"low"`（同 `summary` 回退顺序） | `4_096`（`DEFAULT_REVIEWER_MAX_OUTPUT_TOKENS`） | fail-closed `deny`，绝不把问题退回人工审批（硬规则 18） |
 
 - 显式配置的 `auxiliary.tasks.<task>.reasoningEffort` 在 `resolveConfig` 加载时即通过 `validateModelRequest` 预检（错误含 `auxiliary.tasks.<task>.reasoningEffort` 字段路径）；若目标为 `"primary"` 且运行时切档后的模型不接受该显式 effort，`resolveAuxiliaryTarget` 在**派发前**再次 `validateModelRequest` 并抛错：
   - `createAuxiliaryReviewer` 捕获解析错误后返回直接 `deny` 的 `AskResolver`（不发起模型请求，理由固定英文且不泄露密钥），`runAgent` 对 `ask`/异常同样映射为 `deny` 且不调用人工 `approve`；
-  - `resolveSummaryTarget` 捕获后返回 `null`（`PrepareContextOptions.summarizer = null` 跳过模型摘要直接本地截断，不盲目换参数重试）；
+  - `resolveSummaryTarget` 捕获后返回 `null`（`PrepareContextOptions.summarizer = null` 跳过模型摘要，走本地无模型剪枝与仅超硬限时的本地兜底，不盲目换参数重试）；
   - 标题调度器捕获后不调用模型、保留 `preview` 且不自动重试。
 - 所有任务默认请求都走 `ChatRequest.purpose`（`"title" | "summary" | "review"`）：适配器忽略构造器 `modelOptions` 与 `showReasoning` 的 `summary: "auto"`，Anthropic 不附带 `display: "summarized"`（且 `none`/`minimal` 映射到 `"low"`），只看请求显式 `reasoningEffort` / `maxOutputTokens`。请求 `tools: []`、无 `continuation`、纯文本输入、绝不写入主会话 `messages`。
 
@@ -86,7 +86,7 @@ DeepSeek Harness 在 `deepseek-ai/deepseek-harness` commit `c66d0951286d8351e851
 
 ### 与相关决策的关系
 
-延续 [Single Provider Configuration Source](2026-11-11-single-provider-configuration-source.md)：命名辅助连接全部来自同一个用户级 `config.json` 中的完整元组，不会把不同来源的 `baseURL` 与 `apiKey` 逐字段拼成未配置过的连接。主对话档位体系见 [Two-Tier Model Selection](2026-12-31-two-tier-model-selection.md)，旧三档事实更新见 [Experimental Model Tiers](../feature/2026-11-14-experimental-model-tiers.md)。`auxiliary` 不依赖 [Provider Routes 提案](../../proposed/architecture/2026-11-13-provider-routes-key-the-llm-adapter.md)（仍为提案），后续若有厂商 route 适配器可在连接对象内扩展字段而不改任务引用格式。
+延续 [Single Provider Configuration Source](2026-11-11-single-provider-configuration-source.md)：命名辅助连接全部来自同一个用户级 `config.json` 中的完整元组，不会把不同来源的 `baseURL` 与 `apiKey` 逐字段拼成未配置过的连接。主对话档位体系见 [Two-Tier Model Selection](2026-12-31-two-tier-model-selection.md)，旧三档事实更新见 [Experimental Model Tiers](../feature/2026-11-14-experimental-model-tiers.md)。`summary` 失败与 `summarizer: null` 的本地兜底细节部分取代自 [上下文压缩死锁与 wire 预算对齐修复](../bug-fix/2026-12-31-compaction-livelock-and-wire-budget-alignment.md)：低于硬限时不再因摘要失败强制丢组截断。`auxiliary` 不依赖 [Provider Routes 提案](../../proposed/architecture/2026-11-13-provider-routes-key-the-llm-adapter.md)（仍为提案），后续若有厂商 route 适配器可在连接对象内扩展字段而不改任务引用格式。
 
 ## Alternatives considered
 
@@ -96,7 +96,7 @@ DeepSeek Harness 在 `deepseek-ai/deepseek-harness` commit `c66d0951286d8351e851
 
 **`summary` 默认走共享 `auxiliary` 模型。** 被否决：触发压缩时上下文通常很长，换连接/换模型导致前缀缓存失效，输入成本反而更高；默认 `primary`，允许显式改配并收窄分块。
 
-**辅助任务失败后自动切换候选模型或改派主模型重试。** 被否决：跨厂商故障转移会改变用户数据接收方与付费方；review 换模型重审会改变安全判定一致性。采用各任务固定的本地兜底（title 用 `preview`、summary 本地截断、review `deny`）。
+**辅助任务失败后自动切换候选模型或改派主模型重试。** 被否决：跨厂商故障转移会改变用户数据接收方与付费方；review 换模型重审会改变安全判定一致性。采用各任务固定的本地兜底（title 用 `preview`、summary 本地剪枝且不阻塞请求、review `deny`）。
 
 **`summary` 目标窗口在任意情况下都用 `usable*0.5` 替代原有 `8K` 下限。** 实现时发现这会让主窗口本身较小（例如 11.5K 窗口）的压缩把原本一个分块能装下的前缀拆成多段，平白多付多次摘要调用；最终只在目标摘要模型窗口小于主窗口时才按目标窗口收窄分块。
 
@@ -111,6 +111,6 @@ DeepSeek Harness 在 `deepseek-ai/deepseek-harness` commit `c66d0951286d8351e851
 
 ## Verification
 
-- [Auxiliary routing tests](../../../../apps/cli/test/auxiliary-routing.test.ts) 覆盖：自定义连接名不误报 unknown setting、strict 字段拒绝且不泄露 `apiKey`、未知 `connection` 引用与自引用/保留连接名/非 HTTP URL 报字段路径错误、显式不支持 effort 加载期预检报错、`reviewModel`/`context.summaryModel` 迁移到新键及新键优先 warning、`title`/`summary`/`review` 默认表与切档独立性（`pro` `xhigh` 下 review 仍 `low`/4096 并跟随会话模型）、跨档位 `Provider` 实例缓存且 `JSON.stringify(config)` 不含辅助密钥、真实本地 HTTP wire 测试确认命名连接收到自己的 `Bearer` key 与低 effort/4096 预算而不带主 key、review 派发前解析失败直接 `deny` 且 `runAgent` 在 reviewer 502 失败时不调用人工 `approve`、小窗口摘要目标分块收窄且 `model`/`usage` 分账、`summarizer: null` 跳过模型摘要走截断、`generateSessionTitle` 超时/报错/空结果只调用一次不换模型、迟到结果不覆盖用户改名、`.jsonl` 删除后不写孤儿 sidecar、`/status` 显示目标且无密钥。
+- [Auxiliary routing tests](../../../../apps/cli/test/auxiliary-routing.test.ts) 覆盖：自定义连接名不误报 unknown setting、strict 字段拒绝且不泄露 `apiKey`、未知 `connection` 引用与自引用/保留连接名/非 HTTP URL 报字段路径错误、显式不支持 effort 加载期预检报错、`reviewModel`/`context.summaryModel` 迁移到新键及新键优先 warning、`title`/`summary`/`review` 默认表与切档独立性（`pro` `xhigh` 下 review 仍 `low`/4096 并跟随会话模型）、跨档位 `Provider` 实例缓存且 `JSON.stringify(config)` 不含辅助密钥、真实本地 HTTP wire 测试确认命名连接收到自己的 `Bearer` key 与低 effort/4096 预算而不带主 key、review 派发前解析失败直接 `deny` 且 `runAgent` 在 reviewer 502 失败时不调用人工 `approve`、小窗口摘要目标分块收窄且 `model`/`usage` 分账、`summarizer: null` 跳过模型摘要走本地压缩、`generateSessionTitle` 超时/报错/空结果只调用一次不换模型、迟到结果不覆盖用户改名、`.jsonl` 删除后不写孤儿 sidecar、`/status` 显示目标且无密钥。
 - [Core auxiliary wire tests](../../../../packages/core/test/auxiliary-params.test.ts) 覆盖三协议 `purpose` 请求忽略 `modelOptions`、Responses 不带 `summary: "auto"`、Anthropic 不强制 `display: "summarized"` 且 `none`/`minimal` 映射为 `low`。
 - [TUI session title UI tests](../../../../apps/cli/test/session-title-ui.test.tsx) 与 [Desktop session title tests](../../../../apps/desktop/test/session-title.test.ts) 另覆盖 reviewer 与标题共用底层参数隔离端到端不被主档位影响。

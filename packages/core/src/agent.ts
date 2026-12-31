@@ -157,7 +157,14 @@ export type RunAgentOptions = {
   contextBudget?: ContextSettings | false;
   /** Resolved summary target for compaction calls during this run (never stored in history). */
   summarizer?: SummaryTarget | null;
+  /** Defaults to provider.estimateInputTokens when available; pass false for core heuristic. */
   useProviderEstimate?: boolean;
+  /**
+   * Optional holder shared by successive runs of one session so token-ratio
+   * calibration survives Continue / follow-up runs. Resets automatically when
+   * `model` differs from the stored model.
+   */
+  calibrationState?: { model?: string; current: Calibration };
   preserveFittingInitialHistory?: boolean;
   retryModelRequests?: boolean;
   /**
@@ -216,11 +223,18 @@ function actionDeniedMessage(verdict: Decision): string {
   return `Permission denied. ${NO_RETRY}`;
 }
 
+const CONTEXT_RATE_LIMIT_PATTERN =
+  /rate[ _-]?limit|too many tokens\s+(per|in)\s|tokens\s+per\s+(minute|day|hour|second)|requests\s+per\s+(minute|day)|insufficient_quota|daily\s+(token\s+)?limit/i;
+
 const CONTEXT_ERROR_PATTERN =
-  /context.{0,24}(length|window)|maximum context|prompt is too long|reduce the length|too many tokens|exceeds the maximum/i;
+  /context.{0,32}(length|window)|context\s+(token\s+)?limit\s+(exceeded|reached)|model_context_window_exceeded|maximum context|prompt is too long|input\s+(is\s+)?too\s+(long|large)|input\s+(length|tokens).{0,24}exceed|token\s+limit\s+exceeded|payload\s+too\s+large|request\s+entity\s+too\s+large|reduce\s+the\s+(length|context|number\s+of\s+tokens)|too\s+many\s+tokens|exceeds\s+the\s+maximum/i;
 
 function isContextLengthError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
+  const status = (error as { status?: unknown; statusCode?: unknown } | null)?.status ??
+    (error as { statusCode?: unknown } | null)?.statusCode;
+  if (status === 429 || CONTEXT_RATE_LIMIT_PATTERN.test(message)) return false;
+  if (status === 413) return true;
   return CONTEXT_ERROR_PATTERN.test(message);
 }
 
@@ -463,6 +477,14 @@ async function* runAgentLoop(
           options.contextBudget ?? { window: DEFAULT_CONTEXT_CONFIG.window },
         );
   let calibration: Calibration = INITIAL_CALIBRATION;
+  if (options.calibrationState !== undefined) {
+    if (options.calibrationState.model !== model) {
+      options.calibrationState.model = model;
+      options.calibrationState.current = INITIAL_CALIBRATION;
+    }
+    calibration = options.calibrationState.current;
+  }
+  const summaryCircuit = { failures: 0, paused: false };
 
   const compact = (force: boolean, budgetOverride?: number, onlyIfOverLimit?: boolean) =>
     prepareContext({
@@ -478,6 +500,7 @@ async function* runAgentLoop(
       useProviderEstimate: options.useProviderEstimate,
       onlyIfOverLimit,
       summarizer: options.summarizer,
+      summaryCircuit,
     });
 
   for (let turn = 1; turn <= maxTurns; turn += 1) {
@@ -522,10 +545,11 @@ async function* runAgentLoop(
       finishReason = null;
       firstTokenAt = undefined;
 
-      const wireEstimate = options.useProviderEstimate
+      const wireEstimate = options.useProviderEstimate !== false
         ? provider.estimateInputTokens?.({ model, messages, tools: specs }) : undefined;
-      const estimated = wireEstimate === undefined
-        ? estimateContextTokens(messages, specs, calibration) : applyCalibration(wireEstimate, calibration);
+      const baseEstimated = wireEstimate !== undefined
+        ? wireEstimate : estimateContextTokens(messages, specs);
+      const estimated = applyCalibration(baseEstimated, calibration);
 
       yield {
         type: "model-attempt",
@@ -574,8 +598,11 @@ async function* runAgentLoop(
               calibration = updateCalibration(
                 calibration,
                 observedInput,
-                estimated,
+                baseEstimated,
               );
+              if (options.calibrationState !== undefined) {
+                options.calibrationState.current = calibration;
+              }
             }
           }
         }
@@ -596,12 +623,19 @@ async function* runAgentLoop(
         ) {
           retried = true;
           // The rejected request was `estimated` tokens, so the real window is
-          // smaller than that. Compact to half of it and try again.
+          // smaller than that. Compact to half of it and try again, but only
+          // when compaction actually shrinks the request below what failed.
           const actions = await compact(
             true,
             Math.floor(estimated / 2),
           );
-          if (actions.length === 0) throw error;
+          const afterWire = options.useProviderEstimate !== false
+            ? provider.estimateInputTokens?.({ model, messages, tools: specs }) : undefined;
+          const afterEstimated = applyCalibration(
+            afterWire !== undefined ? afterWire : estimateContextTokens(messages, specs),
+            calibration,
+          );
+          if (actions.length === 0 || afterEstimated >= estimated) throw error;
           for (const action of actions) {
             yield { type: "context-compacted", ...action };
           }

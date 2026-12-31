@@ -9,7 +9,7 @@ import type {
 } from "@anthropic-ai/sdk/resources/messages";
 import type { Message, ToolCall, ToolSpec } from "../types.js";
 import { appendImagePlaceholders, readImageAttachment } from "../attachments.js";
-import { estimateTextTokens } from "../context/estimator.js";
+import { estimateMessageImageTokens, estimateTextTokens } from "../context/estimator.js";
 import { modelOptionsForRequest } from "./types.js";
 import type {
   ChatRequest,
@@ -371,31 +371,6 @@ export class AnthropicProvider implements Provider {
     this.allowLegacyThinking = options.allowLegacyThinking ?? false;
   }
 
-  protectedToolHistoryLength(request: ChatRequest): number {
-    const { messages, model } = request;
-    const latest = messages.findLastIndex((message) => message.role === "assistant");
-    if (latest < 0 || messages[latest + 1]?.role !== "tool") return 0;
-
-    // A tool round can contain several assistant/tool exchanges. Earlier
-    // thinking in that round also has to survive until Claude finishes it.
-    for (let index = latest; index >= 0; index -= 1) {
-      const message = messages[index];
-      if (message?.role !== "assistant") continue;
-      if (!message.toolCalls?.length) break;
-      const state = message.continuation;
-      if (
-        state?.scope === "prefix" && !state.stale && state.historyAnchor !== undefined &&
-        matchesOwner(state, { protocol: "anthropic-messages", endpoint: this.endpoint, model }) &&
-        state.messageAnchor === hashAssistantFields(message.content, message.toolCalls) &&
-        payloadContent(state, message)?.some((block) =>
-          (block.type === "thinking" && Boolean(block.signature)) || block.type === "redacted_thinking")
-      ) {
-        return latest + 1;
-      }
-    }
-    return 0;
-  }
-
   private wireInput(request: ChatRequest, includeImages = true) {
     return toAnthropicMessages(
       request.messages,
@@ -414,7 +389,10 @@ export class AnthropicProvider implements Provider {
 
   estimateInputTokens(request: ChatRequest): number {
     const { system, messages } = this.wireInput(request, false);
-    return estimateTextTokens(JSON.stringify({ system, messages, tools: toAnthropicTools(request.tools) }));
+    return (
+      estimateTextTokens(JSON.stringify({ system, messages, tools: toAnthropicTools(request.tools) })) +
+      estimateMessageImageTokens(request.messages)
+    );
   }
 
   async *stream(request: ChatRequest): AsyncIterable<ProviderEvent> {

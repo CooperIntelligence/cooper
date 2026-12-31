@@ -427,7 +427,9 @@ describe("cross-provider wire behavior, fail-closed review and summary chunk siz
       },
     };
     const messages: Message[] = [{ role: "system", content: "sys" }];
-    for (let i = 0; i < 40; i += 1) {
+    // chunkMessages prices rendered text (each message capped at 1,200 chars by
+    // renderMessage); 80 pairs leave a rendered prefix well above the 32K target's chunkTokens.
+    for (let i = 0; i < 80; i += 1) {
       messages.push({ role: "user", content: `Turn ${i}: ` + "details ".repeat(2_000) });
       messages.push({ role: "assistant", content: `Answer ${i}: ` + "reply ".repeat(1_500) });
     }
@@ -465,7 +467,7 @@ describe("cross-provider wire behavior, fail-closed review and summary chunk siz
     expect(summarizeAction.usage?.inputTokens).toBeGreaterThan(0);
     expect(originalTokens).toBeGreaterThan(estimateContextTokens(messages));
 
-    // summarizer: null skips model summary and uses local truncation without model calls.
+    // summarizer: null skips model summary and uses local compaction above the hard limit without model summary calls.
     const beforeCount = summaryRequests.length;
     const big2: Message[] = [{ role: "system", content: "sys" }];
     for (let i = 0; i < 40; i += 1) big2.push({ role: "user", content: `U${i}: ` + "word ".repeat(5_000) });

@@ -6,11 +6,10 @@
 
 ## Provider 接口
 
-[`Provider`](../packages/core/src/provider/types.ts) 只有三个成员：
+[`Provider`](../packages/core/src/provider/types.ts) 只有一个必需成员和一个可选成员：
 
 - `stream(request)`：输入模型 ID、共享消息、工具定义与取消信号，产出 `text` / `reasoning` 增量和一条 `done`（含完整 assistant 消息、用量）。序列化与流解析全部由适配器负责，Agent 循环因此保持厂商无关。
-- `protectedToolHistoryLength?()`：适配器声明「这段历史在当前工具轮里不能改写」的长度，[压缩](context-and-sessions.md)据此决定能否编辑前缀。
-- `estimateInputTokens?()`：按**真实请求格式**估算输入（含符合重放条件的续传数据），档位切换与 `useProviderEstimate` 场景优先使用它。
+- `estimateInputTokens?()`：按**真实请求格式**估算输入（含符合重放条件、实际会上 wire 的续传数据，以及按文件头宽高计算的图片几何 token）。默认在压缩与 `model-attempt` 预算估算中启用（`useProviderEstimate !== false` 且适配器实现了该方法时使用），不再只在配置了模型档位时启用；档位切换预算检查也一直优先使用它。压缩不再调用或依赖任何 `protectedToolHistoryLength` 式前缀锁。
 
 [`createProvider()`](../packages/host/src/provider.ts) 按显式 `protocol` 构造适配器。
 
@@ -55,7 +54,7 @@
 - **锚点**：`messageAnchor` 是 assistant 可见字段（正文 + 工具调用）的规范化 JSON 哈希，`historyAnchor` 是请求前缀的滚动哈希（种子包含系统提示与工具列表）。锚点不匹配就丢弃依赖该前缀的部分，保留可见内容与工具调用。
 - 压缩编辑历史后，[`invalidatePrefixContinuations()`](../packages/core/src/provider/continuation.ts) 把非 `message` 作用域的续传标记为 `stale`，载荷本身保留——可见块仍然精确。过期后各适配器只丢弃依赖前缀的部分：Messages 过滤 `thinking` / `redacted_thinking`，Responses 过滤 `reasoning` 项并保留 `function_call`，Chat Completions 整体不再回放推理字段；旧式 `providerData` 形状由 Provider 自有，直接删除。
 - 重放前还要校验载荷与可见字段的一致性：Messages 逐个核对 `tool_use` 的顺序、数量与参数 JSON，Responses 用 zod 校验 items 并回算锚点，对不上就丢弃载荷、按可见内容重建，绝不把不匹配的续传发出去。
-- [`protectedToolHistoryLength()`](../packages/core/src/provider/anthropic.ts) 只在「进行中的工具轮 + 未过期 + 所有者与锚点全对 + 存在签名 thinking」时返回保护长度，此时压缩只能 stub 新追加的工具结果。
+- 签名 thinking 的前缀有效性**只在 wire 投影层处理**：压缩或其他前缀编辑导致 `stale` 或 `historyAnchor` 失配时，`toAnthropicMessages` 直接剥掉该 assistant 的 `thinking` / `redacted_thinking` 块、保留可见 `text` 与 `tool_use`（与配对的 `tool_result` 一起发送）。压缩层不需要、也不允许通过锁死前缀来保护这些哈希；进行中的多步工具轮在工具边界切开后照常可压缩。
 - 会话回放与 TUI 历史只呈现可见内容，续传载荷由适配器消费，从不渲染。
 
 相关测试：[续传锚点](../packages/core/test/continuation.test.ts)、[Messages](../packages/core/test/anthropic.test.ts)、[Chat Completions](../packages/core/test/openai-compatible.test.ts)、[Responses](../apps/cli/test/responses.test.ts)。

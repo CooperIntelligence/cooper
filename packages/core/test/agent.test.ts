@@ -17,6 +17,7 @@ import { editFileTool, readFileTool, writeFileTool } from "../src/tools/fs.js";
 import { createRunCommandTool, runCommandTool } from "../src/tools/shell.js";
 import type { Tool } from "../src/tools/tool.js";
 import type { Message } from "../src/types.js";
+import { estimateContextTokens } from "../src/context/budget.js";
 
 
 const echoSchema = z.object({ text: z.string() });
@@ -977,4 +978,256 @@ describe("tool approval", () => {
     const done = events.find((event) => event.type === "assistant-done");
     expect(done?.type === "assistant-done" ? done.content : undefined).toBe("Fits now");
   }, 15_000);
+
+});
+
+describe("context budget recovery and calibration", () => {
+  it("never vetoes a request locally from an inflated heuristic estimate during a signed tool round", async () => {
+    let mainCalls = 0;
+    const provider: Provider = {
+      async *stream(request) {
+        if (request.messages[0]?.role === "system" && request.messages[0].content.includes("compress the transcript")) {
+          throw new Error("summarizer should not block the run");
+        }
+        mainCalls += 1;
+        yield { type: "done", finishReason: "stop", message: { role: "assistant", content: "sent to provider", toolCalls: [] } };
+      },
+    };
+    // Build a large trailing tool round with thinking payloads whose stale copy
+    // is not sent, mimicking the internal-session failure shape.
+    const messages: Message[] = [{ role: "system", content: "sys" }, { role: "user", content: "goal" }];
+    for (let index = 0; index < 6; index += 1) {
+      messages.push({
+        role: "assistant",
+        content: `step ${index}`,
+        toolCalls: [{ id: `c${index}`, name: "edit", arguments: JSON.stringify({ content: "a".repeat(4000) }) }],
+        continuation: {
+          protocol: "anthropic-messages",
+          endpoint: "endpoint",
+          model: "test-model",
+          scope: "prefix",
+          messageAnchor: "anchor",
+          ...(index < 3 ? { stale: true } : {}),
+          payload: { content: [{ type: "thinking", thinking: "t".repeat(30_000), signature: "s".repeat(4_000) }] },
+        },
+      });
+      messages.push({ role: "tool", toolCallId: `c${index}`, content: "Replaced 1 occurrence(s)" });
+    }
+    const naiveTokens = estimateContextTokens(messages, []);
+    expect(naiveTokens).toBeGreaterThan(15_000);
+
+    const events: AgentEvent[] = [];
+    for await (const event of runAgent({
+      provider,
+      model: "test-model",
+      tools: [],
+      messages,
+      context: { root: process.cwd() },
+      mode: "ask",
+      contextBudget: { window: 16_000, reserveOutputTokens: 0 },
+      useProviderEstimate: false,
+      summarizer: null,
+    })) {
+      events.push(event);
+    }
+
+    expect(mainCalls).toBeGreaterThan(0);
+    expect(events.some((e) => e.type === "assistant-done" && e.content === "sent to provider")).toBe(true);
+  });
+
+  it("uses provider wire estimates in the agent loop by default", async () => {
+    let mainCalls = 0;
+    const provider: Provider = {
+      estimateInputTokens: () => 1_000,
+      async *stream() {
+        mainCalls += 1;
+        yield { type: "done", finishReason: "stop", message: { role: "assistant", content: "ok", toolCalls: [] } };
+      },
+    };
+    const messages: Message[] = [{ role: "user", content: "word ".repeat(80_000) }];
+    const events: AgentEvent[] = [];
+    for await (const event of runAgent({
+      provider, model: "test-model", tools: [], messages,
+      context: { root: process.cwd() }, mode: "ask", contextBudget: { window: 16_000, reserveOutputTokens: 0 },
+    })) {
+      events.push(event);
+    }
+
+    expect(mainCalls).toBe(1);
+    expect(events.some((e) => e.type === "context-compacted")).toBe(false);
+    expect(events.some((e) => e.type === "assistant-done" && e.content === "ok")).toBe(true);
+  });
+
+  it("calibrates against uncalibrated base estimates and shares calibration across runs", async () => {
+    const attemptBases: number[] = [];
+    const provider: Provider = {
+      async *stream(request) {
+        const isSummary = request.messages[0]?.role === "system" && request.messages[0].content.includes("compress the transcript");
+        if (isSummary) {
+          yield { type: "done", finishReason: "stop", message: { role: "assistant", content: "summary", toolCalls: [] } };
+          return;
+        }
+        const base = estimateContextTokens(request.messages, request.tools);
+        attemptBases.push(base);
+        yield {
+          type: "done",
+          finishReason: "tool_use",
+          message: {
+            role: "assistant",
+            content: "",
+            toolCalls: [{ id: `c${attemptBases.length}`, name: "echo", arguments: '{"text":"ok"}' }],
+          },
+          usage: { inputTokens: Math.round(base * 1.5), outputTokens: 10, totalTokens: Math.round(base * 1.5) + 10 },
+        };
+      },
+    };
+    const calibrationState: { model?: string; current: { ratio: number; samples: number } } = {
+      current: { ratio: 1, samples: 0 },
+    };
+    const messages: Message[] = [{ role: "user", content: "start" }];
+    const estimates: number[] = [];
+    for await (const event of runAgent({
+      provider, model: "test-model", tools: [echoTool], messages,
+      context: { root: process.cwd() }, mode: "ask", contextBudget: false,
+      maxTurns: 5, calibrationState,
+    })) {
+      if (event.type === "model-attempt") estimates.push(event.estimatedInputTokens);
+    }
+
+    // First attempt uses ratio 1; from the second attempt onward the ratio
+    // must stay at 1.5 rather than bouncing toward sqrt(1.5) ~ 1.2247.
+    expect(estimates.length).toBe(5);
+    for (let index = 1; index < estimates.length; index += 1) {
+      expect(estimates[index]! / attemptBases[index]!).toBeCloseTo(1.5, 2);
+    }
+
+    // A fresh runAgent (e.g. Continue) reuses the learned ratio on turn 1.
+    const secondEstimates: number[] = [];
+    let secondBase = 0;
+    const secondProvider: Provider = {
+      async *stream(request) {
+        secondBase = estimateContextTokens(request.messages, request.tools);
+        yield {
+          type: "done", finishReason: "stop",
+          message: { role: "assistant", content: "done", toolCalls: [] },
+          usage: { inputTokens: Math.round(secondBase * 1.5), outputTokens: 5 },
+        };
+      },
+    };
+    for await (const event of runAgent({
+      provider: secondProvider, model: "test-model", tools: [echoTool], messages: [{ role: "user", content: "continue" }],
+      context: { root: process.cwd() }, mode: "ask", contextBudget: false, calibrationState,
+    })) {
+      if (event.type === "model-attempt") secondEstimates.push(event.estimatedInputTokens);
+    }
+    expect(secondEstimates[0]! / secondBase).toBeCloseTo(1.5, 2);
+
+    // Changing model resets the shared calibration holder before the first attempt.
+    let otherFirstAttempt = 0;
+    let otherFirstBase = 0;
+    for await (const event of runAgent({
+      provider: {
+        async *stream(request) {
+          otherFirstBase = estimateContextTokens(request.messages, request.tools);
+          yield {
+            type: "done", finishReason: "stop",
+            message: { role: "assistant", content: "done", toolCalls: [] },
+            usage: { inputTokens: Math.round(otherFirstBase * 1.5), outputTokens: 5 },
+          };
+        },
+      },
+      model: "other-model", tools: [echoTool], messages: [{ role: "user", content: "hi" }],
+      context: { root: process.cwd() }, mode: "ask", contextBudget: false, calibrationState,
+    })) {
+      if (event.type === "model-attempt") otherFirstAttempt = event.estimatedInputTokens;
+    }
+    expect(otherFirstAttempt / otherFirstBase).toBeCloseTo(1, 1);
+    expect(calibrationState.model).toBe("other-model");
+    expect(calibrationState.current.ratio).toBeCloseTo(1.5, 5);
+  });
+
+  it("throws the original provider overflow error without blind retry when nothing shrinks", async () => {
+    let mainCalls = 0;
+    const provider: Provider = {
+      async *stream() {
+        mainCalls += 1;
+        throw new Error("provider maximum context length is 1000");
+      },
+    };
+    const userText = "word ".repeat(20_000);
+    const messages: Message[] = [{ role: "user", content: userText }];
+    let caught: unknown;
+    try {
+      for await (const _event of runAgent({
+        provider, model: "test-model", tools: [], messages,
+        context: { root: process.cwd() }, mode: "ask",
+        contextBudget: { window: 10_000, reserveOutputTokens: 0 },
+        summarizer: null,
+      })) {
+        // Drain.
+      }
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(mainCalls).toBe(1);
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toBe("provider maximum context length is 1000");
+    expect(messages).toEqual([{ role: "user", content: userText }]);
+  });
+
+  it("treats HTTP 413 as context overflow and compacts before retrying", async () => {
+    const messages: Message[] = [{ role: "system", content: "test" }, { role: "user", content: "goal" }];
+    for (let index = 0; index < 30; index += 1) {
+      messages.push({ role: "user", content: "u".repeat(1000) });
+      messages.push({ role: "assistant", content: "a".repeat(1000) });
+    }
+    let mainCalls = 0;
+    const provider: Provider = {
+      async *stream(request) {
+        if (request.messages[0]?.role === "system" && request.messages[0].content.includes("compress the transcript")) {
+          yield { type: "done", finishReason: "stop", message: { role: "assistant", content: "Summary notes", toolCalls: [] } };
+          return;
+        }
+        mainCalls += 1;
+        if (mainCalls === 1) throw Object.assign(new Error("Payload Too Large"), { status: 413 });
+        yield { type: "done", finishReason: "stop", message: { role: "assistant", content: "Recovered 413", toolCalls: [] } };
+      },
+    };
+    let answer = "";
+    for await (const event of runAgent({
+      provider, model: "test-model", tools: [], messages,
+      context: { root: process.cwd() }, mode: "ask", contextBudget: { window: 12_000, reserveOutputTokens: 0 },
+    })) {
+      if (event.type === "assistant-done") answer = event.content;
+    }
+    expect(mainCalls).toBe(2);
+    expect(answer).toBe("Recovered 413");
+  });
+
+  it("does not mistake token-per-minute rate limits for context overflow", async () => {
+    let calls = 0;
+    const provider: Provider = {
+      async *stream() {
+        calls += 1;
+        throw new Error("Too many tokens per minute: reduce rate");
+      },
+    };
+    const messages: Message[] = [{ role: "user", content: "u".repeat(20_000) }];
+    let caught: unknown;
+    try {
+      for await (const _event of runAgent({
+        provider, model: "test-model", tools: [], messages,
+        context: { root: process.cwd() }, mode: "ask", contextBudget: { window: 16_000, reserveOutputTokens: 0 },
+      })) {
+        // Drain.
+      }
+    } catch (error) {
+      caught = error;
+    }
+    expect((caught as Error).message).toContain("per minute");
+    // Only the failing main request ran; no summarizer call or forced compaction happened.
+    expect(calls).toBe(1);
+    expect(messages).toHaveLength(1);
+  });
 });
