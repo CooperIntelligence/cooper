@@ -23,3 +23,5 @@ Anthropic tags signed continuation data with the originating endpoint and model.
 The user can save and apply settings directly in Cooper or use `/reload` after editing the file elsewhere. The next turn can send the existing conversation history to a different endpoint. `/status` reports the applied configuration.
 
 The [single configuration source](../architecture/2026-11-11-single-provider-configuration-source.md) and [process-scoped mode/authorization rules](2026-11-11-per-process-auto-authorization.md) still apply.
+
+Partial replacement of the fixed field-table editor and the implicit reload-boundary presentation is proposed in [配置体验与统一设置目录（Settings Catalog、分层状态与预设引导）](../../proposed/feature/2026-12-31-config-experience-and-settings-catalog.md) (`proposed`, not yet shipped). Atomic replace with optimistic concurrency check, masked keys, staged draft validation before apply, no implicit file-watching, and startup-only `mode` defaults remain owned here.
