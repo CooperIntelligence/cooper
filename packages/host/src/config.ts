@@ -14,6 +14,7 @@ import {
   type ModeName,
 } from "@cooper/core";
 import { loadSettings, userConfigFile, type LoadedSettings, type Settings } from "./settings.js";
+import { AuxiliaryRuntime, validateAuxiliaryConfig, type PublicAuxiliaryConfig } from "./auxiliary.js";
 import type { LanguageSetting } from "./i18n/index.js";
 
 export type ApprovalMode = ModeName;
@@ -61,8 +62,12 @@ export type Config = Required<ConnectionSettings> & {
   shell: CommandShell;
   /** Raw permission rules from config.json; parsed by @cooper/core when loaded. */
   permissions: readonly unknown[];
-  /** Model used to answer Auto approvals; falls back to `model`. */
+  /** @deprecated Prefer `auxiliary.tasks.review`. Retained for compatibility with callers passing legacy settings. */
   reviewModel?: string;
+  /** Auxiliary task routing settings (non-secret metadata; apiKey lives in `auxiliaryRuntime`). */
+  auxiliary?: PublicAuxiliaryConfig;
+  /** Caches auxiliary `Provider` instances by connection tuple; holds no modelOptions. */
+  auxiliaryRuntime?: AuxiliaryRuntime;
   webSearch: WebSearchConfig;
   sources: Partial<Record<ConfigKey, ConfigSource>>;
   settingsWarnings: string[];
@@ -303,7 +308,17 @@ export function resolveConfig(
   }
   const settingsWarnings = [...baseSettingsWarnings, ...tierEffortWarnings];
   const fallback = makeSelection(null, model, window, fallbackOutput, undefined, settings?.imageInput);
-  return selectModelTier({
+  const publicAuxiliary: PublicAuxiliaryConfig | undefined = settings?.auxiliary
+    ? {
+        connections: Object.fromEntries(Object.entries(settings.auxiliary.connections ?? {}).map(([name, conn]) => [
+          name,
+          { protocol: conn.protocol, baseURL: conn.baseURL },
+        ])),
+        ...(settings.auxiliary.model !== undefined ? { model: settings.auxiliary.model } : {}),
+        ...(settings.auxiliary.tasks !== undefined ? { tasks: settings.auxiliary.tasks } : {}),
+      }
+    : undefined;
+  const baseConfig: Config = {
     protocol,
     model,
     baseURL,
@@ -322,6 +337,8 @@ export function resolveConfig(
     shell: resolveCommandShell(settings?.shell),
     permissions: settings?.permissions ?? [],
     reviewModel: settings?.reviewModel,
+    auxiliary: publicAuxiliary,
+    auxiliaryRuntime: new AuxiliaryRuntime(settings?.auxiliary),
     webSearch,
     sources: {
       protocol: "config",
@@ -344,5 +361,7 @@ export function resolveConfig(
       fallbackWindowSource: source(configuredWindow),
       fallbackOutputSource: source(settings?.maxOutputTokens),
     },
-  });
+  };
+  validateAuxiliaryConfig(baseConfig);
+  return selectModelTier(baseConfig);
 }

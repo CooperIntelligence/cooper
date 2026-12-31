@@ -14,7 +14,7 @@ Status: implemented
 
 显式 `--tier` 优先于保存的档位，其次是 `defaultTier` 和默认档（现为 `fast`，原 `cher` 默认值已退役）。没有配置任何档位时直接使用顶层模型。总窗口扣除有效输出预留，再应用现有安全阈值；输出上限显式大于默认预留时仍要为它保留空间。原先 256,000 tokens 的档位窗口硬下限已随两档重构移除，详见 [Two-Tier Model Selection](../architecture/2026-12-31-two-tier-model-selection.md)。 [档位配置与协议字段](../../../../docs/providers.md#实验性模型档位)
 
-TUI 与 Desktop 空闲时可用 `/fast`、`/pro` 切换（旧 `/sera`、`/cher`、`/thr` 已废弃，手动输入返回迁移提示而不改模型）；Desktop 提供输入框旁的档位下拉（只列已配置的 `fast`/`pro` 项，未配置档位时显示普通模型文本）。重载配置会按当前档位重新解析；若当前处于旧会话恢复出的历史快照档位，重载配置保留该快照直至用户显式切档。Desktop 的模型设置弹窗显示当前生效模型：在命名档位生效时修改 Model ID 会更新 `modelTiers.<tier>.model`（保留其他档位字段和顶层 `model`），在未启用档位时修改顶层 `model`。通过 `/clear` 开启新会话时，按当前配置重新选择默认档位。请求字段由对应适配器生成；主对话请求使用档位配置的 `reasoningEffort` 与 `maxOutputTokens`，而压缩摘要请求与 Auto reviewer 请求自两档批次起统一使用显式辅助请求参数（`purpose: "summary" | "review"`、默认低 effort 与明确的输出 token 上限，不再继承主档位高 effort 或退回 64K/无上限预算），跨厂商辅助模型配置见 [Auxiliary Task Model Routing](../../proposed/architecture/2026-12-31-auxiliary-task-model-routing.md)。兼容端点的服务能力由端点校验，错误显示档位、模型和请求参数。 [配置重载](2026-11-12-reload-user-config.md) · [单一供应商配置](../architecture/2026-11-11-single-provider-configuration-source.md) · [Provider routes 提案](../../proposed/architecture/2026-11-13-provider-routes-key-the-llm-adapter.md)
+TUI 与 Desktop 空闲时可用 `/fast`、`/pro` 切换（旧 `/sera`、`/cher`、`/thr` 已废弃，手动输入返回迁移提示而不改模型）；Desktop 提供输入框旁的档位下拉（只列已配置的 `fast`/`pro` 项，未配置档位时显示普通模型文本）。重载配置会按当前档位重新解析；若当前处于旧会话恢复出的历史快照档位，重载配置保留该快照直至用户显式切档。Desktop 的模型设置弹窗显示当前生效模型：在命名档位生效时修改 Model ID 会更新 `modelTiers.<tier>.model`（保留其他档位字段和顶层 `model`），在未启用档位时修改顶层 `model`。通过 `/clear` 开启新会话时，按当前配置重新选择默认档位。请求字段由对应适配器生成；主对话请求使用档位配置的 `reasoningEffort` 与 `maxOutputTokens`，而压缩摘要请求与 Auto reviewer 请求自两档批次起统一使用显式辅助请求参数（`purpose: "summary" | "review"`、默认低 effort 与明确的输出 token 上限，不再继承主档位高 effort 或退回 64K/无上限预算），跨厂商辅助模型配置见 [Auxiliary Task Model Routing](../architecture/2026-12-31-auxiliary-task-model-routing.md)。兼容端点的服务能力由端点校验，错误显示档位、模型和请求参数。 [配置重载](2026-11-12-reload-user-config.md) · [单一供应商配置](../architecture/2026-11-11-single-provider-configuration-source.md) · [Provider routes 提案](../../proposed/architecture/2026-11-13-provider-routes-key-the-llm-adapter.md)
 
 ### 有效历史与缩窗
 
@@ -46,4 +46,4 @@ TUI 与 Desktop 空闲时可用 `/fast`、`/pro` 切换（旧 `/sera`、`/cher`�
 
 ## Related
 
-三档命名、`cher` 默认档、256K 窗口下限、`/sera` `/cher` `/thr` 命令、`base` 下拉项与旧 `tier` 枚举直写已由 [Two-Tier Model Selection](../architecture/2026-12-31-two-tier-model-selection.md)（implemented）部分取代并交叉链接。跨厂商辅助任务模型路由见 [Cross-provider auxiliary task model routing](../../proposed/architecture/2026-12-31-auxiliary-task-model-routing.md)（proposed；其请求参数地基已落地，配置化连接与任务槽位待后续批次实现）。
+三档命名、`cher` 默认档、256K 窗口下限、`/sera` `/cher` `/thr` 命令、`base` 下拉项与旧 `tier` 枚举直写已由 [Two-Tier Model Selection](../architecture/2026-12-31-two-tier-model-selection.md)（implemented）部分取代并交叉链接。跨厂商辅助任务模型路由已由 [Cross-provider auxiliary task model routing](../architecture/2026-12-31-auxiliary-task-model-routing.md)（implemented）落地，主对话请求与辅助请求参数隔离、摘要槽位解析与摘要模型分账 `model` 字段以该 Note 为准。

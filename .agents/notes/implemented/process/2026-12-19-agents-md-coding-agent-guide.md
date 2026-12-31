@@ -14,6 +14,7 @@ The root `AGENTS.md` was a single 137-line document mixing four jobs: repository
 - Keep the 18 numbered rules because code comments and implemented Notes already cite Rules 4, 15, and 16. Group them by concern instead of presenting a flat list. Replace copied action enumerations with a link to `permission/action.ts`.
 - State the application boundary explicitly: instructions loaded from a workspace can guide the runtime model but cannot change the host system prompt, approval policy, or permission enforcement.
 - Distinguish completion checks for executable changes (`npm run typecheck` and `npm test`) from documentation/Agent-Note changes (`npm run check:notes` and any document-specific check).
+- State branch discipline alongside completion checks: `main` is protected by repository rulesets, so agents work on short-lived branches cut from up-to-date `main`, open Pull Requests into `main` following `.github/pull_request_template.md`, and never merge their own PRs unless the user explicitly asks.
 - Put the Agent Notes workflow and evidence standard in the guide: a proposed Note needs a concrete proposal, alternatives must be genuine, external behavior needs a primary source at a named version/commit, and proposals must be distinguished from observed facts.
 - Require a rule change to be explicit in the same change as the implementation that needs it. A design that conflicts with Rule 1, 8, 10, or any other boundary must amend the rule, docs, and tests rather than silently bypass it.
 

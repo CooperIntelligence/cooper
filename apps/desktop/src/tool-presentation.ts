@@ -40,7 +40,7 @@ export function toolIconKind(toolName?: string, summary = ""): ToolIconKind {
   return "tool";
 }
 
-export function presentToolRow(input: ToolRowInput): ToolRowModel {
+export function presentToolRow(input: ToolRowInput, locale: Language = "en"): ToolRowModel {
   const icon = toolIconKind(input.toolName, input.summary);
   const rawLines = input.summary.replace(/\r\n/g, "\n").split("\n");
   const firstLine = (rawLines[0] ?? "").replace(/\s+/g, " ").trim();
@@ -50,7 +50,7 @@ export function presentToolRow(input: ToolRowInput): ToolRowModel {
   if (isShell) {
     label = firstLine.replace(/\s+·\s+\[[^\]]*\]\s*$/, "").trim() || firstLine;
   }
-  if (!label) label = input.toolName || "Tool";
+  if (!label) label = input.toolName || t(locale, "tool.fallbackLabel");
 
   const extra = rawLines.slice(1).join("\n").trim();
   const result = (input.text ?? "").replace(/\s+$/, "");
@@ -59,12 +59,12 @@ export function presentToolRow(input: ToolRowInput): ToolRowModel {
   if (result && result !== extra && !extra.includes(result)) parts.push(result);
   const detail = parts.join("\n\n").trim();
 
-  if (input.running) return { icon, label, detail, statusText: "Running", tone: "running" };
-  if (input.status === "denied") return { icon, label, detail, statusText: "Denied", tone: "denied" };
-  if (input.status === "stopped") return { icon, label, detail, statusText: "Stopped", tone: "muted" };
-  if (input.status === "interrupted") return { icon, label, detail, statusText: "Result unknown", tone: "denied" };
-  if (input.status === "not-started") return { icon, label, detail, statusText: "Not run", tone: "muted" };
-  if (input.isError) return { icon, label, detail, statusText: "Failed", tone: "error" };
+  if (input.running) return { icon, label, detail, statusText: t(locale, "tool.running"), tone: "running" };
+  if (input.status === "denied") return { icon, label, detail, statusText: t(locale, "tool.denied"), tone: "denied" };
+  if (input.status === "stopped") return { icon, label, detail, statusText: t(locale, "tool.stopped"), tone: "muted" };
+  if (input.status === "interrupted") return { icon, label, detail, statusText: t(locale, "tool.resultUnknown"), tone: "denied" };
+  if (input.status === "not-started") return { icon, label, detail, statusText: t(locale, "tool.notRun"), tone: "muted" };
+  if (input.isError) return { icon, label, detail, statusText: t(locale, "tool.failed"), tone: "error" };
   return { icon, label, detail, statusText: "", tone: "ok" };
 }
 
@@ -77,10 +77,10 @@ export function formatDuration(ms: number): string {
     : `${minutes}m ${totalSeconds % 60}s`;
 }
 
-export function formatProcessSummary(toolCount: number, failedCount: number, durationMs?: number): string {
+export function formatProcessSummary(toolCount: number, failedCount: number, durationMs?: number, locale: Language = "en"): string {
   const parts: string[] = [];
-  if (toolCount > 0) parts.push(`${toolCount} tool${toolCount === 1 ? "" : "s"}`);
-  if (failedCount > 0) parts.push(`${failedCount} failed`);
+  if (toolCount > 0) parts.push(t(locale, toolCount === 1 ? "trace.toolCount.one" : "trace.toolCount.other", { count: toolCount }));
+  if (failedCount > 0) parts.push(t(locale, "trace.failedCount", { count: failedCount }));
   if (durationMs !== undefined && durationMs >= 1000) parts.push(formatDuration(durationMs));
   return parts.join(" · ");
 }

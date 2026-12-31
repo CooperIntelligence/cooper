@@ -52,6 +52,7 @@ function fixture(callsFor: (prompt: string) => ToolCall[] = () => [], delayMs = 
   const app = render(
     <App
       systemLocale="en-US"
+      autoTitle={false}
       config={config}
       root={root}
       mode="ask"

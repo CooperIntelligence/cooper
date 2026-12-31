@@ -46,6 +46,7 @@ it("keeps both approvals visible for two writes in one model response", async ()
   const app = render(
     <App
       systemLocale="en-US"
+      autoTitle={false}
       config={config} root={root} mode="ask" modeSource="default"
       instructions={{ text: "", sources: [] }} showReasoningFlag={false}
       provider={provider} tools={createBuiltinTools(config.shell)}

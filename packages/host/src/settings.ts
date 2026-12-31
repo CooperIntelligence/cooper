@@ -30,6 +30,57 @@ const modelTier = z.strictObject({
 
 export const providerProtocols = ["openai-chat", "anthropic-messages", "openai-responses"] as const;
 
+const auxiliaryConnectionNameSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/);
+
+const auxiliaryConnectionSchema = z.strictObject({
+  protocol: z.enum(providerProtocols),
+  baseURL: z.string().trim().min(1),
+  apiKey: z.string().trim().min(1),
+});
+
+/** Direct target `{ model, connection? }` or the `"primary"` keyword (`auxiliary.model`). */
+const auxiliarySharedModelSchema = z.union([
+  z.literal("primary"),
+  z.strictObject({
+    model: z.string().trim().min(1),
+    connection: auxiliaryConnectionNameSchema.optional(),
+  }),
+]);
+
+/** Task target: `"primary"`, `"auxiliary"`, or a concrete `{ model, connection? }`. */
+const auxiliaryTaskTargetSchema = z.union([
+  z.enum(["primary", "auxiliary"]),
+  z.strictObject({
+    model: z.string().trim().min(1),
+    connection: auxiliaryConnectionNameSchema.optional(),
+  }),
+]);
+
+const auxiliaryTaskSchema = z.strictObject({
+  model: auxiliaryTaskTargetSchema.optional(),
+  reasoningEffort: reasoningEffortSchema.optional(),
+});
+
+const auxiliarySchema = z.strictObject({
+  connections: z.record(auxiliaryConnectionNameSchema, auxiliaryConnectionSchema).optional(),
+  model: auxiliarySharedModelSchema.optional(),
+  tasks: z.strictObject({
+    title: auxiliaryTaskSchema.optional(),
+    summary: auxiliaryTaskSchema.optional(),
+    review: auxiliaryTaskSchema.optional(),
+  }).optional(),
+});
+
+export type AuxiliaryConnectionSettings = z.infer<typeof auxiliaryConnectionSchema>;
+export type AuxiliaryDirectTarget = { model: string; connection?: string };
+export type AuxiliarySharedModelSetting = "primary" | AuxiliaryDirectTarget;
+export type AuxiliaryTaskTargetSetting = "primary" | "auxiliary" | AuxiliaryDirectTarget;
+export type AuxiliaryTaskSettings = {
+  model?: AuxiliaryTaskTargetSetting;
+  reasoningEffort?: z.infer<typeof reasoningEffortSchema>;
+};
+export type AuxiliarySettings = z.infer<typeof auxiliarySchema>;
+
 const settingsSchema = z.object({
   protocol: z.enum(providerProtocols).optional(),
   model: z.string().trim().min(1).optional(),
@@ -58,12 +109,23 @@ const settingsSchema = z.object({
     fast: modelTier.optional(),
     pro: modelTier.optional(),
   }).optional(),
+  auxiliary: auxiliarySchema.optional(),
 });
 
 export type Settings = z.infer<typeof settingsSchema>;
 
-/** Shape used to report unknown keys (values are nested key names). */
-const KNOWN_SHAPE: Record<string, string[] | true> = {
+/** Recursive shape; `true` is a leaf, `{ dynamic: node }` allows arbitrary key names. */
+type ShapeNode = true | readonly string[] | { readonly [key: string]: ShapeNode } | { readonly dynamic: ShapeNode };
+
+function isDynamicShape(node: ShapeNode): node is { readonly dynamic: ShapeNode } {
+  return typeof node === "object" && node !== null && "dynamic" in node;
+}
+
+const taskTargetShape: ShapeNode = { model: true, connection: true };
+const taskShape: ShapeNode = { model: taskTargetShape, reasoningEffort: true };
+
+/** Shape used to report unknown keys (values are nested key names or dynamic-map descriptors). */
+const KNOWN_SHAPE: ShapeNode = {
   protocol: true,
   model: true,
   baseURL: true,
@@ -80,6 +142,15 @@ const KNOWN_SHAPE: Record<string, string[] | true> = {
   webSearch: ["provider", "apiKeyEnv"],
   defaultTier: true,
   modelTiers: true,
+  auxiliary: {
+    connections: { dynamic: { protocol: true, baseURL: true, apiKey: true } },
+    model: taskTargetShape,
+    tasks: {
+      title: taskShape,
+      summary: taskShape,
+      review: taskShape,
+    },
+  },
 };
 
 // Whole-key matches only: substrings would eat legitimate names like
@@ -112,19 +183,26 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 /** Collect unknown key paths so typos warn instead of silently doing nothing. */
 function collectUnknownKeys(
   raw: Record<string, unknown>,
-  shape: Record<string, string[] | true>,
+  shape: ShapeNode,
   prefix = "",
 ): string[] {
   const unknown: string[] = [];
+  const entries: Record<string, ShapeNode> = isDynamicShape(shape) ? {} : Array.isArray(shape)
+    ? Object.fromEntries(shape.map((name) => [name, true]))
+    : shape === true ? {} : shape;
+
   for (const key of Object.keys(raw)) {
-    const entry = shape[key];
     const full = prefix === "" ? key : `${prefix}.${key}`;
+    if (isDynamicShape(shape)) {
+      if (!isPlainObject(raw[key])) continue;
+      unknown.push(...collectUnknownKeys(raw[key], shape.dynamic, full));
+      continue;
+    }
+    const entry = entries[key];
     if (entry === undefined) {
       unknown.push(full);
     } else if (entry !== true && isPlainObject(raw[key])) {
-      const nested: Record<string, string[]> = {};
-      for (const name of entry) nested[name] = [];
-      unknown.push(...collectUnknownKeys(raw[key], nested, full));
+      unknown.push(...collectUnknownKeys(raw[key], entry, full));
     }
   }
   return unknown;
@@ -221,6 +299,52 @@ export function parseSettings(values: Record<string, unknown>, file: string): Lo
     delete raw.defaultTier;
   }
 
+  // Normalize legacy single-model overrides into auxiliary.tasks.* while keeping
+  // the legacy fields readable for compatibility. Explicit new keys win.
+  const explicitTaskModel = (task: "review" | "summary"): boolean =>
+    isPlainObject(values.auxiliary) && isPlainObject(values.auxiliary.tasks) &&
+    isPlainObject(values.auxiliary.tasks[task]) && values.auxiliary.tasks[task].model !== undefined;
+
+  const mergeTaskModel = (task: "review" | "summary", model: string): void => {
+    const aux = isPlainObject(raw.auxiliary) ? { ...raw.auxiliary } : {};
+    const tasks = isPlainObject(aux.tasks) ? { ...aux.tasks } : {};
+    const existing = isPlainObject(tasks[task]) ? { ...tasks[task] } : {};
+    tasks[task] = { ...existing, model: { model } };
+    aux.tasks = tasks;
+    raw.auxiliary = aux;
+  };
+
+  if (typeof raw.reviewModel === "string" && raw.reviewModel.trim() !== "") {
+    const legacy = raw.reviewModel.trim();
+    if (explicitTaskModel("review")) {
+      warnings.push(
+        `${file}: reviewModel is ignored because auxiliary.tasks.review.model is set. Remove reviewModel.`,
+      );
+    } else {
+      mergeTaskModel("review", legacy);
+      warnings.push(
+        `${file}: reviewModel is deprecated; migrated to auxiliary.tasks.review.model for this run. ` +
+          "Move it to auxiliary.tasks.review.model in config.json.",
+      );
+    }
+  }
+
+  if (isPlainObject(raw.context) && typeof raw.context.summaryModel === "string" &&
+      raw.context.summaryModel.trim() !== "") {
+    const legacy = raw.context.summaryModel.trim();
+    if (explicitTaskModel("summary")) {
+      warnings.push(
+        `${file}: context.summaryModel is ignored because auxiliary.tasks.summary.model is set. Remove context.summaryModel.`,
+      );
+    } else {
+      mergeTaskModel("summary", legacy);
+      warnings.push(
+        `${file}: context.summaryModel is deprecated; migrated to auxiliary.tasks.summary.model for this run. ` +
+          "Move it to auxiliary.tasks.summary.model in config.json.",
+      );
+    }
+  }
+
   for (const key of Object.keys(raw)) {
     if (key !== "apiKey" && SECRET_KEY.test(key)) {
       warnings.push(
@@ -243,7 +367,45 @@ export function parseSettings(values: Record<string, unknown>, file: string): Lo
 
   const parsed = settingsSchema.safeParse(raw);
   if (!parsed.success) throw new Error(formatIssues(file, parsed.error));
+  validateAuxiliaryReferences(parsed.data.auxiliary, file);
   return { settings: parsed.data, file, warnings };
+}
+
+function failAuxiliary(file: string, field: string, detail: string): never {
+  throw new Error(`Invalid settings in ${file}: ${field}: ${detail}`);
+}
+
+export function validateAuxiliaryReferences(
+  aux: { connections?: Record<string, { protocol: string; baseURL: string }>; model?: AuxiliarySettings["model"]; tasks?: AuxiliarySettings["tasks"] } | undefined,
+  file: string,
+): void {
+  if (!aux) return;
+  const connections = aux.connections ?? {};
+  for (const name of Object.keys(connections)) {
+    if (name === "primary" || name === "auxiliary") {
+      failAuxiliary(file, `auxiliary.connections.${name}`, "reserved connection name; omit connection to reference the primary connection.");
+    }
+    const baseURL = connections[name]!.baseURL;
+    if (!URL.canParse(baseURL) || !["http:", "https:"].includes(new URL(baseURL).protocol)) {
+      failAuxiliary(file, `auxiliary.connections.${name}.baseURL`, "must be an absolute HTTP or HTTPS URL.");
+    }
+  }
+
+  const checkTarget = (value: AuxiliaryTaskTargetSetting | AuxiliarySharedModelSetting | undefined, field: string) => {
+    if (typeof value !== "object" || value === null) return;
+    if (value.connection !== undefined && !Object.hasOwn(connections, value.connection)) {
+      failAuxiliary(file, `${field}.connection`, `unknown auxiliary connection "${value.connection}". Define it in auxiliary.connections.`);
+    }
+  };
+
+  checkTarget(aux.model, "auxiliary.model");
+  for (const task of ["title", "summary", "review"] as const) {
+    const target = aux.tasks?.[task]?.model;
+    checkTarget(target, `auxiliary.tasks.${task}.model`);
+    if (target === "auxiliary" && aux.model === undefined) {
+      failAuxiliary(file, `auxiliary.tasks.${task}.model`, '"auxiliary" is selected but auxiliary.model is not configured.');
+    }
+  }
 }
 
 /**

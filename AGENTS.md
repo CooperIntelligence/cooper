@@ -43,6 +43,10 @@ npm run check:notes                      # Agent Notes only
 - Documentation or Agent Notes only: run `npm run check:notes`; run any other check the changed document requires.
 - Review your own diff and report exactly which checks ran. Passing checks do not replace reading the rules below.
 
+### Branching and pull requests
+
+`main` is protected by repository rulesets. Never commit or push directly to `main`, and never merge a PR yourself unless the user explicitly asks. Start work on a short-lived branch cut from up-to-date `main` (`feat/...`, `fix/...`), push that branch, and open a Pull Request into `main` using `.github/pull_request_template.md` (conventional-commit title, mutually exclusive Agent Note item, honest check commands and results, `npm run check:notes` confirmation). Merge only after CI and review pass.
+
 ## Hard rules
 
 These are invariants, not style preferences. Rules keep their numbers because Notes and code comments reference them.

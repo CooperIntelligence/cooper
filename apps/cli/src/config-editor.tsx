@@ -2,30 +2,47 @@ import React, { useState } from "react";
 import { Box, Text, useInput } from "ink";
 import { PromptInput, type PasteTargetRef } from "./prompt-input.js";
 import { commandShellKinds } from "@cooper/core";
+import { t, type I18nKey, type Language } from "@cooper/host/i18n";
 
 type Values = Record<string, unknown>;
 type Field = {
   name: string;
   kind?: "number" | "boolean" | "shell";
-  hint?: string;
   required?: boolean;
 };
 
 const FIELDS: readonly Field[] = [
   { name: "model", required: true },
-  { name: "protocol", hint: "openai-chat, anthropic-messages, or openai-responses", required: true },
-  { name: "baseURL", hint: "HTTP or HTTPS URL", required: true },
-  { name: "apiKey", hint: "Replacement key", required: true },
+  { name: "protocol", required: true },
+  { name: "baseURL", required: true },
+  { name: "apiKey", required: true },
   { name: "maxOutputTokens", kind: "number" },
   { name: "showReasoning", kind: "boolean" },
-  { name: "mode", hint: "Startup default: plan or ask" },
-  { name: "shell", kind: "shell", hint: `${commandShellKinds.join("/")} [absolute executable path]` },
+  { name: "mode" },
+  { name: "shell", kind: "shell" },
   { name: "context.window", kind: "number" },
   { name: "context.reserveOutputTokens", kind: "number" },
   { name: "context.compact", kind: "boolean" },
   { name: "context.summaryModel" },
-  { name: "language", hint: "auto | zh | en" },
+  { name: "language" },
 ];
+
+const FIELD_HINT_KEYS: Record<string, I18nKey> = {
+  protocol: "config.hint.protocol",
+  baseURL: "config.hint.baseURL",
+  apiKey: "config.hint.apiKey",
+  mode: "config.hint.mode",
+};
+
+function fieldHint(field: Field, locale: Language): string | undefined {
+  const key = FIELD_HINT_KEYS[field.name];
+  if (key) return t(locale, key);
+  if (field.kind === "shell") {
+    return t(locale, "config.hint.shellExecutable", { shells: commandShellKinds.join("/") });
+  }
+  if (field.name === "language") return "auto | zh | en";
+  return undefined;
+}
 
 export function configFieldIndex(name: string): number {
   return name === "" ? 0 : FIELDS.findIndex((field) => field.name.toLowerCase() === name.toLowerCase());
@@ -38,17 +55,17 @@ function section(values: Values, name: string): Values {
     : {};
 }
 
-function fieldValue(values: Values, field: Field): string {
+function fieldValue(values: Values, field: Field, locale: Language = "en"): string {
   const [name, property] = field.name.split(".", 2) as [string, string?];
   const value = property === undefined ? values[name] : section(values, name)[property];
-  if (name === "apiKey") return typeof value === "string" && value !== "" ? "set" : "unset";
+  if (name === "apiKey") return typeof value === "string" && value !== "" ? t(locale, "status.value.set") : t(locale, "status.value.unset");
   if (field.kind === "shell") {
     const { kind, executable } = section(values, name);
-    return [kind, executable].filter((part) => typeof part === "string").join(" ") || "default";
+    return [kind, executable].filter((part) => typeof part === "string").join(" ") || t(locale, "status.source.default");
   }
   return typeof value === "string" || typeof value === "number" || typeof value === "boolean"
     ? String(value)
-    : "default";
+    : t(locale, "status.source.default");
 }
 
 function editField(values: Values, field: Field, input: string): Values {
@@ -75,12 +92,13 @@ function editField(values: Values, field: Field, input: string): Values {
   return next;
 }
 
-export function ConfigEditor({ initial, initialIndex, onSave, onCancel, pasteTargetRef }: {
+export function ConfigEditor({ initial, initialIndex, onSave, onCancel, pasteTargetRef, locale = "en" }: {
   initial: Values;
   initialIndex: number;
   onSave: (values: Values) => void;
   onCancel: () => void;
   pasteTargetRef: PasteTargetRef;
+  locale?: Language;
 }) {
   const [draft, setDraft] = useState(initial);
   const [index, setIndex] = useState(initialIndex);
@@ -120,7 +138,7 @@ export function ConfigEditor({ initial, initialIndex, onSave, onCancel, pasteTar
           <PromptInput
             value={input}
             onChange={setInput}
-            placeholder={field.hint ?? (field.kind === "boolean" ? "true or false" : fieldValue(draft, field))}
+            placeholder={fieldHint(field, locale) ?? (field.kind === "boolean" ? t(locale, "config.boolPlaceholder") : fieldValue(draft, field, locale))}
             mask={field.name === "apiKey" ? "*" : undefined}
             onSubmit={(value) => {
               setDraft((current) => editField(current, field, value));
@@ -131,12 +149,14 @@ export function ConfigEditor({ initial, initialIndex, onSave, onCancel, pasteTar
           />
         </Box>
       ) : (
-        <Text wrap="truncate-end"><Text color="cyan">Config · {field.name}</Text>{"  "}{fieldValue(draft, field)}</Text>
+        <Text wrap="truncate-end"><Text color="cyan">{t(locale, "config.editorTitle", { name: field.name })}</Text>{"  "}{fieldValue(draft, field, locale)}</Text>
       )}
       <Text dimColor wrap="truncate-end">
         {editing
-          ? `Enter stage · Esc back · blank ${field.required ? "keeps value" : "resets to default"}`
-          : "↑/↓ browse · Enter edit · Ctrl+S save and apply · Esc cancel"}
+          ? t(locale, "config.keysEditing", {
+            blankAction: t(locale, field.required ? "config.blankKeeps" : "config.blankResets"),
+          })
+          : t(locale, "config.keysBrowse")}
       </Text>
     </Box>
   );

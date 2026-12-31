@@ -47,7 +47,7 @@ Cooper 原先的实验性模型档位写死了 `sera` / `cher` / `thr`（Seraphi
   - `Config.modelSnapshot` 为 true 时，`createProvider()` 仍把 `modelSelection` 作为 `modelOptions` 传给适配器（即使 `tierFallback` 为 true），使快照中的 `maxOutputTokens` 和 `reasoningEffort` 真正作用到请求上。
   - 内存中 `ModelSelection.tier` 为旧名（如 `"cher"`）时，写回 JSONL 仍投影为 `tier: null`（不写 `tierId`），`model` 等快照字段保留，因此后续再次打开不会丢信息，旧二进制也能正常解析。
 
-相关关系：本 Note 的档位命名、默认档、窗口下限与命令部分取代 [Experimental Model Tiers](../feature/2026-11-14-experimental-model-tiers.md) 中的对应条款（预算估算、确认压缩、`model-switch` checkpoint 提交顺序与续传边界仍由该 Note 约束，两篇交叉链接）。辅助任务（review/summary/title）的配置化跨厂商路由仍在 [Cross-provider auxiliary task model routing](../../proposed/architecture/2026-12-31-auxiliary-task-model-routing.md) 提案跟踪；其逐请求参数地基已在本批次一并落地（见下文 Verification）。
+相关关系：本 Note 的档位命名、默认档、窗口下限与命令部分取代 [Experimental Model Tiers](../feature/2026-11-14-experimental-model-tiers.md) 中的对应条款（预算估算、确认压缩、`model-switch` checkpoint 提交顺序与续传边界仍由该 Note 约束，两篇交叉链接）。辅助任务（review/summary/title）的配置化跨厂商路由已在 [Cross-provider auxiliary task model routing](./2026-12-31-auxiliary-task-model-routing.md)（implemented）落地。
 
 ## Alternatives considered
 
@@ -76,4 +76,4 @@ Cooper 原先的实验性模型档位写死了 `sera` / `cher` / `thr`（Seraphi
 - [Core 辅助参数 wire 测试](../../../../packages/core/test/auxiliary-params.test.ts) 用真实本地 HTTP mock 验证三协议辅助请求忽略构造器 `modelOptions`，Anthropic 辅助请求不附带 `display: "summarized"`（且 `none`/`minimal` 映射为 `low`），Responses 辅助请求不带 `summary: "auto"`，reviewer 端到端发送 `reasoning_effort: "low"` 与 `max_completion_tokens: 4096`。
 - [Core 会话锁/恢复测试](../../../../packages/core/test/session-v2.test.ts) 验证带 `tierId` 的 `model-selection` 记录存在时 `skippedRecords === 0` 且中断工具恢复仍为 `not-started`（证明 `evidenceDowngraded` 未被置位），并用非法 `selection` 负面对照确认 `unconfirmed` 分支本身有效。
 - [Desktop 运行时测试](../../../../apps/desktop/test/runtime.test.ts) 与 [连接测试](../../../../apps/desktop/test/connection.test.ts) 覆盖两档下拉仅含已配置 `fast`/`pro`（无 `base` 项）、`/fast`/`/pro` 切换与参数 Usage 报错、`/sera`/`/cher`/`/thr` 迁移提示不改模型、档位 Model ID 编辑保留顶层 `model`、默认档变更后恢复旧会话原档，以及 128K 小窗口档位的超预算确认压缩/取消与恢复。
-- 批次 2 一并落地的辅助请求参数修复（属于 `auxiliary-task-model-routing` 的地基部分）：`ChatRequest.purpose` 扩展为 `"summary" | "review" | "title"` 并支持显式 `reasoningEffort`/`maxOutputTokens`；`createAutoReviewer` 默认发 `purpose: "review"`、`reasoningEffort: "low"`、`maxOutputTokens: 4096`（支持 options 覆盖）；`summarizeMessages` 始终发 `purpose: "summary"`、`low`、4096（`useBaseModelOptions` 标为 deprecated 忽略）。主对话 `purpose` 缺省时 wire 行为完全不变。
+- 批次 2 一并落地的辅助请求参数修复（属于 [Cross-provider auxiliary task model routing](./2026-12-31-auxiliary-task-model-routing.md) 的地基部分，命名连接与任务槽位已在后续批次按该 Note 实现）：`ChatRequest.purpose` 扩展为 `"summary" | "review" | "title"` 并支持显式 `reasoningEffort`/`maxOutputTokens`。批次 2 当时让 `createAutoReviewer` 默认发 `low`/4096、`summarizeMessages` 固定发 `low`/4096；自辅助任务路由批次起，两者的模型、effort 与输出预算改由 host 的 `auxiliary.tasks.review` / `auxiliary.tasks.summary` 槽位 resolver 统一解析后传入（`createAutoReviewer` 与 `summarizeMessages` 仍保留相同参数默认值供直接调用者使用）。

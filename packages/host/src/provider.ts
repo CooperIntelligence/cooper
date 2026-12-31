@@ -4,22 +4,30 @@ import {
   OpenAIResponsesProvider,
   type Provider,
 } from "@cooper/core";
-import type { Config } from "./config.js";
+import type { Config, ProtocolKind } from "./config.js";
+
+/** Run synchronous SDK construction without ambient OpenAI/Anthropic environment overrides. */
+function withIsolatedSdkEnvironment<T>(protocol: ProtocolKind, build: () => T): T {
+  const prefix = protocol === "anthropic-messages" ? "ANTHROPIC_" : "OPENAI_";
+  const sdkEnvironment = Object.entries(process.env).filter(
+    ([name]) => name.toUpperCase().startsWith(prefix),
+  );
+  try {
+    for (const [name] of sdkEnvironment) delete process.env[name];
+    return build();
+  } finally {
+    for (const [name, value] of sdkEnvironment) {
+      if (value !== undefined) process.env[name] = value;
+    }
+  }
+}
 
 /** Builds the adapter for the effective provider settings. */
 export function createProvider(
   config: Config,
   options: { allowLegacyThinking?: boolean } = {},
 ): Provider {
-  // The SDKs can read ambient options such as custom authorization headers
-  // even when an explicit endpoint and API key are supplied. Isolate their
-  // synchronous constructors without changing the environment of tools.
-  const prefix = config.protocol === "anthropic-messages" ? "ANTHROPIC_" : "OPENAI_";
-  const sdkEnvironment = Object.entries(process.env).filter(
-    ([name]) => name.toUpperCase().startsWith(prefix),
-  );
-  try {
-    for (const [name] of sdkEnvironment) delete process.env[name];
+  return withIsolatedSdkEnvironment(config.protocol, () => {
     const modelOptions = config.modelSelection?.tier &&
       (!config.tierFallback || config.modelSnapshot === true)
       ? config.modelSelection : undefined;
@@ -49,9 +57,35 @@ export function createProvider(
       modelOptions: modelOptions ?? (config.context.maxOutputTokens ? config.modelSelection : undefined),
       imageInput: config.modelSelection?.imageInput === true,
     });
-  } finally {
-    for (const [name, value] of sdkEnvironment) {
-      if (value !== undefined) process.env[name] = value;
+  });
+}
+
+/**
+ * Builds a provider for an auxiliary connection tuple. Never bakes in `modelOptions`,
+ * `requestReasoningSummary`, or `imageInput`: auxiliary requests carry their own
+ * explicit per-request parameters and are pure text.
+ */
+export function createAuxiliaryConnectionProvider(connection: {
+  protocol: ProtocolKind;
+  baseURL: string;
+  apiKey: string;
+}): Provider {
+  return withIsolatedSdkEnvironment(connection.protocol, () => {
+    if (connection.protocol === "anthropic-messages") {
+      return new AnthropicProvider({
+        apiKey: connection.apiKey,
+        baseURL: connection.baseURL,
+      });
     }
-  }
+    if (connection.protocol === "openai-responses") {
+      return new OpenAIResponsesProvider({
+        apiKey: connection.apiKey,
+        baseURL: connection.baseURL,
+      });
+    }
+    return new OpenAICompatibleProvider({
+      apiKey: connection.apiKey,
+      baseURL: connection.baseURL,
+    });
+  });
 }

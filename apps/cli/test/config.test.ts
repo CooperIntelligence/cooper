@@ -169,6 +169,9 @@ describe("loadConfig", () => {
       context: { window: 111_000, reserveOutputTokens: 2048, enabled: false, summaryModel: "small" },
     });
     expect(config.sources["context.window"]).toBe("config");
-    expect(config.settingsWarnings).toEqual([expect.stringContaining("unknownSetting")]);
+    expect(config.settingsWarnings).toEqual(expect.arrayContaining([
+      expect.stringContaining("unknownSetting"),
+      expect.stringContaining("context.summaryModel"),
+    ]));
   });
 });

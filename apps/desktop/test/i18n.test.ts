@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { AssistantMessage, ChatRequest, ProviderEvent } from "@cooper/core";
+import { SessionWriter, type AssistantMessage, type ChatRequest, type ProviderEvent } from "@cooper/core";
 import { en, t, zh } from "@cooper/host/i18n";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { approvalBadges } from "../src/approval-presentation.js";
@@ -65,6 +65,19 @@ it("binds only existing element ids and valid dictionary keys in index.html", ()
   }
 });
 
+it("binds starter chips and conversation landmarks to their localized labels", () => {
+  const html = readFileSync(path.resolve(import.meta.dirname, "../src/index.html"), "utf8");
+  const expected = [
+    { id: "starter-explain", prop: "textContent", key: "ui.starterExplain" },
+    { id: "starter-tests", prop: "textContent", key: "ui.starterTests" },
+    { id: "starter-review", prop: "textContent", key: "ui.starterReview" },
+    { id: "conversation", prop: "aria-label", key: "ui.conversationAria" },
+    { id: "messages", prop: "aria-label", key: "ui.messagesAria" },
+  ];
+  expect(UI_TEXT_BINDINGS).toEqual(expect.arrayContaining(expected));
+  for (const { id } of expected) expect(html).toContain(`id="${id}"`);
+});
+
 it("localizes pure approval badges and date groups without breaking English defaults", () => {
   const badgesInput = {
     previewKind: "command",
@@ -91,7 +104,7 @@ it("switches Desktop language via /language and dropdown method without touching
     home,
     undefined,
     undefined,
-    { systemLocale: () => "zh-CN" },
+    { systemLocale: () => "zh-CN", autoTitle: false },
   );
   try {
     const opened = await runtime.openWorkspace(root);
@@ -144,6 +157,62 @@ it("switches Desktop language via /language and dropdown method without touching
     expect(viaApi.locale).toBe("zh");
     expect(runtime.locale()).toBe("zh");
     expect(existsSync(path.join(home, "config.json"))).toBe(true);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+it("localizes Desktop command errors and context note labels without changing stub bodies", async () => {
+  const drafts = new DraftStore(path.join(directory, "drafts-zh"));
+  const runtime = new DesktopRuntime(
+    () => {},
+    drafts,
+    home,
+    undefined,
+    undefined,
+    { systemLocale: () => "zh-CN", autoTitle: false },
+  );
+  try {
+    await expect(runtime.send("hello")).rejects.toThrow("请先打开一个工作区。");
+    const opened = await runtime.openWorkspace(root);
+    await expect(runtime.send("   ")).rejects.toThrow("请先输入消息。");
+
+    const unknown = await runtime.submit(opened.draft.key, "/bogus");
+    expect(unknown).toEqual({ kind: "command-error", message: "未知命令 /bogus。输入 /help 查看命令列表。" });
+    const resumeUsage = await runtime.submit(opened.draft.key, "/resume");
+    expect(resumeUsage).toEqual({ kind: "command-error", message: "用法：/resume <id>。用 /sessions 查看对话。" });
+
+    drafts.write(opened.draft.key, { text: "/help", pending: true });
+    expect(await runtime.submit(opened.draft.key, "/help")).toEqual({
+      kind: "command-error", message: "请先确认上次未发送完成的草稿，再执行命令。",
+    });
+    await expect(runtime.send("again")).rejects.toThrow("请先确认草稿内容，再重新发送。");
+    drafts.write(opened.draft.key, { text: "", pending: false });
+
+    const summaryBody = "[Earlier conversation summary — the original messages were compacted to save context.]\n\nDetails";
+    const dropBody = "[10 earlier messages were dropped because the conversation exceeded the context window.]";
+    const writer = SessionWriter.create({ cwd: root, home, model: "test-model", version: 3 });
+    expect(writer.appendCheckpoint("truncate", [
+      { role: "user", content: summaryBody },
+      { role: "user", content: dropBody },
+    ])).toBeNull();
+    writer.close();
+
+    const reopened = (await runtime.newChat(writer.id))!;
+    const zhNotes = reopened.messages.filter((message) => message.role === "context-note");
+    expect(zhNotes.map((message) => message.summary)).toEqual([
+      zh["context.earlierSummary"],
+      zh["context.earlierDropped"],
+    ]);
+    expect(zhNotes.map((message) => message.text)).toEqual([summaryBody, dropBody]);
+
+    runtime.setLanguage("en");
+    const enNotes = runtime.getState()!.messages.filter((message) => message.role === "context-note");
+    expect(enNotes.map((message) => message.summary)).toEqual([
+      en["context.earlierSummary"],
+      en["context.earlierDropped"],
+    ]);
+    expect(enNotes.map((message) => message.text)).toEqual([summaryBody, dropBody]);
   } finally {
     await runtime.dispose();
   }

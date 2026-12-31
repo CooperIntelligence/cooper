@@ -125,7 +125,8 @@ export type DesktopEvent =
   | ApprovalEvent
   | { type: "approval-closed"; id: string; preparing?: boolean }
   | { type: "session-grants"; grants: string[] }
-  | { type: "permission-warnings"; warnings: string[] };
+  | { type: "permission-warnings"; warnings: string[] }
+| { type: "session-title"; sessionId: string; title: string };
 
 export type DesktopApi = {
   windowsTitlebar: boolean;

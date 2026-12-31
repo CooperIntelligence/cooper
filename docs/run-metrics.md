@@ -180,7 +180,7 @@ reviewer 的 token 计入 `run.finished.tokens`，reviewer 的耗时计入 `timi
 
 ### 压缩
 
-`context.compacted` 记录 `action`、`before`、`after`、`saved`。摘要调用成功且形成压缩动作时，`usage` 与 `tokens` 会附在该记录上，并计入 `run.finished.tokens`；摘要失败或被回滚时不会伪造 usage。`requestDetails` 仍只列普通模型轮次，因此 `requests` 可能小于实际发生的摘要调用数。
+`context.compacted` 记录 `action`、`before`、`after`、`saved`。摘要调用成功且形成压缩动作时，`model`（实际摘要模型 ID，可选）、`usage` 与 `tokens` 会附在该记录与 `compactionDetails` 项上，`usage` 计入 `run.finished.tokens`；摘要失败或被回滚时不会伪造 usage。`requestDetails` 仍只列普通模型轮次，因此 `requests` 可能小于实际发生的摘要调用数。交互式会话的首条标题生成在 run 之外异步执行，不计入任何 run 账本，其 `usage`/`cost` 记录在对应的 `<id>.title.json` sidecar 中（见 [上下文与会话](context-and-sessions.md#会话标题-sidecaridtitlejson)）。
 
 ### run.finished
 

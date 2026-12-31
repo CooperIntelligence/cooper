@@ -3,15 +3,17 @@ import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
-  JobService, SessionGrants, SessionWriter, createRunCommandTool, createAutoReviewer, createSkillTool, diffText, discoverSkills,
+  JobService, SessionGrants, SessionWriter, createRunCommandTool, createSkillTool, diffText, discoverSkills,
   hasSessionLocks, isDurableSessionVersion, isLegacyModelTier, isRuntimeNotice, jobScope, latestRuntimeNotice, listSessions, loadPermissionRules, loadProjectInstructions, loadSession, modelTierNames, newSessionId, permissionModeNotice,
   formatSessionRecoveryNotice, resumeSession, runAgent, sessionBackupFile, sessionWriterBusy, sessionsDir, workspaceKey,
+  firstUserPromptText, normalizeTitleLine, readSessionTitle, writeSessionTitle,
   type ApprovalOutcome, type ApprovalRequest, type LoadedSession, type Message, type ModelTier,
   type ModeName, type Provider, type RunPhase, type SkillCatalog, type StopCause, type Tool, type ToolCall,
 } from "@cooper/core";
 import {
-  buildSystemPrompt, compactForModel, configureWebSearchTool, createProvider, loadConfig, modelBudget, needsResumeBudgetCheck,
-  prepareTools, readSettingsDocument, selectModelTier, transitionMessage, type Config, type PreparedTools,
+  buildSystemPrompt, compactForModel, configureWebSearchTool, createAuxiliaryReviewer, createProvider, generateSessionTitle,
+  loadConfig, modelBudget, needsResumeBudgetCheck, prepareTools, readSettingsDocument, resolveAuxiliaryTarget, resolveSummaryTarget,
+  selectModelTier, transitionMessage, type Config, type PreparedTools,
   writeSettingsDocument, type SettingsDocument,
 } from "@cooper/host";
 import { isLanguageSetting, resolveLocale, systemLocaleFrom, t, type Language, type LanguageSetting } from "@cooper/host/i18n";
@@ -65,12 +67,12 @@ class CompactCancelledError extends Error {
 const SUMMARY_STUB = /^\[Earlier conversation summary/;
 const TRUNCATE_STUB = /^\[\d+ earlier messages were dropped/;
 
-function contextNoteFor(text: string): ContextNoteDisplay | undefined {
+function contextNoteFor(text: string, locale: Language): ContextNoteDisplay | undefined {
   if (SUMMARY_STUB.test(text)) {
-    return { role: "context-note", summary: "Earlier conversation summary (compacted context)", text };
+    return { role: "context-note", summary: t(locale, "context.earlierSummary"), text };
   }
   if (TRUNCATE_STUB.test(text)) {
-    return { role: "context-note", summary: "Earlier messages dropped (context limit)", text };
+    return { role: "context-note", summary: t(locale, "context.earlierDropped"), text };
   }
   return undefined;
 }
@@ -163,6 +165,8 @@ export class DesktopRuntime {
   private preparingTool = false;
   private activeTool?: ActiveTool;
   private languageSetting: LanguageSetting = "auto";
+  private readonly titleTasks = new Map<string, AbortController>();
+  private readonly scheduledTitleIds = new Set<string>();
 
   constructor(
     private readonly emit: (event: DesktopEvent) => void,
@@ -170,7 +174,7 @@ export class DesktopRuntime {
     private readonly home?: string,
     private readonly useV2 = hasSessionLocks(),
     private readonly confirmCompaction?: (request: CompactionConfirmRequest) => Promise<boolean>,
-    private readonly options?: { systemLocale?: () => string },
+    private readonly options?: { systemLocale?: () => string; autoTitle?: boolean },
   ) {}
 
   /** Effective UI language for interface chrome only; model-facing text stays English. */
@@ -432,7 +436,7 @@ export class DesktopRuntime {
       if (isLegacyModelTier(command.name)) {
         return { kind: "command-error", message: t(this.locale(), "tier.retiredCommand", { command: `/${command.name}` }) };
       }
-      return { kind: "command-error", message: `Unknown command /${command.name}. Type /help to list commands.` };
+      return { kind: "command-error", message: t(this.locale(), "tui.unknownCommand", { command: `/${command.name}` }) };
     }
     try {
       return await this.runCommand(key, input, command);
@@ -444,9 +448,9 @@ export class DesktopRuntime {
   private async runCommand(key: string, input: string, command: { name: DesktopCommandName; args: string }): Promise<DesktopCommandResult> {
     const { workspace, chat } = this.current();
     const draft = this.drafts.read(key);
-    if (draft.pending) throw new Error("Check the pending draft before running a command.");
-    if (command.name === "resume" && !command.args) throw new Error("Usage: /resume <id>. Use /sessions to show conversations.");
-    if (command.name !== "resume" && command.name !== "language" && command.args) throw new Error(`Usage: /${command.name}`);
+    if (draft.pending) throw new Error(t(this.locale(), "draft.checkBeforeCommand"));
+    if (command.name === "resume" && !command.args) throw new Error(t(this.locale(), "cmd.usageResumeDesktop"));
+    if (command.name !== "resume" && command.name !== "language" && command.name !== "rename" && command.args) throw new Error(`Usage: /${command.name}`);
 
     let state: DesktopState | null;
     let resetConversation = false;
@@ -483,6 +487,9 @@ export class DesktopRuntime {
           view = "language";
         }
         break;
+      case "rename":
+        state = this.renameCurrentSession(command.args);
+        break;
     }
 
     if (!state) return { kind: "command", state: this.snapshot(workspace, this.current().chat), resetConversation: false };
@@ -499,20 +506,20 @@ export class DesktopRuntime {
     this.requireIdle();
     const { workspace, chat } = this.current();
     const text = prompt.trim();
-    if (!text) throw new Error("Enter a message first.");
+    if (!text) throw new Error(t(this.locale(), "error.enterMessageFirst"));
     return this.start((signal) => this.submitAndRun(workspace, chat, prompt, text, signal));
   }
 
   async continueTurn(turnId: string): Promise<DesktopState> {
     this.requireIdle();
     const { workspace, chat } = this.current();
-    if (chat.saved === undefined || !isDurableSessionVersion(chat.saved.header.version)) throw new Error("This conversation does not support continuation.");
+    if (chat.saved === undefined || !isDurableSessionVersion(chat.saved.header.version)) throw new Error(t(this.locale(), "session.continuationUnsupported"));
     return this.start(async (signal) => {
       const writer = SessionWriter.from(chat.saved!, { writeV2: true });
       try {
         const session = loadSession(writer.file);
         const run = projectRun(session);
-        if (!run?.continuable || run.turnId !== turnId) throw new Error("This turn is no longer available to continue.");
+        if (!run?.continuable || run.turnId !== turnId) throw new Error(t(this.locale(), "session.turnNotContinuable"));
         const noticeText = formatSessionRecoveryNotice(session, session.integrity.cutTail ? sessionBackupFile(session.file) : undefined);
         persist(writer.recover(session));
         chat.recoveryNotice = noticeText;
@@ -547,7 +554,7 @@ export class DesktopRuntime {
   private async submitAndRun(workspace: Workspace, chat: Chat, draftText: string, text: string, signal: AbortSignal): Promise<DesktopState> {
     const key = this.draftKey(workspace, chat);
     const previous = this.drafts.read(key);
-    if (previous.pending) throw new Error("Check the pending draft before sending again.");
+    if (previous.pending) throw new Error(t(this.locale(), "draft.checkBeforeSend"));
     const storedVersion = chat.saved?.header.version ?? chat.writer?.header.version;
     const version: 1 | 2 | 3 = storedVersion === 1 || storedVersion === 2 || storedVersion === 3
       ? storedVersion : this.useV2 ? 3 : 1;
@@ -596,6 +603,7 @@ export class DesktopRuntime {
         ? { kind: "submission", requestId: submission.requestId, turnId } : undefined));
       chat.messages.push(user);
       chat.sessionId = writer.id;
+      this.scheduleAutoTitle(writer, chat);
       const warning = this.clearDraft(key);
       const editor = this.readDraft(workspace, chat);
       this.emit({ type: "accepted", message: { role: "user", text }, sessionId: writer.id,
@@ -679,11 +687,12 @@ export class DesktopRuntime {
       ? await this.confirmCompaction({ kind, model: target.model, estimated: budget.estimated, limit: budget.limit, message })
       : false;
     if (!confirmed) throw new CompactCancelledError();
-    if (!budget.context.enabled) throw new Error(`${message} Context compaction is disabled.`);
+    if (!budget.context.enabled) throw new Error(`${message} ${t(this.locale(), "tier.compactionDisabledSuffix")}`);
     const controller = new AbortController();
     this.budgetController = controller;
     try {
-      const effective = await compactForModel(target, provider, messages, budget, controller.signal);
+      const effective = await compactForModel(target, provider, messages, budget, controller.signal,
+        resolveSummaryTarget(target, { model: target.model, contextWindow: target.context.window, provider }));
       return { messages: effective, compacted: true };
     } finally {
       if (this.budgetController === controller) this.budgetController = undefined;
@@ -764,13 +773,14 @@ export class DesktopRuntime {
         rules: permissionRules.rules,
         grants: chat.grants,
         resolveAsk: chat.mode === "auto"
-          ? createAutoReviewer(chat.provider, chat.config.reviewModel ?? chat.config.model, {
+          ? createAuxiliaryReviewer(chat.config, {
             workspace: workspace.root,
             network: true,
             isolation: "none",
-          })
+          }, { model: chat.config.model, contextWindow: chat.config.context.window, provider: chat.provider })
           : undefined,
-        contextBudget: chat.config.context, signal,
+        contextBudget: chat.config.context,
+        summarizer: resolveSummaryTarget(chat.config, { model: chat.config.model, contextWindow: chat.config.context.window, provider: chat.provider }), signal,
         // Renderer appends reasoning deltas to an already-visible card with no segment reset.
         retryAfterReasoning: false,
         useProviderEstimate: Boolean(chat.config.modelSelection?.tier),
@@ -903,6 +913,8 @@ export class DesktopRuntime {
   }
 
   async dispose(): Promise<void> {
+    for (const controller of this.titleTasks.values()) controller.abort();
+    this.titleTasks.clear();
     this.budgetController?.abort();
     this.stop(undefined, "host-shutdown");
     await this.running?.catch(() => {});
@@ -916,13 +928,84 @@ export class DesktopRuntime {
     }
   }
 
+  private scheduleAutoTitle(writer: SessionWriter, chat: Chat): void {
+    if (this.options?.autoTitle === false || !existsSync(writer.file)) return;
+    const sessionId = writer.id;
+    const sessionFile = writer.file;
+    if (this.scheduledTitleIds.has(sessionId)) return;
+    const existing = readSessionTitle(sessionFile);
+    if (existing && (existing.source === "user" || existing.source === "model")) {
+      this.scheduledTitleIds.add(sessionId);
+      return;
+    }
+    this.scheduledTitleIds.add(sessionId);
+
+    let firstText: string | undefined;
+    try {
+      firstText = firstUserPromptText(loadSession(sessionFile).messages);
+    } catch {
+      return;
+    }
+    if (!firstText) return;
+
+    let target: ReturnType<typeof resolveAuxiliaryTarget>;
+    try {
+      target = resolveAuxiliaryTarget(chat.config, "title", {
+        model: chat.config.model, contextWindow: chat.config.context.window, provider: chat.provider,
+      });
+    } catch {
+      return;
+    }
+
+    const controller = new AbortController();
+    this.titleTasks.set(sessionId, controller);
+    void generateSessionTitle(target, sessionFile, firstText, { signal: controller.signal })
+      .then((outcome) => {
+        if (this.titleTasks.get(sessionId) === controller) this.titleTasks.delete(sessionId);
+        if (outcome.status === "written") {
+          this.emit({ type: "session-title", sessionId, title: outcome.title });
+        }
+      })
+      .catch(() => {
+        // Best-effort background title: never surface unhandled rejections or retry models.
+      });
+  }
+
+  private renameCurrentSession(titleArg: string): DesktopState {
+    const { workspace, chat } = this.current();
+    const locale = this.locale();
+    const sessionFile = chat.writer?.file ??
+      (chat.sessionId !== null ? join(sessionsDir(workspace.root, this.home), `${chat.sessionId}.jsonl`) : null);
+    if (!sessionFile || !existsSync(sessionFile)) {
+      throw new Error(t(locale, "title.noSession"));
+    }
+    const clean = normalizeTitleLine(titleArg);
+    if (!clean) throw new Error(t(locale, "title.usage"));
+    try {
+      writeSessionTitle(sessionFile, { title: clean, source: "user" });
+    } catch (error) {
+      throw new Error(t(locale, "title.failed", { error: error instanceof Error ? error.message : String(error) }));
+    }
+    const sessionId = chat.sessionId;
+    if (sessionId !== null) {
+      this.scheduledTitleIds.add(sessionId);
+      const inFlight = this.titleTasks.get(sessionId);
+      if (inFlight) {
+        inFlight.abort();
+        this.titleTasks.delete(sessionId);
+      }
+      this.emit({ type: "session-title", sessionId, title: clean });
+    }
+    return this.snapshot(workspace, chat);
+  }
+
   private current(): { workspace: Workspace; chat: Chat } {
-    if (!this.workspace || !this.chat) throw new Error("Open a workspace first.");
+    if (!this.workspace || !this.chat) throw new Error(t(this.locale(), "error.workspaceFirst"));
     return { workspace: this.workspace, chat: this.chat };
   }
 
   private requireIdle(): void {
-    if (this.running || this.opening) throw new Error("Wait for the current operation to finish.");
+    if (this.running || this.opening) throw new Error(t(this.locale(), "error.notIdle"));
   }
 
   private draftKey(workspace: Workspace, chat: Chat): string {
@@ -985,7 +1068,7 @@ export class DesktopRuntime {
           return rows;
         }
         if (message.role === "user" && !message.runtime) {
-          const note = contextNoteFor(message.content);
+          const note = contextNoteFor(message.content, this.locale());
           if (note) return [note];
         }
         return message.role === "user" && !isRuntimeNotice(message) && message.content
@@ -1014,7 +1097,7 @@ export class DesktopRuntime {
       run,
       sessions: listSessions(sessionsDir(workspace.root, this.home))
         .filter(({ preview }) => preview !== "(no messages)")
-        .map(({ id, preview, updatedAt }) => ({ id, title: preview, updatedAt })),
+        .map(({ id, title, updatedAt }) => ({ id, title, updatedAt })),
       messages: transcript,
       sessionGrants: [...chat.grants.list()],
       permissionWarnings: [...workspace.permissionWarnings],

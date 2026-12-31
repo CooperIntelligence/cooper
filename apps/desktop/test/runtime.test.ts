@@ -24,6 +24,19 @@ let events: DesktopEvent[];
 let testTool: Tool | undefined;
 const itWithLocks = it.skipIf(!hasSessionLocks());
 
+/** Keep scripted `replies` exclusively for main-run assertions; title tests construct DesktopRuntime directly. */
+class TestDesktopRuntime extends DesktopRuntime {
+  constructor(
+    emit: ConstructorParameters<typeof DesktopRuntime>[0],
+    drafts: ConstructorParameters<typeof DesktopRuntime>[1],
+    home?: string,
+    useV2?: boolean,
+    confirmCompaction?: ConstructorParameters<typeof DesktopRuntime>[4],
+  ) {
+    super(emit, drafts, home, useV2, confirmCompaction, { autoTitle: false, systemLocale: () => "en-US" });
+  }
+}
+
 vi.mock("@cooper/host", async (importOriginal) => {
   const host = await importOriginal<typeof import("@cooper/host")>();
   return {
@@ -88,7 +101,7 @@ beforeEach(async () => {
   reasoning = [];
   testTool = undefined;
   approval = new Promise((resolve) => {
-    runtime = new DesktopRuntime((event) => {
+    runtime =     new TestDesktopRuntime((event) => {
       events.push(event);
       if (event.type === "approval") resolve(event);
     }, new DraftStore(draftDirectory), home);
@@ -240,7 +253,7 @@ it.each(hasSessionLocks() ? ([1, 2, 3] as const) : ([1] as const))("restores the
   expect(state.messages).toEqual(transcript);
 
   await runtime.dispose();
-  runtime = new DesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
+  runtime =     new TestDesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
   const reopened = await runtime.openWorkspace(root);
   expect(reopened.sessions).toContainEqual({ id: state.sessionId, title: "Update the file", updatedAt: expect.any(String) });
   expect((await runtime.newChat(state.sessionId!))!.messages).toEqual(transcript);
@@ -306,7 +319,7 @@ it("shows the shell description with the command before approval", async () => {
 it("auto mode reviews a command instead of asking the user", async () => {
   await runtime.dispose();
   testTool = createRunCommandTool({ kind: "powershell", executable: process.execPath });
-  runtime = new DesktopRuntime((event) => events.push(event), new DraftStore(draftDirectory), home);
+  runtime =     new TestDesktopRuntime((event) => events.push(event), new DraftStore(draftDirectory), home);
   await expect(runtime.openWorkspace(root)).resolves.toMatchObject({ mode: "ask" });
   expect(runtime.setMode("auto").mode).toBe("auto");
 
@@ -343,7 +356,7 @@ it("persists mode notices and keeps the first request as an exact prefix of the 
   expect(secondSaved.messages.filter(isModeNotice)).toHaveLength(1);
   expect(secondSaved.messages.slice(0, -1)).toEqual(req2.slice(1));
 
-  const reopenedRuntime = new DesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
+  const reopenedRuntime =     new TestDesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
   try {
     await reopenedRuntime.openWorkspace(root);
     expect((await reopenedRuntime.newChat(first.sessionId!))!.messages.map(({ text }) => text)).toEqual([
@@ -371,7 +384,7 @@ it("flushes multiple mode switches in append order and preserves them across reo
   const lastModeIndex = req2.findLastIndex(isModeNotice);
   expect(req2[lastModeIndex + 1]).toMatchObject({ role: "user", content: "second turn" });
 
-  const reopenedRuntime = new DesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
+  const reopenedRuntime =     new TestDesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
   try {
     await reopenedRuntime.openWorkspace(root);
     await reopenedRuntime.newChat(first.sessionId!);
@@ -419,7 +432,7 @@ it("writes only the unsaved notices on retry after a partial notice write failur
 
 it("writes real v1 sessions and reuses their writer across turns when durable runs are disabled", async () => {
   await runtime.dispose();
-  runtime = new DesktopRuntime(() => {}, new DraftStore(draftDirectory), home, false);
+  runtime =     new TestDesktopRuntime(() => {}, new DraftStore(draftDirectory), home, false);
   await runtime.openWorkspace(root);
   replies = [done, done];
   const first = await runtime.send("v1 first");
@@ -456,7 +469,7 @@ it("persists model selections so a resumed session keeps its tier after the defa
 
   await writeFile(configPath, withDefaultTier("pro"));
   await runtime.dispose();
-  runtime = new DesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
+  runtime =     new TestDesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
   await runtime.openWorkspace(root);
   replies = [done, done];
   await runtime.send("new chat uses new default");
@@ -523,7 +536,11 @@ it("emits compaction events and renders summary and truncation stubs as context 
   const reopened = (await runtime.newChat(writer.id))!;
   const contextNotes = reopened.messages.filter((message) => message.role === "context-note");
   expect(contextNotes).toHaveLength(1);
-  expect(contextNotes[0]).toMatchObject({ role: "context-note", text: expect.stringMatching(/^\[Earlier conversation summary/) });
+  expect(contextNotes[0]).toMatchObject({
+    role: "context-note",
+    summary: "Earlier conversation summary (compacted context)",
+    text: expect.stringMatching(/^\[Earlier conversation summary/),
+  });
   expect(reopened.messages.some((message) => message.role === "user" && message.text.startsWith("[Earlier conversation summary"))).toBe(false);
 
   const projectionWriter = SessionWriter.create({ cwd: root, home, model: "test-model", version: 3 });
@@ -602,7 +619,7 @@ it("isolates drafts by session and workspace and flushes them on close", async (
   runtime.saveDraft(other.draft.key, "Other workspace draft");
   await runtime.dispose();
 
-  runtime = new DesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
+  runtime =     new TestDesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
   expect((await runtime.openWorkspace(root)).draft.text).toBe(text);
   expect((await runtime.newChat(first.sessionId!))!.draft.text).toBe("First conversation draft");
   expect((await runtime.openWorkspace(otherRoot)).draft.text).toBe("Other workspace draft");
@@ -649,14 +666,14 @@ it("persists completed display reasoning for transcript replay and restores it i
   expect(reopened.messages[1]).toEqual({ role: "reasoning", text: fullReasoning });
 
   await runtime.dispose();
-  runtime = new DesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
+  runtime =     new TestDesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
   await runtime.openWorkspace(root);
   expect(((await runtime.newChat(state.sessionId!))!).messages.some((message) => message.role === "reasoning")).toBe(true);
 });
 
 it("preserves an unconfirmed v1 submission after reopening and waits for explicit editing", async () => {
   await runtime.dispose();
-  runtime = new DesktopRuntime((event) => events.push(event), new DraftStore(draftDirectory), home, false);
+  runtime =     new TestDesktopRuntime((event) => events.push(event), new DraftStore(draftDirectory), home, false);
   await runtime.openWorkspace(root);
   const draft = (await runtime.newChat())!.draft;
   const appendMessage = SessionWriter.prototype.appendMessage;
@@ -673,7 +690,7 @@ it("preserves an unconfirmed v1 submission after reopening and waits for explici
   expect(events).toContainEqual({ type: "draft-pending", key: draft.key });
   await runtime.dispose();
 
-  runtime = new DesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
+  runtime =     new TestDesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
   const reopened = await runtime.openWorkspace(root);
   expect(reopened.draft).toEqual({ key: draft.key, text, pending: true });
   expect(reopened.sessions).toHaveLength(1);
@@ -715,7 +732,7 @@ itWithLocks("reattaches to a live approval and keeps a second runtime from recov
   const attached = runtime.getState()!;
   expect(attached).toMatchObject({ running: true, approval: pending, run: { status: "running" } });
   expect(attached.messages.map(({ role }) => role)).toEqual(["user"]);
-  const other = new DesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
+  const other =     new TestDesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
   try {
     await other.openWorkspace(root);
     const viewing = (await other.newChat(attached.sessionId!))!;
@@ -742,7 +759,7 @@ itWithLocks("reconciles an acknowledged-on-disk v2 submission after the original
   }
   expect(new DraftStore(draftDirectory).read(draft.key).pending).toBe(true);
   await runtime.dispose();
-  runtime = new DesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
+  runtime =     new TestDesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
   const reopened = await runtime.openWorkspace(root);
   expect(reopened.draft).toMatchObject({ text: "", pending: false });
   expect(reopened.sessionId).toBe(reopened.sessions[0]!.id);
@@ -834,7 +851,7 @@ itWithLocks("cancels pending model backoff when the user stops", async () => {
   await runtime.dispose();
   let waiting!: () => void;
   const retrying = new Promise<void>((resolve) => { waiting = resolve; });
-  runtime = new DesktopRuntime((event) => { if (event.type === "retry") waiting(); }, new DraftStore(draftDirectory), home);
+  runtime =     new TestDesktopRuntime((event) => { if (event.type === "retry") waiting(); }, new DraftStore(draftDirectory), home);
   await runtime.openWorkspace(root);
   replies = [Object.assign(new Error("overloaded"), { status: 503, headers: new Headers({ "retry-after": "5" }) }), done];
   const pending = runtime.send("Check the file");
@@ -880,7 +897,7 @@ it("keeps window mode on switches while a fresh window uses startup default inst
     .toContain('mode="plan"');
 
   await runtime.dispose();
-  runtime = new DesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
+  runtime =     new TestDesktopRuntime(() => {}, new DraftStore(draftDirectory), home);
   await runtime.openWorkspace(root);
   expect((await runtime.newChat(planRun.sessionId!))!.mode).toBe("ask");
 });
@@ -951,7 +968,7 @@ it("confirms and compacts an over-budget tier switch and leaves everything uncha
   await runtime.dispose();
   let confirmAnswer = false;
   const confirmations: CompactionConfirmRequest[] = [];
-  runtime = new DesktopRuntime((event) => events.push(event), new DraftStore(draftDirectory), home, undefined,
+  runtime =     new TestDesktopRuntime((event) => events.push(event), new DraftStore(draftDirectory), home, undefined,
     async (request) => { confirmations.push(request); return confirmAnswer; });
   await runtime.openWorkspace(root);
 
@@ -1004,7 +1021,7 @@ it("confirms and compacts over-budget resume and leaves current chat open on can
   }));
   await runtime.dispose();
   let confirmAnswer = false;
-  runtime = new DesktopRuntime((event) => events.push(event), new DraftStore(draftDirectory), home, undefined,
+  runtime =     new TestDesktopRuntime((event) => events.push(event), new DraftStore(draftDirectory), home, undefined,
     async () => confirmAnswer);
   const fresh = await runtime.openWorkspace(root);
   expect(fresh.sessionId).toBeNull();

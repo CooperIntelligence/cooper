@@ -36,7 +36,7 @@ limit     = floor(budget * 0.92)
 
 - 开头的连续 system 块永不压缩；最新一组即使超预算也保留。
 - [`groupMessages()`](../packages/core/src/context/groups.ts) 把 assistant 工具调用与其全部结果视为原子组，压缩只能发生在组边界，工具结果只 stub 不删除——协议要求每个调用都有结果。显式 Skill 通知与其附带的用户请求也成一组。
-- 摘要替换成一条带固定前缀的 user 消息，预算 1,200 token，分块大小取 `min(60_000, max(8_000, 可用预算 × 0.5))`。**摘要失败绝不阻塞请求**：异常被吞掉继续走截断，摘要「不回本」则还原前缀。摘要请求成功时，各分块与最终合并请求的 usage 会汇总到该 `summarize` 动作，供运行账本计入总 token；失败或回滚的摘要不伪造 usage。
+- 摘要替换成一条带固定前缀的 user 消息，预算 1,200 token，分块大小默认取 `min(60_000, max(8_000, 可用预算 × 0.5))`；当指定了独立 `summarizer`（辅助任务槽位）且其目标模型 `contextWindow` 小于当前主窗口时，分块上限改按目标模型窗口输入预算（`targetBudget × 0.8`，上下限保护）收窄，避免小窗口摘要模型溢出。**摘要失败绝不阻塞请求**：异常被吞掉继续走截断，摘要「不回本」则还原前缀；传入 `summarizer: null` 时直接跳过模型摘要走本地截断。摘要请求成功时，各分块与最终合并请求的 usage 会汇总到该 `summarize` 动作并携带实际摘要 `model`，供运行账本计入总 token 并在 `compactionDetails` 分账；失败或回滚的摘要不伪造 usage。
 - 删除的组会留下一条占位 user 消息，提示模型重新读文件或重跑命令。
 - 最新的权限模式通知必须存活：被摘要或删除带走时原样重挂，保证模式始终对模型可见。
 - 有动作时调用 [`invalidatePrefixContinuations()`](../packages/core/src/provider/continuation.ts)，把依赖被编辑前缀的续传数据标记为 `stale`，见 [模型协议与档位](providers.md)。
@@ -77,4 +77,19 @@ limit     = floor(budget * 0.92)
 - **写前恢复只发生在 `SessionWriter.recover()`**：宿主取得写入权（v2/v3 为 SQLite 独占写锁）准备追加新回合或 Continue 时才调用；纯查看不写任何字节。没有 `cutTail`、没有待写补齐且没有未闭合 run 时 `recover()` 严格无操作。否则顺序固定为：校验当前文件大小仍等于 `cutTail.fileBytes` → 排他创建 `${file}.bak` 一次性备份原始字节（已存在不覆盖）→ `ftruncate` 物理截到 `startByte` 并 `fsync` → 写 `action: "recovery"` 的 checkpoint 固定配齐后的消息与平行 `ui` → 为未闭合 run 追加 `run-end`（`interrupted`、`source: "recovered"`）并清空 writer 的 `activeRun`。再次加载时合成结果与终态都已在日志里，`recover()` 幂等无写入。
 - **三端共用同一动作规则，不强制只读核对回合**：CLI 的 `prepareCliSession(writer)` 要求写入权、调用 `recover()` 后返回干净视图和非阻塞 `notice`。TUI（`--resume`、`/resume`、每次提交前）和 headless（`--resume` 入口与 `runHeadless` 内部兜底）都走这一条路径；不再存在 `review`/`reviewed`/`blocked` 状态、`reviewOnly`/`reviewConfirmed`/`recoveryReadOnly` 运行，也不暂扣用户输入。合成结果里的警告文案加上当前权限模式的 `decide()`/审批作为副作用防线，headless 同样带合成结果正常续跑。界面恢复横幅/提示来自 Core 统一的 `formatSessionRecoveryNotice()`（Desktop 显示在独立的 `#recovery-banner`，TUI 显示为 info notice），不永久封禁会话；写锁被其他进程占用时桌面端只读打开并显示 `in-use`。旧日志中遗留的 `reviewOnly` 等字段只作兼容解析，不驱动行为。
 
-相关测试：[估算](../packages/core/test/estimator.test.ts)、[分组](../packages/core/test/groups.test.ts)、[压缩与预算](../packages/core/test/context.test.ts)、[会话与恢复](../packages/core/test/session.test.ts)、[完整性截断与恢复](../packages/core/test/session-integrity.test.ts)、[图片附件与工具图片](../packages/core/test/images.test.ts)、[恢复视图](../apps/cli/test/session-view.test.ts)、[启动模式](../apps/cli/test/args.test.ts)、[无头存档往返](../apps/cli/test/headless.test.ts)。
+### 会话标题 sidecar（`<id>.title.json`）
+
+交互式 TUI 与 Desktop 支持实验性的首条消息模型标题和用户改名（headless `-p` 不生成），决策与取舍见 [Experimental first-prompt session titles](../.agents/notes/implemented/feature/2026-12-31-experimental-session-title.md)。标题**从不写入会话 `.jsonl`**，而是存在同目录同 stem 的 `<id>.title.json`：
+
+```json
+{ "version": 1, "title": "修复登录页重定向", "source": "model", "updatedAt": "...", "model": "...", "usage": { ... }, "cost": { ... } }
+```
+
+- `source` 为 `"model"`、`"user"` 或 `"fallback"`；`model` 记录生成模型 ID；可选 `usage`/`cost` 记录该次标题模型调用的用量和费用（标题在 run 外异步执行，不进入任何 run 的 `requestDetails` 或 `run.finished.tokens`）。
+- **为什么不用 `.jsonl` 记录或升 header version**：未知 `type` 记录会被 `admit()` 跳过并置 `evidenceDowngraded`，导致中断恢复本可判 `not-started` 的工具组降级为 `unconfirmed`；多版本安装与 `rollback` 下旧二进制无法安全忽略新记录类型。sidecar 不是 `.jsonl`，`listSessions` 与 `loadSession()` 完全忽略它：`.jsonl` 字节、`skippedRecords`、`evidenceDowngraded` 和 `not-started` 恢复证据零变化，`loadSession()` 依旧纯只读，也不争抢 `SessionWriter` 的排他写锁。
+- 写入（core `writeSessionTitle`）：写前确认 `<id>.jsonl` 仍存在；非 `user` 写入遇到已有 `model`/`user` 标题不覆盖；写同目录随机 `.tmp`（`0600`、`fsync`）后再次复查 `.jsonl` 存在与当前 `source`（防止用户改名被迟到模型响应覆盖），再 `rename` 原子替换。读取（`readSessionTitle`）遇到不存在、半写或损坏 JSON 一律视为无标题并静默回退 `preview`，绝不抛错阻断会话列表。
+- `SessionSummary` 同时包含 `preview`（首条非 runtime 用户消息截断，原字段不变）和 `title`（有效标题：sidecar 有效标题优先，缺失时回退 `preview`）。TUI `/sessions`、CLI `--sessions` 与 Desktop `sessions` 列表及窗口标题栏都展示 `title`；过滤无用户消息会话仍看 `preview !== "(no messages)"`。Desktop 收到 `session-title` 事件时原地更新标题栏与对应侧栏项；TUI 在仍处于该会话时追加一条 info 通知。
+- 调度与兜底：首条非 runtime 非空用户消息落盘后立即后台调度（输入取首条用户消息前 4,000 字符），每条会话每个进程最多尝试一次（进程内 `scheduledTitleIds` 去重 + 已有 `model`/`user` sidecar 跳过）。模型、effort 与输出预算来自 `auxiliary.tasks.title` 槽位；请求超时 60 秒，失败/超时/空结果/不完整无正文一律保留 `preview` 不换模型重试，也不在后续用户消息上自动重试。退出进程/窗口时 abort 在途任务，未落盘则下次自然显示 `preview`。
+- `/rename <title>`（TUI 与 Desktop 共用 `@cooper/host/commands` 注册）：同样的单行规范化与 120 UTF-8 字节上限，写 `source: "user"` 永久钉住标题并中止该会话在途自动标题；空标题报用法错误，无已落盘 `.jsonl`（`--no-session` 或尚未发首条消息的新会话）报不可用且不创建孤儿 sidecar。手动删掉 `.jsonl` 留下的孤儿 `.title.json` 不会出现在 `listSessions` 中。
+
+相关测试：[估算](../packages/core/test/estimator.test.ts)、[分组](../packages/core/test/groups.test.ts)、[压缩与预算](../packages/core/test/context.test.ts)、[会话与恢复](../packages/core/test/session.test.ts)、[完整性截断与恢复](../packages/core/test/session-integrity.test.ts)、[会话标题 sidecar](../packages/core/test/session-title.test.ts)、[辅助模型路由与标题生成](../apps/cli/test/auxiliary-routing.test.ts)、[图片附件与工具图片](../packages/core/test/images.test.ts)、[恢复视图](../apps/cli/test/session-view.test.ts)、[启动模式](../apps/cli/test/args.test.ts)、[无头存档往返](../apps/cli/test/headless.test.ts)。

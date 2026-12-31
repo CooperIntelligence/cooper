@@ -145,6 +145,13 @@ export const BUILTIN_COMMANDS = [
     descriptionKey: "cmd.language",
   },
   {
+    name: "rename",
+    aliases: [],
+    usage: "/rename <title>",
+    description: "rename the current session (manual titles are never auto-overwritten)",
+    descriptionKey: "cmd.rename",
+  },
+  {
     name: "exit",
     aliases: [],
     usage: "/exit",

@@ -1,7 +1,7 @@
 import { modelTierNames, type ModelTier } from "@cooper/core/model-selection";
 import { BUILTIN_COMMANDS, type CommandSpec } from "@cooper/host/commands";
 
-const desktopCommandNames = ["help", "plan", "ask", "accept-edits", "auto", "clear", "sessions", "resume", "status", "config", "language"] as const;
+const desktopCommandNames = ["help", "plan", "ask", "accept-edits", "auto", "clear", "sessions", "resume", "status", "config", "language", "rename"] as const;
 export type DesktopCommandName = (typeof desktopCommandNames)[number] | ModelTier;
 type BuiltinCommand = (typeof BUILTIN_COMMANDS)[number];
 

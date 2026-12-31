@@ -58,6 +58,21 @@ describe("tool row presentation", () => {
     expect(formatProcessSummary(2, 0, 400)).toBe("2 tools");
   });
 
+  it("localizes tool status badges, fallback label, and process counts in zh while keeping summary labels raw", () => {
+    const base = { toolName: "read", summary: "Read package.json" };
+    expect(presentToolRow({ ...base, running: true }, "zh")).toMatchObject({ label: "Read package.json", statusText: "运行中", tone: "running" });
+    expect(presentToolRow({ ...base, status: "denied" }, "zh").statusText).toBe("已拒绝");
+    expect(presentToolRow({ ...base, status: "stopped" }, "zh").statusText).toBe("已停止");
+    expect(presentToolRow({ ...base, status: "interrupted" }, "zh").statusText).toBe("结果未知");
+    expect(presentToolRow({ ...base, status: "not-started" }, "zh").statusText).toBe("未执行");
+    expect(presentToolRow({ ...base, isError: true }, "zh").statusText).toBe("失败");
+    expect(presentToolRow({ summary: "" }, "zh").label).toBe("工具");
+    expect(presentToolRow({ summary: "", toolName: "custom_tool" }, "zh").label).toBe("custom_tool");
+    expect(formatProcessSummary(1, 0, undefined, "zh")).toBe("1 个工具");
+    expect(formatProcessSummary(4, 1, 18_420, "zh")).toBe("4 个工具 · 1 个失败 · 18s");
+    expect(formatProcessSummary(4, 1, 18_420)).toBe("4 tools · 1 failed · 18s");
+  });
+
   it("formats durations for seconds, minutes, and hours", () => {
     expect(formatDuration(999)).toBe("0s");
     expect(formatDuration(12_400)).toBe("12s");

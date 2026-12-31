@@ -143,7 +143,7 @@ function printSessions(root: string): void {
   for (const entry of sessions) {
     const when = new Date(entry.updatedAt).toLocaleString();
     console.log(
-      `${entry.id}  ${when}  ${entry.model}  ${entry.preview}`,
+      `${entry.id}  ${when}  ${entry.model}  ${entry.title}`,
     );
   }
   console.log("\nResume with: cooper --resume <id>");
