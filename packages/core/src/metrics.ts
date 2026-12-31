@@ -65,6 +65,8 @@ export type RunMetricsCompaction = {
   before: number;
   after: number;
   saved: number;
+  /** Summarizer model ID when a summarizer call ran. */
+  model?: string;
   /** Summarizer usage, when the compaction ran one. */
   usage?: TokenUsage;
   tokens?: RunMetricsTokens;
@@ -257,6 +259,7 @@ export type ContextCompactedRecord = RunMetricsBase & {
   before: number;
   after: number;
   saved: number;
+  model?: string;
   usage?: TokenUsage;
   tokens?: RunMetricsTokens;
   cost?: ProviderCost;
@@ -619,6 +622,7 @@ export class RunMetricsCollector {
           before,
           after,
           saved: Math.max(0, before - after),
+          ...(event.model === undefined ? {} : { model: event.model }),
           ...(event.usage === undefined ? {} : { usage: event.usage }),
           ...(summaryTokens === undefined ? {} : { tokens: summaryTokens }),
           ...(event.cost === undefined ? {} : { cost: event.cost }),

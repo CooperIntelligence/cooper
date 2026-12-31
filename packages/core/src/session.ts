@@ -5,6 +5,7 @@ import type { AgentEvent } from "./agent.js";
 import { cooperHome } from "./home.js";
 import { parseStoredModelSelection, toStoredModelSelection, type ModelSelection } from "./model-selection.js";
 import { acquireSessionLock } from "./session-lock.js";
+import { readSessionTitle } from "./session-title.js";
 import {
   lifecycleRecordSchema, messageMetaSchema, type LifecycleRecord, type MessageMeta,
   type RunEnd, type RunPhase, type SessionRun, type StopCause, type Submission,
@@ -114,6 +115,8 @@ export type SessionSummary = {
   updatedAt: string;
   /** First user message, flattened and truncated for a listing. */
   preview: string;
+  /** Effective display title: valid sidecar title first, falling back to `preview`. */
+  title: string;
 };
 
 export type SessionIntegrity = {
@@ -1221,7 +1224,7 @@ function readPrefix(file: string, maxBytes: number): string {
   }
 }
 
-function previewOf(text: string): string {
+export function previewOf(text: string): string {
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (line.length === 0) continue;
@@ -1271,6 +1274,7 @@ export function listSessions(dir: string): SessionSummary[] {
       const headerValue: unknown = JSON.parse(firstLine);
       if (!isRecord(headerValue)) continue;
       const header = parseHeader(headerValue, file);
+      const preview = previewOf(prefix);
       summaries.push({
         id: header.id,
         file,
@@ -1278,7 +1282,8 @@ export function listSessions(dir: string): SessionSummary[] {
         model: header.model,
         createdAt: header.createdAt,
         updatedAt: stat.mtime.toISOString(),
-        preview: previewOf(prefix),
+        preview,
+        title: readSessionTitle(file)?.title ?? preview,
       });
     } catch {
       // A file that is not a valid session should not break the listing.

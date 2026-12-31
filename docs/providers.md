@@ -28,7 +28,7 @@
 
 - Chat Completions 对不接受 `stream_options.include_usage` 的端点（400/422 且报错提到该字段）重试一次并记住不再发送；用量只是校准手段，不能让它打断 Agent。工具调用的 `finish_reason` 与实际调用是否出现必须一致。拼完所有分片后，空串或纯空白的 `arguments` 按 `{}` 处理。缺少 `arguments`、`id` 或 `name`，以及 `id` 重复时仍会抛错。
 - Responses 用 `baseURL` 作为 API 根路径（SDK 拼接 `/responses`）；主对话开启推理显示时请求 `summary: "auto"`，端点拒绝摘要参数时去掉该参数重试一次；辅助请求（`purpose` 有值）不请求 `summary: "auto"`、`max_output_tokens` 只用请求显式值、不套构造器 `modelOptions`；**必须等到 terminal `response.completed` 才把工具调用交给循环**，进行中的响应不算完成。
-- **主对话与辅助请求的参数来源**：`ChatRequest.purpose` 缺省表示主对话请求，适配器按 `modelOptions` 的模型匹配规则套用 `reasoningEffort`/`maxOutputTokens`；`purpose` 为 `"summary"`、`"review"` 或 `"title"` 时忽略构造器 `modelOptions`，只看请求自带的 `reasoningEffort` 与 `maxOutputTokens`。当前内置 reviewer 固定发送 `purpose: "review"`、默认 `reasoningEffort: "low"` 与 `maxOutputTokens: 4096`；压缩摘要固定发送 `purpose: "summary"`、默认 `"low"` 与 `4096`（均可用 API 参数覆盖），不再继承主档位的高 effort 或退回 64K 默认上限。
+- **主对话与辅助请求的参数来源**：`ChatRequest.purpose` 缺省表示主对话请求，适配器按 `modelOptions` 的模型匹配规则套用 `reasoningEffort`/`maxOutputTokens`；`purpose` 为 `"summary"`、`"review"` 或 `"title"` 时忽略构造器 `modelOptions` 与 `showReasoning` 的 `summary` 参数，只看请求自带的 `reasoningEffort` 与 `maxOutputTokens`。内置任务由 host 的 `auxiliary` 任务槽位解析器（`packages/host/src/auxiliary.ts`）统一提供具体参数：review 默认 `low` + `4096`（目标模型取 `auxiliary.tasks.review`，默认 `primary`）、summary 默认 `low` + `4096`（目标取 `auxiliary.tasks.summary`，默认 `primary`）、title 默认目标支持的最低合法 effort + `1024`（目标取 `auxiliary.tasks.title`，默认 `auxiliary`，未配共享辅助模型时回退 `primary`）。各任务显式 `reasoningEffort` 在配置加载与派发前都会经 `validateModelRequest` 复核；适配器线上行为本身不自动换参重试，由任务本地兜底接管（见下文「辅助任务模型路由」）。
 - Messages 把连续的工具结果合并成一条含多个 `tool_use` 的消息；`stop_reason` 不是 `tool_use` 却带工具调用、参数 JSON 不完整或 id 重复时抛错。被 `max_tokens` 或窗口截断的响应**不生成续传**——半截的 thinking 不能进下一次请求。
 - Chat Completions、Responses 与 Messages 三个适配器都显式设置了 `maxRetries: 0`，关闭 SDK 内建重试；模型请求级重试统一由上层 `runAgent()` 的 `providerRetryDelay` 策略决定（仅对临时性状态码/连接错误且非配额耗尽类错误生效，受剩余累计等待预算约束，且只在尚未输出回答正文等可安全重试条件下发起，最多 3 次尝试）。
 - 请求级重试只在尚未输出可见正文（`text`）前发生。CLI（TUI 与 headless）默认开启 `retryAfterReasoning`：仅收到推理（reasoning）增量后的断流或瞬时错误照常按退避重试（推理是临时的，不进入消息历史；重试在生成新的 assistant 消息前触发，不会把两次尝试拼进 `messages`）。Desktop 显式传 `retryAfterReasoning: false`（渲染器不支持推理卡片分段重置），一旦展示过推理即不重放。
@@ -59,6 +59,15 @@
 - 会话回放与 TUI 历史只呈现可见内容，续传载荷由适配器消费，从不渲染。
 
 相关测试：[续传锚点](../packages/core/test/continuation.test.ts)、[Messages](../packages/core/test/anthropic.test.ts)、[Chat Completions](../packages/core/test/openai-compatible.test.ts)、[Responses](../apps/cli/test/responses.test.ts)。
+
+## 辅助任务模型路由（Provider 与任务槽位）
+
+配置形状与使用说明见 [使用参考](../USAGE.md#辅助任务模型路由)，决策与边界见 [Cross-provider auxiliary task model routing](../.agents/notes/implemented/architecture/2026-12-31-auxiliary-task-model-routing.md)。Provider 与适配器侧的实现约束：
+
+- `AuxiliaryRuntime`（随每次 `resolveConfig` 创建，`selectModelTier` 浅拷贝共享引用）用两个 JS 私有字段保存连接 `apiKey`（`#connections`）与按完整连接元组缓存的 `Provider` 实例（`#providers`）。`Config.auxiliary` 只持有不含 `apiKey` 的元数据，序列化 `Config` 不会泄露辅助密钥。
+- 命名辅助连接经 `createAuxiliaryConnectionProvider()`（与 `createProvider` 共用 `withIsolatedSdkEnvironment` 隔离同步构造期的 `OPENAI_*`/`ANTHROPIC_*` 环境变量）构造，构造时不带 `modelOptions`、`requestReasoningSummary` 或 `imageInput`；同连接不同模型/任务共享该实例。解析到主连接的任务在宿主传入会话当前 `provider` 时直接复用它（`purpose` 已保证线上参数独立）。
+- `resolveAuxiliaryTarget` 每次操作开始时解析一次目标，返回已解析的具体 `provider`、`model`、`reasoningEffort`、`maxOutputTokens` 与 `contextWindow`，操作中途不因 `/reload` 漂移；适配器内部不做跨模型或跨 provider 故障转移。
+- 会话标题（`title` 槽位）在 `packages/host/src/session-title.ts` 后台执行，不进入 `runAgent`，也不修改会话 `.jsonl`。
 
 ## 模型档位
 

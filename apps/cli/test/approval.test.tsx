@@ -94,7 +94,7 @@ function fixture(callsFor: (prompt: string) => ToolCall[], renderOptions: Render
   let output = "";
   stdout.on("data", (chunk) => { output += String(chunk); });
   const app = render(
-    <App config={config} root={root} mode="ask" modeSource="default" systemLocale="en-US"
+    <App config={config} root={root} mode="ask" modeSource="default" systemLocale="en-US" autoTitle={false}
       instructions={{ text: "", sources: [] }} showReasoningFlag={false}
       provider={provider} tools={createBuiltinTools(config.shell)}
       mcp={{ sources: [], statuses: [], warnings: [] }} session={null} resumed={null}

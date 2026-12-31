@@ -9,7 +9,6 @@ import {
   SessionGrants,
   SessionWriter,
   createRunCommandTool,
-  createAutoReviewer,
   contextInputBudget,
   estimateContextTokens,
   formatSessionRecoveryNotice,
@@ -17,8 +16,9 @@ import {
   jobScope,
   listSessions,
   loadPermissionRules,
-  loadSession,
+  normalizeTitleLine,
   permissionModeNotice,
+  readSessionTitle,
   prepareContext,
   resolveContextConfig,
   resumeSession,
@@ -28,6 +28,7 @@ import {
   sessionMetricsFile,
   sessionsDir,
   toToolSpec,
+  writeSessionTitle,
   type ApprovalOutcome,
   type ApprovalRequest,
   type LoadedInstructions,
@@ -65,6 +66,10 @@ import { createMarkdownFormatter, type MarkdownLine } from "./markdown.js";
 import type { ModeResolution } from "./args.js";
 import { describeModel, loadConfig, modelRequestError, modelSelectionChanged, resolveConfig, selectModelTier, type ApprovalMode, type Config } from "@cooper/host";
 import { compactForModel, modelBudget, needsResumeBudgetCheck, transitionMessage } from "@cooper/host";
+import {
+  createAuxiliaryReviewer, firstUserPromptForTitle, generateSessionTitle, resolveAuxiliaryTarget, resolveSummaryTarget,
+} from "@cooper/host";
+import fs from "node:fs";
 import { ConfigEditor, configFieldIndex } from "./config-editor.js";
 import type { McpReport } from "@cooper/host";
 import { configureWebSearchTool, createProvider } from "@cooper/host";
@@ -144,7 +149,7 @@ function ModelConfirmationPanel({ confirmation, locale = "en" }: { confirmation:
       {visibleConfirmation.map((line, index) => (
         <Text key={index} wrap="truncate-end">{line || " "}</Text>
       ))}
-      {showExplanation ? <Text>Earlier context may be summarized or dropped.</Text> : null}
+      {showExplanation ? <Text>{t(locale, "tier.compactWarning")}</Text> : null}
       {menu.controls}
     </Box>
   );
@@ -171,11 +176,11 @@ function modePromptColor(mode: ApprovalMode): string {
   return "cyan";
 }
 
-function previewLines(text: string, maxLines = 6): string[] {
+function previewLines(text: string, maxLines = 6, locale: Language = "en"): string[] {
   const lines = text.split(/\r?\n/);
   const shown = lines.slice(0, maxLines).map((line) => truncate(line, 160));
   if (lines.length > maxLines) {
-    shown.push(`… ${lines.length - maxLines} more line(s)`);
+    shown.push(t(locale, "tui.previewMoreLines", { count: lines.length - maxLines }));
   }
   return shown;
 }
@@ -227,7 +232,7 @@ const COOPER_MARK = [
   " ▀▀█▄    ",
 ].join("\n");
 
-function StartupHeader({ item }: { item: Extract<UiItem, { kind: "header" }> }) {
+function StartupHeader({ item, locale = "en" }: { item: Extract<UiItem, { kind: "header" }>; locale?: Language }) {
   const { columns, rows } = useWindowSize();
   const showMark = columns >= 60 && rows >= 16;
 
@@ -246,7 +251,7 @@ function StartupHeader({ item }: { item: Extract<UiItem, { kind: "header" }> }) 
           <Text dimColor wrap="truncate-end">{`  ${item.model}`}</Text>
         </Box>
         <Text dimColor wrap="truncate-middle">{item.root}</Text>
-        {item.autoMode && <Text color="yellow">Auto mode is active.</Text>}
+        {item.autoMode && <Text color="yellow">{t(locale, "tui.autoModeActive")}</Text>}
         {item.resume && <Text dimColor>{item.resume}</Text>}
       </Box>
     </Box>
@@ -267,9 +272,9 @@ function BlinkDot() {
   return <Text>{on ? "●" : " "}</Text>;
 }
 
-function ItemRow({ item, live = false }: { item: UiItem; live?: boolean }) {
+function ItemRow({ item, live = false, locale = "en" }: { item: UiItem; live?: boolean; locale?: Language }) {
   if (item.kind === "header") {
-    return <StartupHeader item={item} />;
+    return <StartupHeader item={item} locale={locale} />;
   }
 
   if (item.kind === "user") {
@@ -348,7 +353,7 @@ function ItemRow({ item, live = false }: { item: UiItem; live?: boolean }) {
       </Box>
       {item.output ? (
         <Box marginLeft={2} flexDirection="column">
-          {previewLines(item.output).map((line, index) => (
+          {previewLines(item.output, 6, locale).map((line, index) => (
             <Text key={index} dimColor wrap="truncate-end">
               {line}
             </Text>
@@ -383,6 +388,7 @@ export function App({
   resumeNotice,
   rules: flagRules,
   systemLocale: systemLocaleProp,
+  autoTitle = true,
 }: {
   config: Config;
   root: string;
@@ -409,6 +415,8 @@ export function App({
   rules?: readonly Rule[];
   /** Explicit system locale override (tests); defaults to POSIX env + Intl detection. */
   systemLocale?: string;
+  /** Experimental background first-message session titles; interactive default true. */
+  autoTitle?: boolean;
 }) {
   const { exit } = useApp();
   const { columns } = useWindowSize();
@@ -438,6 +446,8 @@ export function App({
   // Mutable so /clear can swap in a fresh SessionWriter; `sessionsEnabled`
   // is fixed at mount (--no-session never starts saving on clear either).
   const [sessionWriter, setSessionWriter] = useState(session);
+  const sessionWriterRef = useRef(sessionWriter);
+  sessionWriterRef.current = sessionWriter;
   useEffect(() => () => sessionWriter?.close(), [sessionWriter]);
   // Normal exit terminates the process tree of every job this TUI owns.
   useEffect(() => () => {
@@ -474,6 +484,17 @@ export function App({
   const sessionFailureShown = useRef(false);
   // Bumped by /clear to remount <Static> after an ANSI screen wipe.
   const [staticKey, setStaticKey] = useState(0);
+  // Session titles (experimental): at most one in-flight background call per sessionId.
+  // Never touches history, provider prefixes, or SessionWriter locks.
+  const titleControllers = useRef(new Map<string, AbortController>());
+  const scheduledTitleIds = useRef(new Set<string>());
+  useEffect(() => {
+    const controllers = titleControllers.current;
+    return () => {
+      for (const controller of controllers.values()) controller.abort();
+      controllers.clear();
+    };
+  }, []);
 
   const approvalResolver = useRef<((decision: ApprovalOutcome) => void) | null>(
     null,
@@ -582,7 +603,7 @@ export function App({
         id: nextId.current++,
         kind: "notice",
         tone: "info",
-        text: "Wait for the current turn to finish (or press Esc) before switching modes.",
+        text: t(locale, "tui.busyModeSwitchNotice"),
       });
       return;
     }
@@ -591,7 +612,7 @@ export function App({
         id: nextId.current++,
         kind: "notice",
         tone: "info",
-        text: `Already in ${modeDescription(next)} mode.`,
+        text: t(locale, "tui.alreadyInMode", { mode: modeDescription(next, locale) }),
       });
       return;
     }
@@ -606,7 +627,7 @@ export function App({
       id: nextId.current++,
       kind: "notice",
       tone: "info",
-      text: `Mode: ${modeDescription(next)}`,
+      text: t(locale, "tui.currentMode", { mode: modeDescription(next, locale) }),
     });
   };
 
@@ -638,9 +659,13 @@ export function App({
     return { config, provider, tools: configureWebSearchTool(tools, config.webSearch) };
   };
 
-  const reportConfig = (config: Config, action: string) => {
-    notice(`Configuration ${action} · ${visiblePreviewText(describeModel(config))} (${config.protocol})`);
-    for (const warning of config.settingsWarnings) notice(`Warning: ${warning}`);
+  const reportConfig = (config: Config, actionKey: "config.reloaded" | "config.savedAndApplied") => {
+    notice(t(locale, "config.summaryLine", {
+      action: t(locale, actionKey),
+      model: visiblePreviewText(describeModel(config)),
+      protocol: config.protocol,
+    }));
+    for (const warning of config.settingsWarnings) notice(t(locale, "status.warningLine", { warning }));
   };
 
   const activateConfig = (next: ReturnType<typeof prepareConfig>) => {
@@ -665,7 +690,7 @@ export function App({
     const budget = modelBudget(next.config, messages, next.tools, next.provider);
     if (budget.estimated <= budget.limit) return messages;
     const text = transitionMessage(next.config, budget, localeRef.current);
-    if (!budget.context.enabled) throw new Error(`${text} Context compaction is disabled.`);
+    if (!budget.context.enabled) throw new Error(`${text} ${t(locale, "tier.compactionDisabledSuffix")}`);
     busyRef.current = true;
     setBusy(true);
     const controller = new AbortController();
@@ -684,7 +709,8 @@ export function App({
         setModelConfirmation(confirmation);
       });
       if (!confirmed) return null;
-      return await compactForModel(next.config, next.provider, messages, budget, controller.signal);
+      return await compactForModel(next.config, next.provider, messages, budget, controller.signal,
+        resolveSummaryTarget(next.config, { model: next.config.model, contextWindow: next.config.context.window, provider: next.provider }));
     } finally {
       abortRef.current = null;
       busyRef.current = false;
@@ -703,7 +729,7 @@ export function App({
     const error = original === effective
       ? writer.appendModelSelection(selection)
       : writer.appendCheckpoint("model-switch", effective, undefined, selection);
-    if (error) throw new Error(`Could not save model selection: ${error.message}`);
+    if (error) throw new Error(t(locale, "model.saveSelectionFailed", { error: error.message }));
   };
 
   const applyModelConfig = async (
@@ -732,7 +758,7 @@ export function App({
     history.current = effective;
     activateConfig(next);
     if (check) preserveFittingHistory.current = true;
-    if (effective !== original) notice("Context compacted for the selected model.");
+    if (effective !== original) notice(t(locale, "tier.contextCompacted"));
     return true;
   };
 
@@ -741,7 +767,7 @@ export function App({
       const next = prepareConfig(selectModelTier(active.current.config, tier));
       if (await applyModelConfig(next)) notice(`Model · ${visiblePreviewText(describeModel(next.config))}`);
     } catch (error) {
-      notice(`Could not switch model. ${error instanceof Error ? error.message : String(error)}`, "error");
+      notice(`${t(locale, "tier.switchFailed")} ${error instanceof Error ? error.message : String(error)}`, "error");
     }
   };
 
@@ -759,25 +785,25 @@ export function App({
       const config = selectModelTier(loadConfig({ showReasoning: showReasoningFlag }),
         active.current.config.modelSelection?.tier, active.current.config.modelSelection);
       const rules = await reloadRules(config);
-      if (await applyModelConfig(prepareConfig(config))) reportConfig(config, "reloaded");
-      for (const warning of rules.warnings) notice(`Permission rule: ${warning}`);
+      if (await applyModelConfig(prepareConfig(config))) reportConfig(config, "config.reloaded");
+      for (const warning of rules.warnings) notice(t(locale, "ui.permissionRuleLine", { warning }));
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      notice(`Could not reload configuration. Still using the previous settings. ${detail}`, "error");
+      notice(t(locale, "config.reloadFailed", { detail }), "error");
     }
   };
 
   const openConfig = (name: string) => {
     const field = configFieldIndex(name);
     if (field < 0) {
-      notice("Unknown setting. Run /config to browse editable settings.", "error");
+      notice(t(locale, "config.unknownSetting"), "error");
       return;
     }
     try {
       setConfigEdit({ document: readSettingsDocument(), field });
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      notice(`Could not open configuration. ${detail}`, "error");
+      notice(t(locale, "config.openFailed", { detail }), "error");
     }
   };
 
@@ -792,11 +818,11 @@ export function App({
       const next = prepareConfig(config);
       if (await applyModelConfig(next, () => writeSettingsDocument(document, values))) {
         setConfigEdit(null);
-        reportConfig(config, "saved and applied");
+        reportConfig(config, "config.savedAndApplied");
       }
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      notice(`Could not save configuration. ${detail}`, "error");
+      notice(t(locale, "config.saveFailed", { detail }), "error");
     }
   };
 
@@ -814,7 +840,7 @@ export function App({
         saveModelSelection(writer, next.config, [], []);
       } catch (error) {
         notice(
-          `Could not start a new session: ${error instanceof Error ? error.message : String(error)}`,
+          t(locale, "session.startFailed", { error: error instanceof Error ? error.message : String(error) }),
           "error",
         );
         return;
@@ -865,15 +891,12 @@ export function App({
    */
   const resumeConversation = async (idArg: string) => {
     if (!sessionsEnabled) {
-      notice(
-        "Session resume requires sessions (not compatible with --no-session).",
-        "error",
-      );
+      notice(t(locale, "session.resumeUnsupported"), "error");
       return;
     }
     const id = idArg.trim();
     if (id === "") {
-      notice("Usage: /resume <id>. List sessions with /sessions.", "error");
+      notice(t(locale, "session.resumeUsage"), "error");
       return;
     }
 
@@ -882,14 +905,14 @@ export function App({
       loaded = resumeSession({ cwd: root, id });
     } catch (error) {
       notice(
-        `Could not resume: ${error instanceof Error ? error.message : String(error)}`,
+        t(locale, "session.resumeFailed", { error: error instanceof Error ? error.message : String(error) }),
         "error",
       );
       return;
     }
 
     if (sessionWriter?.hasWriteAccess && sessionWriter.id === loaded.header.id) {
-      notice(`Already in session ${loaded.header.id}.`);
+      notice(t(locale, "session.alreadyIn", { id: loaded.header.id }));
       return;
     }
 
@@ -925,7 +948,7 @@ export function App({
     } catch (error) {
       writer?.close();
       notice(
-        `Could not open session: ${error instanceof Error ? error.message : String(error)}`,
+        t(locale, "session.openFailed", { error: error instanceof Error ? error.message : String(error) }),
         "error",
       );
       return;
@@ -958,7 +981,7 @@ export function App({
     setReasoningHint(null);
     setStaticKey((key) => key + 1);
     if (changed) notice(`Saved model settings changed. Using ${visiblePreviewText(describeModel(next.config))}.`);
-    if (compacted) notice("Context compacted for the selected model.");
+    if (compacted) notice(t(locale, "tier.contextCompacted"));
     if (repairNotice) notice(repairNotice);
   };
 
@@ -966,7 +989,7 @@ export function App({
     const { config, provider, tools } = active.current;
     const contextConfig = resolveContextConfig(config.context);
     if (!contextConfig.enabled) {
-      notice("Context compaction is off (context.compact is false).");
+      notice(t(locale, "tier.compactDisabledNotice"));
       return;
     }
 
@@ -977,9 +1000,10 @@ export function App({
     const usable = contextInputBudget(contextConfig);
     const summarizeLimit = usable * contextConfig.summarizeAt;
     if (estimate <= summarizeLimit) {
-      notice(
-        `Context is ${formatTokens(estimate)} tokens — under the summarize threshold (${formatTokens(summarizeLimit)}), nothing to compact.`,
-      );
+      notice(t(locale, "compact.tooSmall", {
+        estimate: formatTokens(estimate),
+        threshold: formatTokens(summarizeLimit),
+      }));
       return;
     }
 
@@ -997,13 +1021,14 @@ export function App({
         signal: controller.signal,
         force: true,
         useProviderEstimate: Boolean(config.modelSelection?.tier),
+        summarizer: resolveSummaryTarget(config, { model: config.model, contextWindow: config.context.window, provider }),
       });
       if (actions.length === 0) {
-        notice("Compaction made no changes.");
+        notice(t(locale, "compact.noChanges"));
       } else {
         for (const action of actions) {
           notice(
-            `⤓ context ${formatTokens(action.before)} → ${formatTokens(action.after)} tokens (${action.action})`,
+            `⤓ ${t(locale, "tui.compactNotice", { before: formatTokens(action.before), after: formatTokens(action.after), action: action.action })}`,
           );
           warnSession(
             sessionWriter?.recordEvent(
@@ -1021,7 +1046,7 @@ export function App({
     } catch (error) {
       if (!controller.signal.aborted) {
         notice(
-          `Compaction failed: ${error instanceof Error ? error.message : String(error)}`,
+          t(locale, "compact.failed", { error: error instanceof Error ? error.message : String(error) }),
           "error",
         );
       }
@@ -1071,6 +1096,88 @@ export function App({
     }
   };
 
+  const scheduleAutoTitle = (writer: SessionWriter | null, config: Config): void => {
+    if (!autoTitle || !writer || !sessionsEnabled || !fs.existsSync(writer.file)) return;
+    const sessionId = writer.id;
+    const sessionFile = writer.file;
+    if (scheduledTitleIds.current.has(sessionId)) return;
+    const existing = readSessionTitle(sessionFile);
+    if (existing && (existing.source === "user" || existing.source === "model")) {
+      scheduledTitleIds.current.add(sessionId);
+      return;
+    }
+    let firstText: string | undefined;
+    try {
+      firstText = firstUserPromptForTitle(sessionFile);
+    } catch {
+      return;
+    }
+    if (!firstText) return;
+
+    let target: ReturnType<typeof resolveAuxiliaryTarget> | undefined;
+    try {
+      target = resolveAuxiliaryTarget(config, "title", {
+        model: config.model, contextWindow: config.context.window, provider: active.current.provider,
+      });
+    } catch {
+      // Invalid slot config: keep preview and never retry on another model.
+      return;
+    }
+
+    // Mark only once valid input and target exist (before async work): at most one
+    // automatic model attempt per session in this process, without burning the
+    // attempt on a transient local read/resolve failure.
+    scheduledTitleIds.current.add(sessionId);
+    const controller = new AbortController();
+    titleControllers.current.set(sessionId, controller);
+    void generateSessionTitle(target, sessionFile, firstText, { signal: controller.signal })
+      .then((outcome) => {
+        if (titleControllers.current.get(sessionId) === controller) {
+          titleControllers.current.delete(sessionId);
+        }
+        if (outcome.status !== "written") return;
+        if (sessionWriterRef.current?.id !== sessionId) return;
+        pushCommitted({
+          id: nextId.current++,
+          kind: "notice",
+          tone: "info",
+          text: t(localeRef.current, "title.autoGenerated", { title: outcome.title }),
+        });
+      })
+      .catch(() => {
+        // Title is best-effort and never surfaces unhandled rejections.
+      });
+  };
+
+  const renameCurrentSession = (args: string) => {
+    const currentLocale = localeRef.current;
+    const writer = sessionWriter;
+    if (!sessionsEnabled || writer === null || !fs.existsSync(writer.file)) {
+      notice(t(currentLocale, "title.noSession"), "error");
+      return;
+    }
+    const clean = normalizeTitleLine(args);
+    if (!clean) {
+      notice(t(currentLocale, "title.usage"), "error");
+      return;
+    }
+    try {
+      writeSessionTitle(writer.file, { title: clean, source: "user" });
+    } catch (error) {
+      notice(t(currentLocale, "title.failed", {
+        error: error instanceof Error ? error.message : String(error),
+      }), "error");
+      return;
+    }
+    scheduledTitleIds.current.add(writer.id);
+    const inFlight = titleControllers.current.get(writer.id);
+    if (inFlight) {
+      inFlight.abort();
+      titleControllers.current.delete(writer.id);
+    }
+    notice(t(currentLocale, "title.renamed", { title: clean }));
+  };
+
   const handleCommand = async (command: ParsedCommand) => {
     if (command.kind === "unknown") {
       if (isLegacyModelTier(command.name)) {
@@ -1090,6 +1197,9 @@ export function App({
       case "language":
         changeLanguage(command.args);
         return;
+      case "rename":
+        renameCurrentSession(command.args);
+        return;
       case "clear":
         clearConversation();
         return;
@@ -1106,39 +1216,41 @@ export function App({
         return;
       case "sessions": {
         try {
-          notice(formatSessions(listSessions(sessionsDir(root))));
+          notice(formatSessions(listSessions(sessionsDir(root)), locale));
         } catch (error) {
           notice(
-            `Could not list sessions: ${error instanceof Error ? error.message : String(error)}`,
+            t(locale, "sessions.listFailed", { error: error instanceof Error ? error.message : String(error) }),
             "error",
           );
         }
         return;
       }
       case "mcp":
-        notice(formatMcp(mcp));
+        notice(formatMcp(mcp, locale));
         return;
       case "tools":
-        notice(formatTools(active.current.tools));
+        notice(formatTools(active.current.tools, locale));
         return;
       case "skills":
-        notice(formatSkills(skills));
+        notice(formatSkills(skills, locale));
         return;
       case "status": {
         const { config, tools, provider } = active.current;
         const sessionInfo = sessionWriter !== null
-          ? `Session ${sessionWriter.id} · resume with: cooper --resume ${sessionWriter.id}`
-          : "Session: not saved (--no-session)";
+          ? t(locale, "status.sessionLine", { id: sessionWriter.id })
+          : t(locale, "status.sessionNotSaved");
+        const instructionSources = describeInstructions(instructions.sources, root);
         notice([
-          `Workspace: ${root}`,
-          `Instructions: ${describeInstructions(instructions.sources, root)}`,
+          t(locale, "status.workspaceLine", { root }),
+          t(locale, "status.instructionsLine", {
+            sources: instructionSources === "none" ? t(locale, "status.none") : instructionSources,
+          }),
           sessionInfo,
-          `Standing rules: ${permissionRules.current.length}`,
-          `Approver: ${describeApprover(modeState)}`,
-          "Shell: host",
+          t(locale, "status.standingRulesLine", { count: permissionRules.current.length }),
+          t(locale, "status.approverLine", { approver: describeApprover(modeState, locale) }),
           ...(grants.current.list().length === 0
             ? []
-            : [`Session grants: ${grants.current.list().join(", ")}`]),
+            : [t(locale, "status.sessionGrantsLine", { grants: grants.current.list().join(", ") })]),
           formatStatus({
             config,
             mode: modeState,
@@ -1146,6 +1258,7 @@ export function App({
             contextTokens: config.modelSelection?.tier
               ? modelBudget(config, history.current, tools, provider).estimated
               : estimateContextTokens(history.current, tools.map(toToolSpec)),
+            locale,
           }),
         ].join("\n"));
         return;
@@ -1153,7 +1266,7 @@ export function App({
       case "metrics": {
         const inMemory = lastMetrics.current;
         if (inMemory !== null) {
-          notice(formatRunMetrics(inMemory));
+          notice(formatRunMetrics(inMemory, locale));
           return;
         }
         // No run in this process yet: fall back to the session's on-disk
@@ -1165,8 +1278,8 @@ export function App({
         const fromDisk = ledgerFile !== null ? readLastRunSummary(ledgerFile) : null;
         notice(
           fromDisk !== null
-            ? `${formatRunMetrics(fromDisk)}\nFrom disk: last run of this session`
-            : formatRunMetrics(null),
+            ? `${formatRunMetrics(fromDisk, locale)}\n${t(locale, "metrics.fromDisk")}`
+            : formatRunMetrics(null, locale),
         );
         return;
       }
@@ -1194,7 +1307,7 @@ export function App({
       const original = history.current;
       try {
         const loadedRules = await reloadRules(config);
-        for (const warning of loadedRules.warnings) notice(`Permission rule: ${warning}`);
+        for (const warning of loadedRules.warnings) notice(t(locale, "ui.permissionRuleLine", { warning }));
         const effective = resumed
           ? await prepareModelHistory(active.current, original, needsResumeBudgetCheck(config, resumed.modelSelection))
           : original;
@@ -1220,7 +1333,7 @@ export function App({
         if (modelSelectionChanged(resumed?.modelSelection, config)) {
           notice(`Saved model settings changed. Using ${visiblePreviewText(describeModel(config))}.`);
         }
-        if (effective !== original) notice("Context compacted for the selected model.");
+        if (effective !== original) notice(t(locale, "tier.contextCompacted"));
         if (resumeNotice) notice(resumeNotice);
       } catch (error) {
         exit(error instanceof Error ? error : new Error(String(error)));
@@ -1299,8 +1412,8 @@ export function App({
         return;
       }
       if (sessionWriter && !sessionWriter.hasWriteAccess && parsed.kind === "command" &&
-          !["resume", "clear", "exit", "help", "status", "sessions", "tools", "mcp", "skills", "language"].includes(parsed.name)) {
-        notice("This session is not writable. Use /resume or /clear to start a new conversation.", "info");
+          !["resume", "clear", "exit", "help", "status", "sessions", "tools", "mcp", "skills", "language", "rename"].includes(parsed.name)) {
+        notice(t(locale, "session.notWritableNotice"), "info");
         return;
       }
       await handleCommand(parsed);
@@ -1315,7 +1428,7 @@ export function App({
     if (durable) {
       try {
         if (!sessionWriter!.hasWriteAccess) {
-          throw new Error("This session is not writable. Use /resume or /clear to start a new conversation.");
+          throw new Error(t(locale, "session.notWritableNotice"));
         }
         const prepared = prepareCliSession(sessionWriter!);
         submitRepairNotice = prepared.notice;
@@ -1351,6 +1464,7 @@ export function App({
     }
     history.current.push(prompt.user);
     if (!durable) warnSession(sessionWriter?.appendMessage(prompt.user) ?? null);
+    if (!durable) scheduleAutoTitle(sessionWriter, config);
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -1522,6 +1636,7 @@ export function App({
       if (durable) {
         const runMessages = prompt.activation ? [prompt.activation, prompt.user] : [prompt.user];
         run = new CliSessionRun(sessionWriter!, runMessages, { runId });
+        scheduleAutoTitle(sessionWriter, config);
         controller.signal.addEventListener("abort", onStop, { once: true });
         push({ id: nextId.current++, kind: "user", text });
       }
@@ -1541,13 +1656,14 @@ export function App({
         rules: permissionRules.current,
         grants: grants.current,
         resolveAsk: modeRef.current === "auto"
-          ? createAutoReviewer(provider, config.reviewModel ?? config.model, {
+          ? createAuxiliaryReviewer(config, {
             workspace: root,
             network: true,
             isolation: "none",
-          })
+          }, { model: config.model, contextWindow: config.context.window, provider })
           : undefined,
         contextBudget: config.context,
+        summarizer: resolveSummaryTarget(config, { model: config.model, contextWindow: config.context.window, provider }),
         useProviderEstimate: Boolean(config.modelSelection?.tier),
         preserveFittingInitialHistory: preserve,
         signal: controller.signal,
@@ -1606,7 +1722,7 @@ export function App({
               push({
                 id: nextId.current++,
                 kind: "reasoning-line",
-                text: `reasoned ${formatTokens(reasoningTokens)} tokens`,
+                text: t(locale, "tui.reasonedTokens", { count: formatTokens(reasoningTokens) }),
               });
             }
 
@@ -1617,9 +1733,10 @@ export function App({
 
           case "tool-approval": {
             const denial = event.review?.decision === "deny" ? event.review.reason : undefined;
+            const deniedLabel = t(locale, "approval.deniedLabel");
             const label = event.outcome === "deny"
-              ? (denial ? `Denied · ${denial}` : "Denied")
-              : event.outcome === "allow-session" ? "Allowed for this session" : "Allowed once";
+              ? (denial ? `${deniedLabel} · ${denial}` : deniedLabel)
+              : event.outcome === "allow-session" ? t(locale, "approval.allowedSessionLabel") : t(locale, "approval.allowedOnceLabel");
             const lines = event.summary.split(/\r?\n/);
             const action = event.call.name === runCommandTool.name ? lines[1] ?? lines[0] : lines[0];
             notice(`${label} · ${truncate(visiblePreviewText(action ?? event.call.name), 120)}`);
@@ -1665,7 +1782,7 @@ export function App({
               id: nextId.current++,
               kind: "notice",
               tone: "info",
-              text: `⤓ context ${formatTokens(event.before)} → ${formatTokens(event.after)} tokens (${event.action})`,
+              text: `⤓ ${t(locale, "tui.compactNotice", { before: formatTokens(event.before), after: formatTokens(event.after), action: event.action })}`,
             });
             break;
 
@@ -1677,7 +1794,7 @@ export function App({
               id: nextId.current++,
               kind: "notice",
               tone: "error",
-              text: `Stopped after ${event.turns} turns.`,
+              text: t(locale, "tui.stoppedAfterTurns", { turns: event.turns }),
             });
             break;
         }
@@ -1709,7 +1826,7 @@ export function App({
           id: nextId.current++,
           kind: "notice",
           tone: "info",
-          text: "Interrupted.",
+          text: t(locale, "tui.interrupted"),
         });
       } else {
         outcome = "failed";
@@ -1719,7 +1836,7 @@ export function App({
           id: nextId.current++,
           kind: "notice",
           tone: "error",
-          text: `Error: ${visiblePreviewText(modelRequestError(config, error))}`,
+          text: t(locale, "tui.errorPrefix", { detail: visiblePreviewText(modelRequestError(config, error)) }),
         });
       }
     } finally {
@@ -1766,7 +1883,7 @@ export function App({
   return (
     <Box flexDirection="column">
       <Static key={staticKey} items={committed} style={{ width: "100%" }}>
-        {(item) => <ItemRow key={item.id} item={item} />}
+        {(item) => <ItemRow key={item.id} item={item} locale={locale} />}
       </Static>
 
       {liveReasoning !== null && !pendingApproval ? (
@@ -1777,7 +1894,7 @@ export function App({
         </Box>
       ) : null}
 
-      {live && !pendingApproval ? <ItemRow item={live} live /> : null}
+      {live && !pendingApproval ? <ItemRow item={live} live locale={locale} /> : null}
       <Box marginTop={pendingApproval ? 0 : 1}>
         {pendingApproval ? (
           <ApprovalPanel
@@ -1799,6 +1916,7 @@ export function App({
             onSave={saveConfig}
             onCancel={() => setConfigEdit(null)}
             pasteTargetRef={pasteTargetRef}
+            locale={locale}
           />
         ) : busy ? (
           <Text>

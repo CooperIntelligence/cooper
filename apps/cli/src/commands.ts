@@ -1,9 +1,10 @@
 import { modelTierNames, type ModelTier, type ProviderCost, type RunMetricsSummary, type SessionSummary } from "@cooper/core";
 import type { ModeResolution } from "./args.js";
 import type { ApprovalMode, Config, ConfigSource } from "@cooper/host";
-import { describeModel } from "@cooper/host";
+import { describeModel, describeAuxiliaryTarget, resolveAuxiliaryTarget } from "@cooper/host";
 import type { McpReport } from "@cooper/host";
-import { createTranslator, t, type Language } from "@cooper/host/i18n";
+import stringWidth from "string-width";
+import { createTranslator, t, type I18nKey, type Language } from "@cooper/host/i18n";
 import {
   BUILTIN_COMMANDS, commandDescription, filterCommands as filterRegisteredCommands, parseCommand as parseRegisteredCommand,
   type BuiltinCommandName, type CommandSpec as RegisteredCommandSpec, type ParsedCommand as RegisteredCommand,
@@ -68,36 +69,41 @@ export function commandHelp(mode: ApprovalMode, locale: Language = "en"): string
 
 export function formatSessions(
   sessions: readonly SessionSummary[],
+  locale: Language = "en",
 ): string {
-  if (sessions.length === 0) return "No saved sessions for this workspace.";
-  const lines = [`${sessions.length} session(s), newest first:`];
+  if (sessions.length === 0) return t(locale, "sessions.empty");
+  const lines = [t(locale, "sessions.header", { count: sessions.length })];
   for (const entry of sessions) {
-    const when = new Date(entry.updatedAt).toLocaleString();
-    lines.push(`  ${entry.id}  ${when}  ${entry.model}  ${entry.preview}`);
+    const when = new Date(entry.updatedAt).toLocaleString(locale === "zh" ? "zh-CN" : "en-US");
+    lines.push(`  ${entry.id}  ${when}  ${entry.model}  ${entry.title}`);
   }
-  lines.push("Resume with: cooper --resume <id>");
+  lines.push(t(locale, "sessions.resumeHint"));
   return lines.join("\n");
 }
 
-export function formatMcp(mcp: McpReport): string {
+export function formatMcp(mcp: McpReport, locale: Language = "en"): string {
   const lines: string[] = [];
   if (mcp.sources.length > 0) {
-    lines.push(`Sources: ${mcp.sources.join(", ")}`);
+    lines.push(t(locale, "mcp.sources", { sources: mcp.sources.join(", ") }));
   }
   if (mcp.statuses.length === 0) {
-    lines.push(mcp.warnings.length > 0 ? "No servers loaded." : "No MCP servers configured.");
+    lines.push(t(locale, mcp.warnings.length > 0 ? "mcp.noServersLoaded" : "mcp.noServersConfigured"));
   }
   for (const status of mcp.statuses) {
     lines.push(
       status.ok
-        ? `  ${status.name}  ok · ${status.toolCount} tool(s)`
-        : `  ${status.name}  failed · ${status.error ?? "unknown error"}`,
+        ? t(locale, "mcp.okRow", { name: status.name, count: status.toolCount })
+        : t(locale, "mcp.failedRow", { name: status.name, error: status.error ?? t(locale, "mcp.unknownError") }),
     );
   }
   for (const warning of mcp.warnings) {
-    lines.push(`  warning: ${warning}`);
+    lines.push(t(locale, "mcp.warningRow", { warning }));
   }
   return lines.join("\n");
+}
+
+function padDisplay(value: string, width: number): string {
+  return value + " ".repeat(Math.max(0, width - stringWidth(value)));
 }
 
 export function formatStatus(options: {
@@ -105,29 +111,33 @@ export function formatStatus(options: {
   mode: ApprovalMode;
   modeSource: ModeResolution["source"] | "command";
   contextTokens: number;
+  locale?: Language;
 }): string {
-  const { config, mode, modeSource, contextTokens } = options;
+  const { config, mode, modeSource, contextTokens, locale = "en" } = options;
   const window = config.context.window;
   const contextPercent = ((contextTokens / window) * 100).toFixed(1);
 
   const configSourceLabel = (source: ConfigSource | undefined): string => {
     switch (source) {
       case "flag":
-        return "flag";
+        return t(locale, "status.source.flag");
       case "config":
-        return "config file";
+        return t(locale, "status.source.config");
       default:
-        return "default";
+        return t(locale, "status.source.default");
     }
   };
-  const modeSourceLabel: Record<string, string> = {
-    flag: "flag",
-    session: "session",
-    config: "config file",
-    default: "default",
-    command: "command",
+  const modeSourceKeys: Record<string, I18nKey> = {
+    flag: "status.source.flag",
+    session: "status.source.session",
+    config: "status.source.config",
+    default: "status.source.default",
+    command: "status.source.command",
   };
+  const modeSourceKey = modeSourceKeys[modeSource];
+  const modeSourceText = modeSourceKey ? t(locale, modeSourceKey) : modeSource;
 
+  const onOff = (value: boolean | undefined): string => t(locale, value ? "status.value.on" : "status.value.off");
   const entries: [name: string, value: string, source: string][] = [
     ["protocol", config.protocol, configSourceLabel(config.sources.protocol)],
     ["model", config.model, configSourceLabel(config.sources.model)],
@@ -137,24 +147,24 @@ export function formatStatus(options: {
       config.baseURL,
       configSourceLabel(config.sources.baseURL),
     ],
-    ["apiKey", "set", configSourceLabel(config.sources.apiKey)],
+    ["apiKey", t(locale, "status.value.set"), configSourceLabel(config.sources.apiKey)],
     [
       "maxOutputTokens",
       config.modelSelection?.tier && config.modelSelection.maxOutputTokens === undefined ||
       config.protocol === "openai-responses" && config.sources.maxOutputTokens !== "config"
-        ? "provider default"
+        ? t(locale, "status.value.providerDefault")
         : String(config.maxOutputTokens),
       configSourceLabel(config.sources.maxOutputTokens),
     ],
     [
       "showReasoning",
-      config.showReasoning ? "on" : "off",
+      onOff(config.showReasoning),
       configSourceLabel(config.sources.showReasoning),
     ],
     ["language", config.language, configSourceLabel(config.sources.language)],
     [
       "context.window",
-      `${config.context.window}${config.contextWindowAssumed ? " (assumed)" : ""}`,
+      `${config.context.window}${config.contextWindowAssumed ? t(locale, "status.value.assumedSuffix") : ""}`,
       configSourceLabel(config.sources["context.window"]),
     ],
     [
@@ -164,50 +174,55 @@ export function formatStatus(options: {
     ],
     [
       "context.compact",
-      config.context.enabled ? "on" : "off",
+      onOff(config.context.enabled),
       configSourceLabel(config.sources["context.compact"]),
     ],
-    [
-      "context.summaryModel",
-      config.context.summaryModel ?? "(same as model)",
-      configSourceLabel(config.sources["context.summaryModel"]),
-    ],
+    ...(["title", "summary", "review"] as const).map((task): [string, string, string] => {
+      try {
+        const target = resolveAuxiliaryTarget(config, task);
+        const source = target.source === "config" ? t(locale, "status.source.config") : t(locale, "status.source.default");
+        return [`auxiliary.${task}`, describeAuxiliaryTarget(target), source];
+      } catch {
+        return [`auxiliary.${task}`, t(locale, "status.value.targetUnavailable"), t(locale, "status.source.config")];
+      }
+    }),
   ];
   if (config.modelSelection?.tier) {
+    const activeLabel = t(locale, "status.source.active");
     entries.splice(2, 0,
-      ["tier", describeModel(config), "active"],
-      ["reasoningEffort", config.modelSelection.reasoningEffort ?? "provider default", "active"],
-      ["context.inputLimit", String(config.modelSelection.inputLimit), "active"]);
+      ["tier", describeModel(config), activeLabel],
+      ["reasoningEffort", config.modelSelection.reasoningEffort ?? t(locale, "status.value.providerDefault"), activeLabel],
+      ["context.inputLimit", String(config.modelSelection.inputLimit), activeLabel]);
   }
 
-  const nameWidth = Math.max(...entries.map(([name]) => name.length));
-  const valueWidth = Math.max(...entries.map(([, value]) => value.length));
+  const nameWidth = Math.max(...entries.map(([name]) => stringWidth(name)));
+  const valueWidth = Math.max(...entries.map(([, value]) => stringWidth(value)));
 
   const lines = [
-    `Mode: ${mode} (${modeSourceLabel[modeSource] ?? modeSource})`,
-    `Context usage (estimated): ${contextTokens} / ${window} tokens (${contextPercent}%)`,
+    t(locale, "status.modeLine", { mode, source: modeSourceText }),
+    t(locale, "status.contextUsage", { used: contextTokens, window, percent: contextPercent }),
   ];
   for (const [name, value, source] of entries) {
-    lines.push(`  ${name.padEnd(nameWidth)}  ${value.padEnd(valueWidth)}  ${source}`);
+    lines.push(`  ${padDisplay(name, nameWidth)}  ${padDisplay(value, valueWidth)}  ${source}`);
   }
+  lines.push(t(locale, "status.auxReviewHint"));
 
-  lines.push(
-    `Settings file: ${config.settingsFile ?? "none (built-in defaults)"}`,
-  );
+  lines.push(t(locale, "status.settingsFile", { file: config.settingsFile ?? t(locale, "status.noSettingsFile") }));
   for (const warning of config.settingsWarnings) {
-    lines.push(`Warning: ${warning}`);
+    lines.push(t(locale, "status.warningLine", { warning }));
   }
   return lines.join("\n");
 }
 
 export function formatTools(
   tools: readonly { name: string; capabilities: readonly string[] }[],
+  locale: Language = "en",
 ): string {
-  if (tools.length === 0) return "No tools available.";
-  const width = Math.max(...tools.map((tool) => tool.name.length));
-  const lines = [`${tools.length} tool(s):`];
+  if (tools.length === 0) return t(locale, "tools.empty");
+  const width = Math.max(...tools.map((tool) => stringWidth(tool.name)));
+  const lines = [t(locale, "tools.header", { count: tools.length })];
   for (const tool of tools) {
-    lines.push(`  ${tool.name.padEnd(width)}  ${tool.capabilities.join("/")}`);
+    lines.push(`  ${padDisplay(tool.name, width)}  ${tool.capabilities.join("/")}`);
   }
   return lines.join("\n");
 }
@@ -225,27 +240,47 @@ function compactMs(value: number): string {
 }
 
 /** Human summary of the last in-process run; headless writes the machine ledger. */
-export function formatRunMetrics(metrics: RunMetricsSummary | null): string {
+export function formatRunMetrics(metrics: RunMetricsSummary | null, locale: Language = "en"): string {
   if (metrics === null) {
-    return "No run metrics in this process yet.";
+    return t(locale, "metrics.empty");
   }
   const tokens = metrics.tokens;
   const timing = metrics.timing;
   const averageTtft = timing.ttftSamples > 0 ? timing.ttftMs / timing.ttftSamples : null;
+  const reasonSuffix = metrics.reason === null
+    ? ""
+    : locale === "zh" ? `（${metrics.reason}）` : ` (${metrics.reason})`;
+  const protocolSuffix = metrics.protocol === null ? "" : ` · ${metrics.protocol}`;
   const lines = [
-    `Run ${metrics.runId} · ${metrics.status} · exit ${metrics.exitCode}${metrics.reason === null ? "" : ` (${metrics.reason})`}`,
-    `Model ${metrics.model} · ${metrics.mode}${metrics.protocol === null ? "" : ` · ${metrics.protocol}`}`,
-    `Turns ${metrics.turns} · attempts ${metrics.modelAttempts} · requests ${metrics.requests} · retries ${metrics.retries}`,
-    `Tokens: prompt ${compactCount(tokens.promptTokens)} ` +
-      `(uncached ${compactCount(tokens.inputTokens)}, cache read ${compactCount(tokens.cacheReadTokens)}, ` +
-      `cache write ${compactCount(tokens.cacheWriteTokens)}) · output ${compactCount(tokens.outputTokens)} · ` +
-      `reasoning ${compactCount(tokens.reasoningTokens)}`,
-    `Cache hit: ${metrics.cacheHitRate === null ? "not reported" : `${(metrics.cacheHitRate * 100).toFixed(1)}%`}`,
-    `Time: TTFT ${averageTtft === null ? "—" : compactMs(averageTtft)} avg · ` +
-      `model ${compactMs(timing.modelMs)} · tool ${compactMs(timing.toolMs)} · ` +
-      `approval ${compactMs(timing.approvalWaitMs)} · wall ${compactMs(timing.wallMs)}`,
-    `Tools ${metrics.toolCalls} calls · ${metrics.toolErrors} errors · ${metrics.toolDenied} denied · ` +
-      `${metrics.approvals} approvals · ${metrics.compactions} compactions`,
+    t(locale, "metrics.runLine", {
+      runId: metrics.runId, status: metrics.status, exitCode: metrics.exitCode, reason: reasonSuffix,
+    }),
+    t(locale, "metrics.modelLine", { model: metrics.model, mode: metrics.mode, protocol: protocolSuffix }),
+    t(locale, "metrics.activityLine", {
+      turns: metrics.turns, attempts: metrics.modelAttempts, requests: metrics.requests, retries: metrics.retries,
+    }),
+    t(locale, "metrics.tokensLine", {
+      prompt: compactCount(tokens.promptTokens),
+      uncached: compactCount(tokens.inputTokens),
+      cacheRead: compactCount(tokens.cacheReadTokens),
+      cacheWrite: compactCount(tokens.cacheWriteTokens),
+      output: compactCount(tokens.outputTokens),
+      reasoning: compactCount(tokens.reasoningTokens),
+    }),
+    t(locale, "metrics.cacheLine", {
+      rate: metrics.cacheHitRate === null ? t(locale, "metrics.notReported") : `${(metrics.cacheHitRate * 100).toFixed(1)}%`,
+    }),
+    t(locale, "metrics.timeLine", {
+      ttft: averageTtft === null ? "—" : compactMs(averageTtft),
+      model: compactMs(timing.modelMs),
+      tool: compactMs(timing.toolMs),
+      approval: compactMs(timing.approvalWaitMs),
+      wall: compactMs(timing.wallMs),
+    }),
+    t(locale, "metrics.toolsLine", {
+      calls: metrics.toolCalls, errors: metrics.toolErrors, denied: metrics.toolDenied,
+      approvals: metrics.approvals, compactions: metrics.compactions,
+    }),
   ];
   // A total is only honest when every model call reported a cost in one
   // unique, declared unit; otherwise show coverage, never a fake sum.
@@ -261,23 +296,28 @@ export function formatRunMetrics(metrics: RunMetricsSummary | null): string {
     const unit = units.size === 1 ? [...units][0] : undefined;
     if (reported.length === modelCalls && unit !== null && unit !== undefined) {
       const total = reported.reduce((sum, cost) => sum + cost.amount, 0);
-      lines.push(`Cost: ${total} ${unit} (provider-reported)`);
+      lines.push(t(locale, "metrics.costTotalLine", { total, unit }));
     } else {
-      const label = unit === undefined ? "mixed" : unit ?? "undeclared";
-      lines.push(`Cost: provider reported on ${reported.length}/${modelCalls} calls (unit: ${label})`);
+      const label = unit === undefined
+        ? t(locale, "metrics.unitMixed")
+        : unit ?? t(locale, "metrics.unitUndeclared");
+      lines.push(t(locale, "metrics.costPartialLine", { reported: reported.length, calls: modelCalls, unit: label }));
     }
   }
   if (metrics.reviewer.calls > 0) {
-    lines.push(
-      `Reviewer: ${metrics.reviewer.calls} calls · ${metrics.reviewer.allow} allow · ` +
-        `${metrics.reviewer.deny} deny · ${metrics.reviewer.ask} ask · ` +
-        `${compactMs(metrics.reviewer.durationMs)} · ${compactCount(metrics.reviewer.tokens.totalTokens)} tokens`,
-    );
+    lines.push(t(locale, "metrics.reviewerLine", {
+      calls: metrics.reviewer.calls,
+      allow: metrics.reviewer.allow,
+      deny: metrics.reviewer.deny,
+      ask: metrics.reviewer.ask,
+      duration: compactMs(metrics.reviewer.durationMs),
+      tokens: compactCount(metrics.reviewer.tokens.totalTokens),
+    }));
   }
   for (const tool of metrics.toolBreakdown.slice(0, 5)) {
-    lines.push(
-      `  ${tool.name}: ${tool.calls} calls · ${tool.errors} errors · ${tool.denied} denied · ${compactMs(tool.durationMs)}`,
-    );
+    lines.push(t(locale, "metrics.toolRow", {
+      name: tool.name, calls: tool.calls, errors: tool.errors, denied: tool.denied, duration: compactMs(tool.durationMs),
+    }));
   }
   return lines.join("\n");
 }

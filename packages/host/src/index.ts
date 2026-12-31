@@ -6,3 +6,5 @@ export * from "./mcp.js";
 export * from "./system-prompt.js";
 export * from "./model-transition.js";
 export * from "./i18n/index.js";
+export * from "./auxiliary.js";
+export * from "./session-title.js";

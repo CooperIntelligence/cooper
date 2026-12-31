@@ -1,6 +1,6 @@
 import {
   contextInputLimit, estimateContextTokens, prepareContext, resolveContextConfig, toToolSpec,
-  type Message, type Provider, type Tool,
+  type Message, type Provider, type SummaryTarget, type Tool,
 } from "@cooper/core";
 import { describeModel, type Config } from "./config.js";
 import { t, type Language } from "./i18n/index.js";
@@ -33,12 +33,14 @@ export async function compactForModel(
   messages: Message[],
   budget: ReturnType<typeof modelBudget>,
   signal: AbortSignal,
+  summarizer?: SummaryTarget | null,
 ): Promise<Message[]> {
   if (!budget.context.enabled) throw new Error("Context compaction is disabled (context.compact is false).");
   const candidate = messages.slice();
   await prepareContext({
     messages: candidate, tools: budget.specs, provider, model: config.model,
     config: budget.context, signal, useProviderEstimate: true, preserveLatestVisible: true,
+    summarizer,
   });
   return candidate;
 }

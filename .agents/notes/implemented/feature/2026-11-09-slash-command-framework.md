@@ -55,7 +55,7 @@ Claude Code 中 `/clear`、`/new`、`/reset` 是同一命令的别名，语义�
 
 ### Desktop 的入口和草稿
 
-Desktop 的命令是现有图形操作的键盘入口。切换会话（鼠标侧栏或 `/resume`）、`/clear` 与新对话保持窗口当前权限模式（不从会话历史恢复模式；窗口首次启动取 `config.defaultMode ?? "ask"`），与 TUI 保持进程模式一致。同一个会话通过鼠标或命令打开时拥有相同的权限。Desktop 还接入了 `/fast`、`/pro` 档位切换命令，与输入框旁的档位下拉共用 `setModelTier`；旧 `/sera`、`/cher`、`/thr` 已废弃（不在注册表和补全中，手动输入返回迁移提示），档位体系见 [Two-Tier Model Selection](../architecture/2026-12-31-two-tier-model-selection.md)。TUI 与 Desktop 均接入 `/language`（别名 `/lang`）：TUI 支持带参数切换或无参查看，`DesktopCommandResult.view` 含 `"language"` 用于无参查看弹窗，`runCommand` 对 `language` 和 `resume` 一样放行参数。 [Bilingual Product UI](../../proposed/feature/2026-12-31-bilingual-product-ui.md)
+Desktop 的命令是现有图形操作的键盘入口。切换会话（鼠标侧栏或 `/resume`）、`/clear` 与新对话保持窗口当前权限模式（不从会话历史恢复模式；窗口首次启动取 `config.defaultMode ?? "ask"`），与 TUI 保持进程模式一致。同一个会话通过鼠标或命令打开时拥有相同的权限。Desktop 还接入了 `/fast`、`/pro` 档位切换命令（旧 `/sera` 等命令返回迁移提示），以及 `/language` 与 `/rename <title>`（写入会话 sidecar `<id>.title.json` 的 `source: "user"` 标题，见 [Experimental Session Title](../feature/2026-12-31-experimental-session-title.md)，在 TUI 同样可用；两者不写入模型对话历史）。`/rename` 在 TUI 与 Desktop 的只读/无持久会话边界由宿主检查（无已落盘 `.jsonl` 时报不可用错误、不写孤儿 sidecar）。 [Bilingual Product UI](../../proposed/feature/2026-12-31-bilingual-product-ui.md)
 
 主进程在聊天提交的持久化流程之前识别本地命令。命令成功后清除来源会话中与提交文本匹配的草稿，失败时保留输入。这样切换会话可以保留目标草稿，命令也不会产生聊天提交回执。 [Desktop 草稿与提交决策](../../proposed/feature/2026-11-18-desktop-draft-and-submit-idempotency.md)
 

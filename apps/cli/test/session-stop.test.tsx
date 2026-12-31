@@ -43,6 +43,7 @@ it("keeps a v3 TUI session usable after the user stops a run", async () => {
   const app = render(
     <App
       systemLocale="en-US"
+      autoTitle={false}
       config={config} root={root} mode="ask" modeSource="default"
       instructions={{ text: "", sources: [] }} showReasoningFlag={false}
       provider={provider} tools={[]}
@@ -172,6 +173,7 @@ it("recovers a crashed CLI session directly into normal continuation without a f
   const app = render(
     <App
       systemLocale="en-US"
+      autoTitle={false}
       config={config} root={root} mode="ask" modeSource="default"
       instructions={{ text: "", sources: [] }} showReasoningFlag={false}
       provider={provider} tools={[]}
@@ -257,6 +259,7 @@ it("continues directly after a side-effecting tool aborts mid-execution with its
   const app = render(
     <App
       systemLocale="en-US"
+      autoTitle={false}
       config={config} root={root} mode="acceptEdits" modeSource="default"
       instructions={{ text: "", sources: [] }} showReasoningFlag={false}
       provider={provider} tools={[slowWrite]}

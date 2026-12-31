@@ -82,7 +82,7 @@ function openWindow(): void {
       noLink: true,
     });
     return response === 0;
-  }, { systemLocale: () => app.getLocale() });
+  }, { systemLocale: () => app.getLocale(), autoTitle: true });
   const connection = new DesktopConnection();
   const currentTierParam = (): ModelTier | null | undefined => {
     const value = runtime.getState()?.modelTier;

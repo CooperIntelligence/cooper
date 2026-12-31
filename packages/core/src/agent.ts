@@ -13,6 +13,7 @@ import {
   resolveContextConfig,
   type ContextAction,
   type ContextSettings,
+  type SummaryTarget,
 } from "./context/budget.js";
 import {
   INITIAL_CALIBRATION,
@@ -116,6 +117,8 @@ export type AgentEvent =
       /** Estimated tokens in the conversation before and after compaction. */
       before: number;
       after: number;
+      /** Model that produced the summary, when one ran. */
+      model?: string;
       /** Provider usage for a summarizer request, when one ran. */
       usage?: TokenUsage;
       /** Summarizer cost, only when a single call reported one. */
@@ -152,6 +155,8 @@ export type RunAgentOptions = {
    * `false` to send history untouched when a host applies its own policy.
    */
   contextBudget?: ContextSettings | false;
+  /** Resolved summary target for compaction calls during this run (never stored in history). */
+  summarizer?: SummaryTarget | null;
   useProviderEstimate?: boolean;
   preserveFittingInitialHistory?: boolean;
   retryModelRequests?: boolean;
@@ -472,6 +477,7 @@ async function* runAgentLoop(
       budgetOverride,
       useProviderEstimate: options.useProviderEstimate,
       onlyIfOverLimit,
+      summarizer: options.summarizer,
     });
 
   for (let turn = 1; turn <= maxTurns; turn += 1) {

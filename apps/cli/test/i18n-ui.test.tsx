@@ -104,6 +104,7 @@ it("switches /language live in TUI, persists config, and never re-renders <Stati
     app = render(
       <App
         systemLocale="en-US"
+      autoTitle={false}
         config={config}
         root={root}
         mode="ask"

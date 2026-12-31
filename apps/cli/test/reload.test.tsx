@@ -73,6 +73,7 @@ it("edits and reloads settings in a running TUI without losing the conversation"
     app = render(
       <App
         systemLocale="en-US"
+        autoTitle={false}
         config={config}
         root={root}
         mode="ask"

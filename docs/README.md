@@ -33,9 +33,12 @@ apps/desktop/             Electron 宿主
   src/renderer.ts         桌面界面与交互
 packages/host/            CLI 和 Desktop 共用的 Node.js 装配
   src/config.ts           有效配置计算，src/settings.ts 读写 config.json
+  src/auxiliary.ts        辅助任务槽位解析与 Provider 缓存（apiKey 私有保管）
+  src/session-title.ts    后台实验性会话标题生成（写 sidecar，不进 runAgent）
   src/i18n/               纯函数中英界面词典、t() 与 locale 解析（经 @cooper/host/i18n 导出）
 packages/core/            内核：不依赖 Ink/React，不直接读写终端
   src/agent.ts            Agent 循环与事件
+  src/session-title.ts    标题规范化、提示、sidecar 读写（纯函数/只读列表）
   src/metrics.ts          run 账本、token/缓存/时间/工具/审批汇总
   src/permission/         动作、规则、预设、floor、模式与 fail-closed 决策
   src/reviewer.ts         Auto 模式的独立审查者

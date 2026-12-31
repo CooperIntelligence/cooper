@@ -142,7 +142,7 @@ let connectionReady = false;
 let reattached = false;
 let running = false;
 let displayedRun: RunDisplay | undefined;
-let retryStatus = "";
+let retryStatus: { attempt: number; maxAttempts: number } | undefined;
 let currentApproval: ApprovalEvent | undefined;
 let confirmingSessionGrant = false;
 let permissionWarnings: string[] = [];
@@ -191,6 +191,9 @@ function applyLocaleLabels(): void {
     { value: "zh", label: languageSettingLabel("zh", currentLocale) },
     { value: "en", label: languageSettingLabel("en", currentLocale) },
   ]);
+  for (const button of messages.querySelectorAll<HTMLButtonElement>("button.code-copy:not(.copied)")) {
+    button.textContent = tr("trace.copy");
+  }
   displaySendShortcut();
   setup.refreshLocale();
   if (currentApproval) {
@@ -227,6 +230,7 @@ function updateControls(): void {
   newButton.disabled = working || state === null;
   for (const button of sessions.querySelectorAll("button")) button.disabled = working;
   modeDropdown.disabled = working || isReadOnly() || state === null;
+  languageDropdown.disabled = working;
   modelTierDropdown.disabled = working || state === null || modelTierDropdown.optionCount === 0;
   prompt.disabled = state === null;
   prompt.readOnly = state?.draft.pending ?? false;
@@ -252,7 +256,7 @@ function updateControls(): void {
     stopping ? tr("ui.activityStopping") :
     activeTools.size > 0 ? tr("ui.activityRunningTool") :
     preparingTool ? tr("ui.activityChecking") :
-    retryStatus || (running ? tr("ui.activityWorking") : "");
+    (retryStatus ? tr("ui.retrying", retryStatus) : "") || (running ? tr("ui.activityWorking") : "");
   activity.textContent = activityText;
   activity.hidden = !activityText;
 
@@ -265,14 +269,14 @@ function updateControls(): void {
   if (displayedRun) {
     const { status, reason, error, stopRequested } = displayedRun;
     detailText = status === "interrupted" && stopRequested ?
-        (stopRequested === "user-stop" ? "User requested a stop. The run did not record an end." : "Cooper began shutting down. The run did not record an end.") :
-      status === "interrupted" ? "Interrupted. End reason unknown." :
-      status === "in-use" ? "Another Cooper process is using this conversation. Refresh after it finishes, or switch conversations in the sidebar." :
-      status === "read-only" ? "The conversation lock is unavailable. Messages here are read-only; switch conversations or start a new one from the sidebar." :
-      status === "stopped" ? (reason === "host-shutdown" ? "Stopped when Cooper closed." : "Stopped by the user.") :
-      status === "pending" ? "Message saved. The run has not started." :
-      status === "limit-reached" ? "The agent reached its turn limit." :
-      status === "failed" ? (error ? `Run failed: ${error}` : reason ? `Run failed (${reason}).` : "Run failed.") : stopping ? "Stopping…" : "";
+        (stopRequested === "user-stop" ? tr("runDetail.userStopUnrecorded") : tr("runDetail.shutdownUnrecorded")) :
+      status === "interrupted" ? tr("runDetail.interruptedUnknown") :
+      status === "in-use" ? tr("runDetail.lockInUse") :
+      status === "read-only" ? tr("runDetail.lockUnavailable") :
+      status === "stopped" ? (reason === "host-shutdown" ? tr("runDetail.stoppedShutdown") : tr("runDetail.stoppedByUser")) :
+      status === "pending" ? tr("runDetail.messageSaved") :
+      status === "limit-reached" ? tr("runDetail.turnLimit") :
+      status === "failed" ? (error ? tr("runDetail.failedWithError", { error }) : reason ? tr("runDetail.failedWithReason", { reason }) : tr("runDetail.failed")) : stopping ? tr("ui.activityStopping") : "";
     runStatus.dataset.tone = status === "failed" || status === "interrupted" ? "error" :
       status === "in-use" || status === "read-only" || status === "limit-reached" ? "warning" : "neutral";
   }
@@ -328,7 +332,7 @@ function groupCounts(body: HTMLElement): { tools: number; failed: number } {
 function updateTraceGroupMeta(): void {
   if (!traceGroup) return;
   const { tools, failed } = groupCounts(traceGroup.body);
-  traceGroup.meta.textContent = formatProcessSummary(tools, failed);
+  traceGroup.meta.textContent = formatProcessSummary(tools, failed, undefined, currentLocale);
   traceGroup.meta.classList.toggle("has-failure", failed > 0);
 }
 
@@ -342,7 +346,7 @@ function ensureTraceGroup(): TraceGroupView {
   summary.className = "trace-group-summary";
   const title = document.createElement("span");
   title.className = "trace-group-title";
-  title.textContent = running ? "Working…" : "Process";
+  title.textContent = running ? tr("ui.activityWorking") : tr("trace.process");
   const meta = document.createElement("span");
   meta.className = "trace-group-meta";
   summary.append(iconSpan("chevron", "trace-chevron"), title, meta);
@@ -366,8 +370,8 @@ function finishTraceGroup(options: { forceCollapse?: boolean } = {}): void {
     return;
   }
   const { tools, failed } = groupCounts(group.body);
-  group.title.textContent = tools === 0 ? "Reasoning" : "Process";
-  group.meta.textContent = formatProcessSummary(tools, failed, Date.now() - group.startedAt);
+  group.title.textContent = tools === 0 ? tr("trace.reasoning") : tr("trace.process");
+  group.meta.textContent = formatProcessSummary(tools, failed, Date.now() - group.startedAt, currentLocale);
   group.meta.classList.toggle("has-failure", failed > 0);
   group.root.open = !options.forceCollapse && failed > 0;
 }
@@ -388,7 +392,7 @@ function renderAssistantMarkdown(row: HTMLElement, text: string): void {
     const copy = document.createElement("button");
     copy.type = "button";
     copy.className = "code-copy";
-    copy.textContent = "Copy";
+    copy.textContent = tr("trace.copy");
     header.append(lang, copy);
     block.append(header, pre);
   }
@@ -540,7 +544,7 @@ function addTool(result: ToolDisplay, card?: ToolCard, scroll = true): void {
   applyToolModel(card, presentToolRow({
     summary: result.summary, text: result.text, toolName: result.toolName,
     isError: result.isError, status: result.status, durationMs: result.durationMs,
-  }), result.durationMs ?? 0);
+  }, currentLocale), result.durationMs ?? 0);
   updateTraceGroupMeta();
   if (follow) scrollToEnd();
 }
@@ -562,7 +566,7 @@ function showActiveTool(tool: ActiveTool): void {
   if (liveAnswer) finishAnswer();
   const follow = isFollowing();
   const card = addToolCard();
-  applyToolModel(card, presentToolRow({ summary: tool.summary, toolName: tool.toolName, running: true }), 0);
+  applyToolModel(card, presentToolRow({ summary: tool.summary, toolName: tool.toolName, running: true }, currentLocale), 0);
   const update = () => {
     const elapsed = Date.now() - tool.startedAt;
     card.duration.textContent = elapsed < 1000 ? "" : formatDuration(elapsed);
@@ -576,7 +580,7 @@ function showActiveTool(tool: ActiveTool): void {
 function showInterruptedTool(callId: string): void {
   const entry = clearActiveTool(callId);
   if (!entry) return;
-  addTool({ role: "tool", toolName: entry.toolName, summary: entry.summary, text: "The run ended before a tool result was recorded.",
+  addTool({ role: "tool", toolName: entry.toolName, summary: entry.summary, text: tr("tool.interruptedDetail"),
     status: "interrupted", isError: true }, entry.card);
   updateTraceGroupMeta();
 }
@@ -590,7 +594,7 @@ function createReasoningCard(): { details: HTMLDetailsElement; preview: HTMLSpan
   summary.className = "trace-summary";
   const kind = document.createElement("span");
   kind.className = "trace-kind";
-  kind.textContent = "Think";
+  kind.textContent = tr("trace.think");
   const sep = document.createElement("span");
   sep.className = "trace-sep";
   sep.textContent = "·";
@@ -643,10 +647,10 @@ function displayState(next: DesktopState, resetConversation: boolean): void {
   const workspacePath = element("workspace-path");
   workspacePath.title = next.root;
   workspacePath.textContent = next.root;
-  openButton.title = next.root;
+  openButton.title = tr("ui.openWorkspaceTitle");
   openButton.setAttribute("aria-label", tr("ui.openWorkspaceAria", { root: next.root }));
   newWorkspaceLabel.textContent = next.root;
-  newWorkspace.title = next.root;
+  newWorkspace.title = tr("ui.openWorkspaceTitle");
   newWorkspace.setAttribute("aria-label", tr("ui.changeWorkspaceAria", { name: workspaceName }));
   model.textContent = next.model;
   model.title = next.model;
@@ -684,6 +688,7 @@ function displayState(next: DesktopState, resetConversation: boolean): void {
       button.append(labelSpan, time);
       button.title = `${title}\n${id}`;
       if (id === next.sessionId) button.setAttribute("aria-current", "true");
+      button.dataset.sessionId = id;
       button.addEventListener("click", () => { void transition(() => api.restoreSession(id)); });
       return button;
     })];
@@ -753,7 +758,7 @@ async function transition(operation: () => Promise<DesktopState | null>, resetCo
   } finally {
     working = false;
     running = false;
-    retryStatus = "";
+    retryStatus = undefined;
     preparingTool = false;
     if (failed) discardLiveStream();
     else finishAnswer();
@@ -773,7 +778,7 @@ function receive(event: DesktopEvent): void {
       break;
     case "run": {
       displayedRun = event.run;
-      if (event.run.status !== "running") retryStatus = "";
+      if (event.run.status !== "running") retryStatus = undefined;
       if (event.run.status === "completed" || event.run.status === "stopped" || event.run.status === "failed" ||
           event.run.status === "interrupted" || event.run.status === "limit-reached") {
         finishTraceGroup();
@@ -789,7 +794,7 @@ function receive(event: DesktopEvent): void {
       }
       break;
     case "retry":
-      retryStatus = tr("ui.retrying", { attempt: event.attempt, maxAttempts: event.maxAttempts });
+      retryStatus = { attempt: event.attempt, maxAttempts: event.maxAttempts };
       break;
     case "accepted": {
       if (!state) break;
@@ -810,24 +815,25 @@ function receive(event: DesktopEvent): void {
       if (state?.draft.key === event.key) showError(event.message);
       break;
     case "text":
-      retryStatus = "";
+      retryStatus = undefined;
       appendAnswer(event.delta);
       break;
     case "reasoning":
-      retryStatus = "";
+      retryStatus = undefined;
       appendReasoning(event.delta);
       break;
     case "answer":
-      retryStatus = "";
+      retryStatus = undefined;
       finishAnswer(event.text);
       liveReasoning = undefined;
       liveReasoningPreview = undefined;
       break;
     case "context-compacted": {
-      const label = event.action === "summarize" ? "Context summarized" :
-        event.action === "truncate" ? "Context truncated" : "Older tool outputs pruned";
-      addContextNote(`${label} · ${event.before} → ${event.after} est. tokens`,
-        "Older history was compacted in the model context. This view keeps the full visible transcript.");
+      const label = event.action === "summarize" ? tr("context.summarized") :
+        event.action === "truncate" ? tr("context.truncated") :
+        event.action === "prune" ? tr("context.pruned") : tr("context.compactedGeneric");
+      addContextNote(tr("context.summaryLine", { label, before: event.before, after: event.after }),
+        tr("context.compactDetail"));
       break;
     }
     case "tool-start":
@@ -871,13 +877,37 @@ function receive(event: DesktopEvent): void {
     case "permission-warnings":
       displayWarnings(event.warnings);
       break;
+    case "session-title": {
+      if (state) {
+        state = {
+          ...state,
+          sessions: state.sessions.map((session) =>
+            session.id === event.sessionId ? { ...session, title: event.title } : session),
+        };
+      }
+      if (state?.sessionId === event.sessionId) {
+        const titleEl = element("conversation-title");
+        titleEl.textContent = event.title;
+        titleEl.title = event.title;
+      }
+      for (const button of sessions.querySelectorAll<HTMLButtonElement>("button[data-session-id]")) {
+        if (button.dataset.sessionId !== event.sessionId) continue;
+        const label = button.querySelector(".session-item-title");
+        if (label) label.textContent = event.title;
+        button.title = `${event.title}\n${event.sessionId}`;
+      }
+      break;
+    }
   }
   updateControls();
 }
 
 function renderApprovalChrome(event: ApprovalEvent): void {
-  const title = event.title === "Run command" ? tr("approval.runCommand")
+  const title = event.previewKind === "command" || event.title === "Run command" ? tr("approval.runCommand")
     : event.title === "Approve tool" ? tr("approval.approveTool")
+    : event.title === "Stop background job" ? tr("preview.stopJobTitle")
+    : event.title === "Fetch public web page" ? tr("preview.webFetchTitle")
+    : event.title === "Search the public web" ? tr("preview.webSearchTitle")
     : event.title;
   element("approval-title").textContent = title;
   approvalBadgesBox.replaceChildren(...approvalBadges(event, currentLocale).map((badge) => {
@@ -992,10 +1022,10 @@ messages.addEventListener("click", (event) => {
   if (copyButton instanceof HTMLButtonElement) {
     const code = copyButton.closest(".code-block")?.querySelector("pre code")?.textContent ?? "";
     void api.copyText(code).then(() => {
-      copyButton.textContent = "Copied";
+      copyButton.textContent = tr("trace.copied");
       copyButton.classList.add("copied");
       setTimeout(() => {
-        copyButton.textContent = "Copy";
+        copyButton.textContent = tr("trace.copy");
         copyButton.classList.remove("copied");
       }, 1500);
     }).catch(showError);
@@ -1075,17 +1105,24 @@ function presentCommand({ view, state }: DesktopCommandResult): void {
     case "help":
       showCommandOutput(tr("ui.commandsTitle"), availableCommands().map(({ usage, description }) => [usage, description]));
       break;
-    case "status":
+    case "status": {
+      const modeLabels: Record<DesktopMode, I18nKey> = {
+        ask: "modeOption.ask",
+        plan: "modeOption.plan",
+        acceptEdits: "modeOption.acceptEdits",
+        auto: "modeOption.auto",
+      };
       showCommandOutput(tr("ui.workspaceStatus"), [
         [tr("ui.workspace"), state.root],
         [tr("ui.conversationId"), state.sessionId ?? tr("ui.newConversation")],
         [tr("ui.model"), state.model],
         [tr("ui.modelTier"), state.modelTier === "base" ? tr("ui.baseModel") : state.modelTier],
-        [tr("ui.approvalMode"), state.mode],
+        [tr("ui.approvalMode"), tr(modeLabels[state.mode])],
         [tr("ui.sessionGrants"), state.sessionGrants.length ? tr("ui.grantsActiveMemory", { count: state.sessionGrants.length }) : tr("ui.none")],
         ...(state.permissionWarnings.length > 0 ? [[tr("ui.permissionWarnings"), state.permissionWarnings.join("\n")] as [string, string]] : []),
       ]);
       break;
+    }
     case "sessions":
       setSidebarHidden(false);
       (sessions.querySelector<HTMLButtonElement>('[aria-current="true"]') ??
@@ -1097,7 +1134,7 @@ function presentCommand({ view, state }: DesktopCommandResult): void {
     case "language":
       showCommandOutput(tr("language.label"), [
         [tr("language.settingLabel"), languageSettingLabel(state.language, currentLocale)],
-        [tr("language.label"), tr("language.current", { setting: languageSettingLabel(state.language, currentLocale), resolved: languageSettingLabel(state.locale, currentLocale) })],
+        [tr("language.resolvedLabel"), state.locale === "zh" ? "中文" : "English"],
         ["/language", "auto | zh | en"],
       ]);
       break;

@@ -1,6 +1,7 @@
 import type { Message, ToolSpec } from "../types.js";
 import { invalidatePrefixContinuations } from "../provider/continuation.js";
 import type { Provider, ProviderCost, TokenUsage } from "../provider/types.js";
+import type { ReasoningEffort } from "../model-selection.js";
 import { latestRuntimeNotice } from "../runtime-notice.js";
 import {
   INITIAL_CALIBRATION,
@@ -85,10 +86,23 @@ export type ContextAction = {
   /** Estimated tokens before and after this step. */
   before: number;
   after: number;
+  /** Model that produced the summary, when a summarizer call ran. */
+  model?: string;
   /** Provider usage for the summarizer request, when one ran. */
   usage?: TokenUsage;
   /** Summarizer cost, only when a single call reported one (never summed). */
   cost?: ProviderCost;
+};
+
+/** Target resolved by the host for summary calls; never inherits primary `modelOptions`. */
+export type SummaryTarget = {
+  provider: Provider;
+  model: string;
+  /** undefined = summarizer default ("low"); null = omit reasoning_effort / output_config on wire. */
+  reasoningEffort?: ReasoningEffort | null;
+  maxOutputTokens?: number;
+  /** Target model's context window, used to bound chunk sizes. */
+  contextWindow?: number;
 };
 
 const USAGE_FIELDS = [
@@ -136,6 +150,12 @@ export type PrepareContextOptions = {
   preserveLatestVisible?: boolean;
   /** Allow an already checked model transition to send history that still fits. */
   onlyIfOverLimit?: boolean;
+  /**
+   * Explicit target for summary calls (resolved once by the host at operation start).
+   * Pass `null` to skip model summarization and use local truncation only
+   * (for example when an explicit task effort is invalid for the target).
+   */
+  summarizer?: SummaryTarget | null;
 };
 
 export function estimateContextTokens(
@@ -217,7 +237,7 @@ export async function prepareContext(
   }
 
   // 2. Summarize the prefix, keeping the recent tail verbatim.
-  if (canEditPrefix && (force || current > summarizeLimit)) {
+  if (canEditPrefix && options.summarizer !== null && (force || current > summarizeLimit)) {
     const before = current;
     const systemEnd = leadingSystemCount(messages);
     const keepTokens = Math.max(
@@ -242,18 +262,32 @@ export async function prepareContext(
     // Summarizing a small prefix costs more than it saves (the replacement is
     // at least a few hundred tokens), so don't even make the call.
     if (cut > systemEnd && prefixTokens > SUMMARY_BUDGET_TOKENS * 2) {
+      const summarizer = options.summarizer;
+      const summaryProvider = summarizer?.provider ?? options.provider;
+      const summaryModel = summarizer?.model ?? config.summaryModel ?? options.model;
+      const targetWindow = summarizer?.contextWindow ?? config.window;
+      const defaultChunk = Math.min(
+        60_000,
+        Math.max(8_000, Math.floor(usable * 0.5)),
+      );
+      // Keep the primary sizing unchanged unless the summarizer's own window is tighter,
+      // in which case cap chunks by the target model's input budget.
+      const targetBudget = contextInputBudget(resolveContextConfig({ window: targetWindow }));
+      const targetCap = Math.min(60_000, Math.max(4_000, Math.floor(targetBudget * 0.8)));
+      const chunkTokens = targetWindow < config.window
+        ? Math.max(1_000, Math.min(defaultChunk, targetCap))
+        : defaultChunk;
       let summaryUsage: TokenUsage | undefined;
       const summaryCosts: ProviderCost[] = [];
       try {
         const summary = await summarizeMessages({
-          provider: options.provider,
-          model: config.summaryModel ?? options.model,
+          provider: summaryProvider,
+          model: summaryModel,
           messages: prefix,
           budgetTokens: SUMMARY_BUDGET_TOKENS,
-          chunkTokens: Math.min(
-            60_000,
-            Math.max(8_000, Math.floor(usable * 0.5)),
-          ),
+          chunkTokens,
+          ...(summarizer?.reasoningEffort === undefined ? {} : { reasoningEffort: summarizer.reasoningEffort }),
+          ...(summarizer?.maxOutputTokens === undefined ? {} : { maxOutputTokens: summarizer.maxOutputTokens }),
           signal: options.signal,
           onUsage: (usage, cost) => {
             summaryUsage = addUsage(summaryUsage, usage);
@@ -278,6 +312,7 @@ export async function prepareContext(
             action: "summarize",
             before,
             after,
+            model: summaryModel,
             ...(summaryUsage === undefined ? {} : { usage: summaryUsage }),
             // Multi-chunk summarizes report per call; never sum costs.
             ...(summaryCosts.length === 1 ? { cost: summaryCosts[0] } : {}),

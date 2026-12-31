@@ -99,8 +99,8 @@ reviewer 证据语言漂移，并打破断言英文的测试。
 - TUI `<Static>` 中已经提交的滚动行**永不因切换语言而重绘或重译**（硬规则 7：append-only
   渲染）。切语言只影响 live region、面板、状态栏和之后新产生的行。
 - 会话历史里的 assistant 回复、用户消息原样显示；对话标题与手动改名后的标题是**内容数据**，
-  按生成/保存时的语言原样显示，切换 UI 语言不重译旧标题（标题生成语言见
-  [Experimental Session Title](2026-12-31-experimental-session-title.md)）。
+  按生成/保存时的语言原样显示，切换 UI 语言不重译旧标题（标题生成语言见已落地的
+  [Experimental Session Title](../../implemented/feature/2026-12-31-experimental-session-title.md)）。
 - 对外产品 `README.md` 的英文版推迟到中文产品 README 重写定稿之后再做，本次 i18n 实现
   不翻译当前旧 README，也不把 README 双语同步纳入 CI 门禁。
 
@@ -118,8 +118,9 @@ reviewer 证据语言漂移，并打破断言英文的测试。
 
 - `packages/host/src/i18n/`（`en`/`zh`/`t()`/`resolveLocale`/`systemLocaleFrom`）与 `@cooper/host/i18n` 子路径导出、`Config.language`/`settings.language`（默认 `"auto"`）已生效。
 - `CommandSpec` 支持 `descriptionKey`/`descriptionParams` 与 `commandDescription`；`/language`（别名 `/lang`）在 TUI 和 Desktop 均已接入并持久化到 `config.json`，TUI 输入框也可经 `/config language` 修改。
-- 已本地化的界面面（批次 1 + 批次 2 增量）：TUI `ApprovalPanel` 框架标签/按钮/快捷键提示、斜杠帮助与补全描述、输入框 placeholder 与忙碌行、未知命令与忙碌命令提示，以及超预算切档确认面板（`ModelConfirmationPanel` 选项/提示与 `transitionMessage`）和旧 `/sera`/`/cher`/`/thr` 废弃提示；Desktop 侧栏、空态、输入框、模式与语言下拉、档位下拉 placeholder、审批面板 UI 标签与徽章、命令/授权/状态对话框、模型设置弹窗以及原生压缩确认框的标题/消息/按钮（`transitionMessage` 已传 locale），外加侧栏日期分组标签。
-- 仍未本地化（计划批次 4）：`/status`、`/metrics`、`formatSessions` 等输出格式化器，工具行 `summarize()` 摘要正文与 core `preview.note`/`preview.title` 正文，起步提示按钮，TUI 配置编辑器标签，消息流 trace 分组标签与运行状态详情长文案。
+- 已本地化的界面面（批次 1–3 + 批次 4 首段）：TUI `ApprovalPanel` 框架标签/按钮/快捷键提示、斜杠帮助与补全描述、输入框 placeholder 与忙碌行、未知/忙碌命令与模式切换提示、`ModelConfirmationPanel`（含上下文丢弃警示与 `transitionMessage`）、旧 `/sera`/`/cher`/`/thr` 废弃提示、`/rename` 与自动标题提示（`title.*` key，其中 `title.noSession` 已同时覆盖新会话未落盘与 `--no-session` 两种情况，不再只对桌面用户暴露 `--no-session` 误导）、`/status`（含 `auxiliary.*` 行，已去掉误导性的 `context.summaryModel` 重复行并用 `string-width` 对齐 CJK 值）、`/metrics`、`/sessions`、`/mcp`、`/tools`、`/skills`、`/config` 编辑器标签/提示/按键说明（并修正 `mode` 提示漏掉 `acceptEdits` 的旧文案错误）、`/config`/`/reload` 结果提示与主要压缩/恢复/审批结果通知；Desktop 侧栏、空态与起步提示按钮、输入框 placeholder（en/zh 语义已对齐）、模式/语言/档位下拉（语言下拉在运行中禁用）、审批面板标签与徽章及 3 个核心文本预览标题（`stopJob`/`webFetch`/`webSearch`，按结构化 `previewKind`/已知标题映射）、命令/授权/状态/语言对话框（`/status` 的 `state.mode` 改用 `modeOption.*`，`/language` 对话框去掉重复嵌套标签）、模型设置弹窗、原生压缩确认框、侧栏日期分组标签、`/rename` 提示、`#run-detail` 运行状态详情与重连提示（语言切换即时重渲染）、新渲染的 trace 分组标题/工具状态徽章/推理 `Think` 标签/上下文压缩提示（含未知 action 不再误标为 pruned）、代码块 Copy/Copied 按钮、`contextNoteFor` 视图摘要标签、3 个常用配置错误与 `requireIdle`/`unknownCommand` 等 `runtime.ts` 用户可见错误。所有 `/status` 外层行已给 `describeApprover`/`modeDescription` 传 `locale`，不再固定回英文。
+- 词典约定：英文模板尽量保持既有字符串以稳定现有测试和肌肉记忆（仅修明确错误如 `costPartialLine` 语病），中文模板写自然中文句式；所有格式化器 locale 参数默认 `"en"`，模块顶层不预先调用 `t()`。Desktop 消息流已有 DOM 在切语言时不整体重建（与 TUI `<Static>` 的 append-only 边界同理），只保证新渲染条目和 `#run-detail`/下拉/静态绑定即时跟随。
+- 仍未本地化（批次 4 剩余部分）：工具行 `summarize()` 摘要正文的展示层映射（`formatToolSummaryForUi`）与 core `preview.note`/`preview.reason` 正文（`ui.summary` 落盘与 reviewer 证据不变）、TUI 首次启动引导向导 `onboarding.tsx`（多 JSX 节点句子需先重组为整句模板）、`settingsWarnings` 配置迁移警告正文与权限规则警告正文、core `formatSessionRecoveryNotice` 恢复横幅（需改为结构化计数或宿主侧格式化）、`connection.ts` 模型设置连接校验错误（须先消除 `model-setup.ts` 对英文错误消息的正则匹配耦合）、core 部分 `preview.title`（除已映射 3 个外）与 `preview.ts` 行尾标记/无换行提示，以及 native titlebar 菜单子项（Electron role 文案跟随系统 locale）。
 
 ## Alternatives considered
 

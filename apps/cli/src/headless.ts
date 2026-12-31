@@ -1,6 +1,5 @@
 import {
   createBuiltinTools,
-  createAutoReviewer,
   JobService,
   isDurableSessionVersion,
   jobScope,
@@ -23,7 +22,7 @@ import {
 } from "@cooper/core";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { describeModel, modelRequestError, modelSelectionChanged, type ApprovalMode, type Config } from "@cooper/host";
+import { describeModel, modelRequestError, modelSelectionChanged, createAuxiliaryReviewer, resolveSummaryTarget, type ApprovalMode, type Config } from "@cooper/host";
 import { modelBudget, needsResumeBudgetCheck, transitionMessage } from "@cooper/host";
 import type { McpReport } from "@cooper/host";
 import { resolveSkillPrompt, skillTools } from "./skills.js";
@@ -436,13 +435,14 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
       mode,
       rules,
       resolveAsk: mode === "auto"
-        ? createAutoReviewer(provider, config.reviewModel ?? config.model, {
+        ? createAuxiliaryReviewer(config, {
           workspace: root,
           network: true,
           isolation: "none",
-        })
+        }, { model: config.model, contextWindow: config.context.window, provider })
         : undefined,
       contextBudget: config.context,
+      summarizer: resolveSummaryTarget(config, { model: config.model, contextWindow: config.context.window, provider }),
       useProviderEstimate: Boolean(config.modelSelection?.tier),
       preserveFittingInitialHistory: resumed !== null && resumed !== undefined && needsResumeBudgetCheck(config, resumed.modelSelection),
       signal,

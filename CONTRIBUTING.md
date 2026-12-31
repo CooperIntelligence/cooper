@@ -28,6 +28,8 @@
 
 确保 Pull Request 聚焦于单一变更。说明问题、你的方案以及你的测试。关联相关 Issue，并建设性地回应评审意见。
 
+`main` 分支受仓库规则集（ruleset）保护：禁止直接向 `main` 提交或推送代码，也不要自行合并 PR。请从最新的 `main` 切出临时分支（如 `feat/...`、`fix/...`），推送到远端后向 `main` 提请 Pull Request，按 `.github/pull_request_template.md` 完整填写（约定式提交标题、互斥的 Agent Note 项、如实写明验证命令与结果、`npm run check:notes` 通过确认），待 CI 与评审通过后合并。
+
 ## 不止于代码
 
 贡献不限于代码。你可以改进文档、复现 Issue、提出更清晰的措辞，或向朋友、同事和老板介绍 Cooper Code。

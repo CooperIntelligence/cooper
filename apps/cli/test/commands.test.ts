@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import stringWidth from "string-width";
 import { RunMetricsCollector } from "@cooper/core";
-import type { Config } from "@cooper/host";
+import { parseSettings, resolveConfig, type Config } from "@cooper/host";
 import {
   COMMANDS,
   commandArgsOf,
@@ -140,11 +141,12 @@ describe("filterCommands", () => {
   });
 
   it("matches name and alias prefixes case-insensitively", () => {
-    // `/re` matches `resume`, `reload`, and the `reset` alias for `clear`.
+    // `/re` matches `resume`, `reload`, `rename`, and the `reset` alias for `clear`.
     expect(filterCommands("/re").map((spec) => spec.name)).toEqual([
       "clear",
       "resume",
       "reload",
+      "rename",
     ]);
     expect(filterCommands("/resu").map((spec) => spec.name)).toEqual([
       "resume",
@@ -229,6 +231,7 @@ describe("command formatters", () => {
         createdAt: "2026-11-09T12:00:00.000Z",
         updatedAt: "2026-11-09T12:00:00.000Z",
         preview: "fix the tests",
+        title: "fix the tests",
       },
     ]);
     expect(text).toContain("20261109-120000-abc");
@@ -446,7 +449,7 @@ describe("formatRunMetrics", () => {
       usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
     });
     const text = formatRunMetrics(collector.finish("completed", null, 0, 1_000));
-    expect(text).toContain("Cost: provider reported on 1/2 calls (unit: credits)");
+    expect(text).toContain("Cost: reported by provider for 1/2 calls (unit: credits)");
     expect(text).not.toContain("Cost: 0.25");
   });
 
@@ -470,5 +473,85 @@ describe("formatRunMetrics", () => {
     });
     const text = formatRunMetrics(collector.finish("completed", null, 0, 1_000));
     expect(text).not.toContain("Cost:");
+  });
+});
+
+describe("zh formatter localization", () => {
+  it("localizes formatStatus, drops context.summaryModel, and aligns CJK columns", () => {
+    const resolved = resolveConfig(parseSettings({
+      protocol: "openai-chat",
+      model: "base-model",
+      baseURL: "https://primary.example/v1",
+      apiKey: "sk-test",
+      mode: "acceptEdits",
+      context: { window: 128_000 },
+      auxiliary: { tasks: { summary: { model: { model: "summary-aux-model" } } } },
+    }, "config.json"));
+    const config: Config = { ...resolved, context: { ...resolved.context, summaryModel: "legacy-summary" } };
+    const text = formatStatus({
+      config,
+      mode: "acceptEdits",
+      modeSource: "config",
+      contextTokens: 12_345,
+      locale: "zh",
+    });
+
+    expect(text).toContain("模式：acceptEdits（配置文件）");
+    expect(text).toContain("上下文占用（估算）：12345 / 128000 tokens");
+    expect(text).toContain("审批目标负责在 auto 模式下");
+    expect(text).not.toContain("context.summaryModel");
+    expect(text).not.toContain("legacy-summary");
+
+    const rows = text.split("\n").filter((line) => line.startsWith("  "));
+    const summaryRow = rows.find((line) => line.trimStart().startsWith("auxiliary.summary"));
+    const titleRow = rows.find((line) => line.trimStart().startsWith("auxiliary.title"));
+    expect(summaryRow).toContain("summary-aux-model");
+    expect(summaryRow?.trimEnd().endsWith("配置文件")).toBe(true);
+    expect(titleRow?.trimEnd().endsWith("默认值")).toBe(true);
+
+    const apiKeyRow = rows.find((line) => line.trimStart().startsWith("apiKey"))!;
+    expect(apiKeyRow).toContain("已设置");
+
+    const sourceLabels = ["启动参数", "配置文件", "默认值", "当前生效"];
+    const sourceColumns = rows.map((line) => {
+      const label = sourceLabels.find((candidate) => line.trimEnd().endsWith(candidate));
+      expect(label, line).toBeDefined();
+      return stringWidth(line.slice(0, line.length - label!.length));
+    });
+    expect(new Set(sourceColumns).size).toBe(1);
+  });
+
+  it("localizes formatRunMetrics tools and empty lines in zh", () => {
+    expect(formatRunMetrics(null, "zh")).toBe("当前进程还没有运行指标。");
+    const collector = new RunMetricsCollector({
+      runId: "zh-run",
+      model: "test-model",
+      mode: "ask",
+      startedAt: new Date(0),
+      now: () => 500,
+    });
+    collector.record({ type: "turn-start", turn: 1 });
+    const text = formatRunMetrics(collector.finish("completed", null, 0, 500), "zh");
+    expect(text).toContain("运行 zh-run");
+    expect(text).toContain("工具：0 次调用 · 0 个错误 · 0 次拒绝 · 0 次审批 · 0 次压缩");
+    expect(text).toContain("缓存命中率：");
+  });
+
+  it("localizes formatSessions header and resume hint in zh", () => {
+    expect(formatSessions([], "zh")).toBe("当前工作区没有已保存的会话。");
+    const text = formatSessions([
+      {
+        id: "s-1",
+        file: "/tmp/s-1.jsonl",
+        cwd: "/work",
+        model: "m",
+        createdAt: "2026-11-09T12:00:00.000Z",
+        updatedAt: "2026-11-09T12:00:00.000Z",
+        preview: "hi",
+        title: "hi",
+      },
+    ], "zh");
+    expect(text).toContain("共 1 个会话，按最近更新排序：");
+    expect(text).toContain("恢复会话：cooper --resume <id>");
   });
 });

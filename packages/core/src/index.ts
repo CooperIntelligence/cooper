@@ -41,6 +41,7 @@ export * from "./context/estimator.js";
 export * from "./context/groups.js";
 export * from "./context/prune.js";
 export * from "./context/summarize.js";
+export * from "./session-title.js";
 export * from "./context/budget.js";
 export * from "./context/window.js";
 export * from "./home.js";

@@ -7,7 +7,7 @@ Cooper Code 是 AI 编码助手，跑在终端和 Windows 桌面里。你用自�
 - **权限先于执行。** `plan` 只读梳理代码，`ask` 逐条审批，`acceptEdits` 自动接受文件改动，`auto` 由独立 reviewer 审核命令、网络与 MCP，拿不准即拒绝。[权限模式](USAGE.md#权限模式)
 - **终端与桌面双端。** 同一套配置与会话；TUI 里用 `/help` 查看命令，桌面端可视化审批、切换模式、继续被中断的回合。[交互界面](USAGE.md#交互界面)
 - **会话可续，运行可查。** 会话按工作区保存，`--resume` 接着上次做；每次运行的 token 用量、耗时与审批次数自动记入会话账本。[会话](USAGE.md#会话) · [运行指标](docs/run-metrics.md)
-- **模型自选。** 支持 OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages 三种协议；模型 ID、服务地址与 API 密钥由你配置，实验性模型档位可在多档之间切换。[模型档位](USAGE.md#模型档位实验性)
+- **模型自选。** 支持 OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages 三种协议；模型 ID、服务地址与 API 密钥由你配置，`fast` / `pro` 双档位与跨厂商辅助模型可灵活分工。[模型档位](USAGE.md#模型档位)
 - **按需扩展。** Skills 按需加载你写的工作流，MCP 接入外部工具服务器，内置网页抓取与搜索，Git 等仓库命令统一经 shell 与权限审批执行。[工具](USAGE.md#工具) · [Skills](USAGE.md#skills) · [MCP](USAGE.md#mcp)
 
 ## 安装

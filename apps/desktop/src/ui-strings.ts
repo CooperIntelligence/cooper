@@ -25,6 +25,11 @@ export const UI_TEXT_BINDINGS: readonly UiTextBinding[] = [
   { id: "model-settings-label", prop: "textContent", key: "ui.modelSettings" },
 
   { id: "empty-title", prop: "textContent", key: "ui.emptyTitle" },
+  { id: "starter-explain", prop: "textContent", key: "ui.starterExplain" },
+  { id: "starter-tests", prop: "textContent", key: "ui.starterTests" },
+  { id: "starter-review", prop: "textContent", key: "ui.starterReview" },
+  { id: "conversation", prop: "aria-label", key: "ui.conversationAria" },
+  { id: "messages", prop: "aria-label", key: "ui.messagesAria" },
   { id: "new-conversation-title", prop: "textContent", key: "ui.newConversation" },
   { id: "refresh-run", prop: "textContent", key: "ui.refresh" },
   { id: "continue-turn", prop: "textContent", key: "ui.continue" },

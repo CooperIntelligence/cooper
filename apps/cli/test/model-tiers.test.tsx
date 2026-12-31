@@ -376,6 +376,7 @@ it("switches via /fast and /pro with budget confirmation and retires /sera /cher
   for (const message of history) writer.appendMessage(message);
   const resumed = loadSession(writer.file);
   const app = render(<App
+    autoTitle={false}
     systemLocale="en-US"
     root={root} config={config} mode="ask" modeSource="default" instructions={instructions}
     showReasoningFlag={false} provider={createProvider(config)} tools={noTools}
