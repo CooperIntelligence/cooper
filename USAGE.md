@@ -220,7 +220,7 @@ Cooper 有三类非主对话的辅助模型调用，可通过用户级 `config.j
 | 任务 | 默认目标 | 未配置 `auxiliary.model` 时 | 默认推理强度 / 输出预算 | 运行时失败、超时或不可用结果（均不换模型重试） |
 | --- | --- | --- | --- | --- |
 | `title`（会话标题） | 共享辅助模型 `auxiliary` | 回退会话模型 `primary` | 目标支持的最低思考档（自适应 Anthropic 为 `low`，规则允许的 OpenAI 端点为 `none` 等；目标不支持任何显式档时**省略 effort 参数**）/ `1024` tokens | 保留首条消息截断的 `preview` 标题，不在后续消息自动重试 |
-| `summary`（上下文压缩摘要） | 会话模型 `primary`（保留前缀缓存经济性） | 即会话模型 `primary` | `low`（不支持则依次尝试 `minimal`/`medium`/最低支持档，全不支持则省略 effort 参数）/ `4096` tokens | 本地截断兜底，绝不阻塞主请求 |
+| `summary`（上下文压缩摘要） | 会话模型 `primary`（保留前缀缓存经济性） | 即会话模型 `primary` | `low`（不支持则依次尝试 `minimal`/`medium`/最低支持档，全不支持则省略 effort 参数）/ `4096` tokens | 跳过本次模型摘要，先用无模型剪枝并照常发送主请求；连续失败触发本次运行的摘要熔断，超硬限才做有界组丢弃 |
 | `review`（Auto 权限审批） | 会话模型 `primary`（安全默认：换便宜辅助模型不会顺带换掉审批者） | 即会话模型 `primary` | `low`（同 `summary` 回退顺序，全不支持则省略 effort 参数）/ `4096` tokens | fail-closed 拒绝（`deny`），不会退回人工审批面板 |
 
 ```json

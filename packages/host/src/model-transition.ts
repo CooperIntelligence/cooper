@@ -40,6 +40,7 @@ export async function compactForModel(
   await prepareContext({
     messages: candidate, tools: budget.specs, provider, model: config.model,
     config: budget.context, signal, useProviderEstimate: true, preserveLatestVisible: true,
+    requireFit: true,
     summarizer,
   });
   return candidate;

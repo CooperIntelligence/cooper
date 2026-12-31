@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
+import { createServer } from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import Anthropic from "@anthropic-ai/sdk";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   attachmentDir,
@@ -16,8 +18,8 @@ import { estimateImageTokens, estimateMessageTokens, estimateTextTokens, estimat
 import { pruneToolOutputs } from "../src/context/prune.js";
 import { summarizeMessages } from "../src/context/summarize.js";
 import { OpenAICompatibleProvider, toOpenAIMessages } from "../src/provider/openai-compatible.js";
-import { toInputItems } from "../src/provider/openai-responses.js";
-import { toAnthropicMessages } from "../src/provider/anthropic.js";
+import { OpenAIResponsesProvider, toInputItems } from "../src/provider/openai-responses.js";
+import { AnthropicProvider, toAnthropicMessages } from "../src/provider/anthropic.js";
 import type { Provider, ProviderEvent } from "../src/provider/types.js";
 import { SessionWriter, loadSession } from "../src/session.js";
 import { viewImageTool } from "../src/tools/image.js";
@@ -618,6 +620,174 @@ describe("Chat Completions tool result images projection", () => {
     expect(textOnlyProvider.estimateInputTokens({ model: "m", messages, tools: [] })).toBe(
       estimateTextTokens(JSON.stringify(textOnlyWire)) + estimateToolSpecTokens([]),
     );
+  });
+
+  it("counts image geometry tokens in Anthropic and Responses wire estimates", () => {
+    const home = tempDir("cooper-other-providers-est-home-");
+    const image = namedImage(png(2000, 2000), "big.png", home);
+    const messages: Message[] = [
+      { role: "assistant", content: "check", toolCalls: [{ id: "c1", name: "view_image", arguments: "{}" }] },
+      { role: "tool", toolCallId: "c1", content: "Viewed.", images: [image] },
+    ];
+    const withoutImages: Message[] = [
+      messages[0]!,
+      { role: "tool", toolCallId: "c1", content: "Viewed." },
+    ];
+    const imageTokens = estimateImageTokens(image);
+
+    for (const provider of [
+      new AnthropicProvider({ apiKey: "test", attachmentHome: home }),
+      new OpenAIResponsesProvider({ apiKey: "test", baseURL: "https://api.openai.com/v1", attachmentHome: home }),
+    ]) {
+      const withImage = provider.estimateInputTokens!({ model: "m", messages, tools: [] });
+      const textOnly = provider.estimateInputTokens!({ model: "m", messages: withoutImages, tools: [] });
+      expect(withImage - textOnly).toBeGreaterThanOrEqual(imageTokens);
+      expect(withImage - textOnly).toBeLessThan(imageTokens + 500);
+    }
+  });
+
+  it("counts thinking after image tool results in Anthropic wire estimates with stream-matching anchors", async () => {
+    const home = tempDir("cooper-anth-est-img-think-");
+    const image = namedImage(png(800, 600), "shot.png", home);
+    const longThinking = "alpha beta gamma ".repeat(900);
+    const sse = (type: string, payload: unknown) => `event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`;
+    const start = sse("message_start", {
+      type: "message_start",
+      message: { id: "msg_1", type: "message", role: "assistant", model: "m", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 } },
+    });
+    const end = (reason: string) =>
+      sse("message_delta", { type: "message_delta", delta: { stop_reason: reason, stop_sequence: null }, usage: { output_tokens: 5 } }) +
+      sse("message_stop", { type: "message_stop" });
+    const first =
+      start +
+      sse("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: longThinking, signature: "sig-img-anchor" } }) +
+      sse("content_block_stop", { type: "content_block_stop", index: 0 }) +
+      sse("content_block_start", { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } }) +
+      sse("content_block_delta", { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "plan" } }) +
+      sse("content_block_stop", { type: "content_block_stop", index: 1 }) +
+      end("end_turn");
+    const second =
+      start +
+      sse("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }) +
+      sse("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "next" } }) +
+      sse("content_block_stop", { type: "content_block_stop", index: 0 }) +
+      end("end_turn");
+
+    const bodies: string[] = [];
+    const client = new Anthropic({
+      apiKey: "test",
+      baseURL: "https://anthropic.example.test",
+      maxRetries: 0,
+      fetch: async (_url, init) => {
+        bodies.push(String(init?.body));
+        return new Response(bodies.length === 1 ? first : second, { headers: { "content-type": "text/event-stream" } });
+      },
+    });
+    const provider = new AnthropicProvider({ apiKey: "test", attachmentHome: home, client });
+    const messages: Message[] = [
+      { role: "user", content: "inspect screenshot" },
+      { role: "assistant", content: "", toolCalls: [{ id: "c1", name: "view_image", arguments: "{}" }] },
+      { role: "tool", toolCallId: "c1", content: "Viewed.", images: [image] },
+    ];
+
+    for await (const _event of provider.stream({ model: "m", messages, tools: [] })) {
+      if (_event.type === "done") {
+        messages.push({
+          role: "assistant",
+          content: _event.message.content,
+          ...( _event.message.toolCalls ? { toolCalls: _event.message.toolCalls } : {}),
+          ...(_event.message.continuation ? { continuation: _event.message.continuation } : {}),
+        });
+      }
+    }
+    for await (const _event of provider.stream({ model: "m", messages, tools: [] })) {
+      // Drain second request to capture its exact wire body.
+    }
+    // Real wire still replays the signed thinking produced after the image result.
+    expect(bodies[1]).toContain("sig-img-anchor");
+
+    const tail = messages.at(-1)!;
+    const bareTail: Message = tail.role === "assistant"
+      ? { role: "assistant", content: tail.content, ...(tail.toolCalls ? { toolCalls: tail.toolCalls } : {}) }
+      : tail;
+    const withoutContinuation = [...messages.slice(0, -1), bareTail];
+
+    // Estimate must not need the attachment file on disk either.
+    fs.rmSync(path.join(attachmentDir(home), image.ref.id));
+    const withThinking = provider.estimateInputTokens!({ model: "m", messages, tools: [] });
+    const baseline = provider.estimateInputTokens!({ model: "m", messages: withoutContinuation, tools: [] });
+    const thinkingTokens = estimateTextTokens(longThinking);
+    expect(withThinking - baseline).toBeGreaterThanOrEqual(thinkingTokens - 20);
+    expect(withThinking - baseline).toBeLessThan(thinkingTokens + 200);
+  });
+
+  it("counts reasoning after image tool results in Responses wire estimates with stream-matching anchors", async () => {
+    const home = tempDir("cooper-resp-est-img-think-");
+    const image = namedImage(png(800, 600), "shot.png", home);
+    const longThinking = "delta epsilon zeta ".repeat(900);
+    const bodies: string[] = [];
+    const server = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      bodies.push(Buffer.concat(chunks).toString("utf8"));
+      const output = bodies.length === 1
+        ? [
+            { type: "reasoning", id: "rs_img_1", summary: [], content: [{ type: "reasoning_text", text: longThinking }], encrypted_content: "opaque-encrypted-blob" },
+            { type: "message", id: "msg1", status: "completed", role: "assistant", content: [{ type: "output_text", text: "plan", annotations: [] }] },
+          ]
+        : [{ type: "message", id: "msg2", status: "completed", role: "assistant", content: [{ type: "output_text", text: "next", annotations: [] }] }];
+      const completed = {
+        id: "r1", object: "response", created_at: 1, status: "completed", model: "m", output,
+        parallel_tool_calls: true, tool_choice: "auto", tools: [], top_p: 1, metadata: {},
+      };
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(`event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response: completed })}\n\n`);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (address === null || typeof address === "string") throw new Error("Expected TCP server address");
+    try {
+      const provider = new OpenAIResponsesProvider({
+        apiKey: "test",
+        baseURL: `http://127.0.0.1:${address.port}/v1`,
+        attachmentHome: home,
+      });
+      const messages: Message[] = [
+        { role: "user", content: "inspect screenshot" },
+        { role: "assistant", content: "", toolCalls: [{ id: "c1", name: "view_image", arguments: "{}" }] },
+        { role: "tool", toolCallId: "c1", content: "Viewed.", images: [image] },
+      ];
+      for await (const event of provider.stream({ model: "m", messages, tools: [] })) {
+        if (event.type === "done") {
+          messages.push({
+            role: "assistant",
+            content: event.message.content,
+            ...(event.message.toolCalls ? { toolCalls: event.message.toolCalls } : {}),
+            ...(event.message.continuation ? { continuation: event.message.continuation } : {}),
+          });
+        }
+      }
+      for await (const _event of provider.stream({ model: "m", messages, tools: [] })) {
+        // Drain second request to capture its exact wire body.
+      }
+      expect(bodies[1]).toContain("opaque-encrypted-blob");
+
+      const tail = messages.at(-1)!;
+      const bareTail: Message = tail.role === "assistant"
+        ? { role: "assistant", content: tail.content, ...(tail.toolCalls ? { toolCalls: tail.toolCalls } : {}) }
+        : tail;
+      const withoutContinuation = [...messages.slice(0, -1), bareTail];
+
+      fs.rmSync(path.join(attachmentDir(home), image.ref.id));
+      const withThinking = provider.estimateInputTokens!({ model: "m", messages, tools: [] });
+      const baseline = provider.estimateInputTokens!({ model: "m", messages: withoutContinuation, tools: [] });
+      const thinkingTokens = estimateTextTokens(longThinking);
+      expect(withThinking - baseline).toBeGreaterThan(thinkingTokens * 0.85);
+      expect(withThinking - baseline).toBeLessThan(thinkingTokens + 300);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   it("keeps session JSONL and resumed history free of the synthesized user message", () => {

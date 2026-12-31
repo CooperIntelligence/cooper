@@ -6,9 +6,9 @@
 
 ## 输入预算
 
-[`estimator.ts`](../packages/core/src/context/estimator.ts) 不依赖厂商 tokenizer，按字符启发式估算：CJK 每字符 1.1 token，其余每 3.6 字符 1 token（单一的「字符数 ÷ 4」会把中文低估 3–4 倍）。每条消息固定开销 4，assistant 的每个工具调用再加 8 加上参数文本；`continuation.payload` 与工具 schema 每次请求都会重发，因此都计入总量。
+[`estimator.ts`](../packages/core/src/context/estimator.ts) 提供不依赖厂商 tokenizer 的字符启发式估算：CJK 每字符 1.1 token，其余每 3.6 字符 1 token（单一的「字符数 ÷ 4」会把中文低估 3–4 倍）。每条消息固定开销 4，assistant 的每个工具调用再加 8 加上参数文本；启发式中 continuation 只计未标 `stale` 的载荷（已 `stale` 的签名/thinking 在适配器 wire 投影时会被剥离，不再发送）。**默认输入预算优先使用适配器的 `estimateInputTokens()`**（`useProviderEstimate` 缺省或为 `true`，传 `false` 才强制用启发式）：Anthropic、Responses、Chat 三个适配器都按真实 wire 投影只统计符合重放条件的 continuation（不重复计算 `text`/`tool_use`）并额外计入工具结果图片的几何 token。Anthropic 与 Responses 的滚动 `historyAnchor` 哈希在 `stream` 与 `estimateInputTokens` 中都对图片 `data`/`image_url` 归一化为固定标记后再推进（纯文本项哈希不变），估算模式使用同构空图片块而不读磁盘附件，因此图片工具结果之后 assistant 的 thinking/reasoning 在锚点匹配时照常计入估算。`TUI /status`、手动 `/compact` 预检、主循环压缩和切模型预算因此共用同一套 wire 估算口径。
 
-端点返回的输入用量会逐轮校准估算：观测比值限制在 `[0.5, 1.5]`，首个样本直接采用，之后按 `0.7 × 旧 + 0.3 × 新` 加权，样本最多 50 个。档位切换等场景可用适配器对真实请求格式的估算（`estimateInputTokens`），再乘同一个校准系数。
+端点返回的输入用量会逐轮校准基线估算（基线取未乘校准系数的 `estimateInputTokens` 或启发式估值）：观测比值 = 实际输入 token（含 cache 桶）÷ 未校准基线，限制在 `[0.5, 1.5]`，首个样本直接采用，之后按 `0.7 × 旧 + 0.3 × 新` 加权，样本最多 50 个。请求展示/预算用的估算再乘同一个校准系数。Desktop（`Chat.calibrationState`）与 TUI（ref）在同一会话内跨多次 `runAgent`（含 Continue）保留该系数，模型 ID 变化时自动重置；headless 单次运行内使用局部校准。
 
 [`window.ts`](../packages/core/src/context/window.ts) 用**有序正则表**推断模型窗口，首个命中即生效；全部不命中按 200,000 tokens 并标记 `assumed`（`/status` 会显示 `(assumed)`）。这张表是启发式而非承诺：高估可以靠端点拒绝后的重试存活，低估只会让压缩更早发生。
 
@@ -24,25 +24,27 @@ limit     = floor(budget * 0.92)
 
 ## 压缩
 
-[`prepareContext()`](../packages/core/src/context/budget.ts) 在副本上尝试压缩，只有结果确实更小时才提交；先便宜后昂贵，逐级降级：
+[`prepareContext()`](../packages/core/src/context/budget.ts) 在副本上尝试压缩，只有至少一步确实让估算变小才提交；先便宜后昂贵，逐级降级：
 
 | 阈值（占可用预算） | 动作 |
 | --- | --- |
-| 65% | 把较早的工具输出原位替换为存根。保留最近 8 条，不够再降到 4 条、2 条；只 stub 长于 1,000 字符的结果，若 stub 反而不省则跳过 |
-| 80% | 分块摘要较早的完整消息组。保留量为 `max(1024, 目标 − 1200)`，目标是可用预算的 45%；前缀不足 2,400 token 时不值得调用摘要器，直接跳过 |
-| 92% | 先 stub 未决的大工具结果，再从最旧的完整消息组开始删除，直到降到 45% 目标；删不动（单条超大消息主导）就整体回滚，保留原历史 |
+| `pruneAt`（默认 65%） | 把较早的工具输出原位替换为存根。`keepRecent` 依次取 `[keepRecentToolResults, 4, 2]`，某一档没有可剪结果（`pruned === 0`）时**继续降档**而不是 `break`；只 stub 长于 1,000 字符的结果，stub 不省则跳过。相邻 prune 动作合并为一条记录 |
+| `summarizeAt`（默认 80%） | 在 `summarizer !== null` 且摘要熔断未暂停时分块摘要较早的完整消息组。保留量为 `max(1024, 目标 − 1200)`，目标是可用预算的 45%；前缀不足 2,400 token 时跳过。摘要异常、超时、空文本、半截输出或「不回本」都**不阻塞请求**，也不在此区间触发丢组 |
+| `hardLimit`（默认 92%，或 `force`） | 先把末尾一组非 tool 消息之后的未决工具结果按 `minChars: 0` 尝试 stub（`reclaimed <= 0` 的仍跳过），仍超再从最旧的完整组开始删除：普通模式降到 `summarizeLimit`（默认 80%）即停，`force` 模式降到 `targetAfterSummary`（默认 45% 的目标预算）才停；若本步删了组但估算没变小则只回滚本步，保留前面已成功的 prune/摘要 |
 
 不变量：
 
 - 开头的连续 system 块永不压缩；最新一组即使超预算也保留。
 - [`groupMessages()`](../packages/core/src/context/groups.ts) 把 assistant 工具调用与其全部结果视为原子组，压缩只能发生在组边界，工具结果只 stub 不删除——协议要求每个调用都有结果。显式 Skill 通知与其附带的用户请求也成一组。
-- 摘要替换成一条带固定前缀的 user 消息，预算 1,200 token，分块大小默认取 `min(60_000, max(8_000, 可用预算 × 0.5))`；当指定了独立 `summarizer`（辅助任务槽位）且其目标模型 `contextWindow` 小于当前主窗口时，分块上限改按目标模型窗口输入预算（`targetBudget × 0.8`，上下限保护）收窄，避免小窗口摘要模型溢出。**摘要失败绝不阻塞请求**：异常被吞掉继续走截断，摘要「不回本」则还原前缀；传入 `summarizer: null` 时直接跳过模型摘要走本地截断。摘要请求成功时，各分块与最终合并请求的 usage 会汇总到该 `summarize` 动作并携带实际摘要 `model`，供运行账本计入总 token 并在 `compactionDetails` 分账；失败或回滚的摘要不伪造 usage。
+- **没有 active-tool-round 前缀锁**：`Provider` 不提供 `protectedToolHistoryLength()`，压缩从不因处于工具轮而冻结 `latest` 之前的全部历史，也不因本地估算超过 `hardLimit` 在主循环里抛错拒发。前缀编辑后受影响的 thinking 由适配器在 **wire 投影**时剥掉（`stale` 或 `historyAnchor` 不匹配），`tool_use` 与 `tool_result` 配对保持不变。
+- 摘要替换成一条带固定前缀的 user 消息，预算 1,200 token，分块 token 上限默认取 `min(60_000, max(8_000, 可用预算 × 0.5))`；`chunkMessages` 按**渲染后文本**（`renderMessage` 截断后、不含 continuation）估算分块，不再按含 continuation 的原始全文切块。当指定了独立 `summarizer`（辅助任务槽位）且其目标模型 `contextWindow` 小于当前主窗口时，`chunkTokens` 上限改按目标模型窗口输入预算（`targetBudget × 0.8`，上下限保护）收窄。**多块摘要合并（fold）不经 `renderMessage` 的 1,200 字符截断**：直接拼接完整 `PART i` partial，输入超过 `chunkTokens` 预算时按预算分批折叠直到剩 1 份（任何 partial 都不会被截掉后半段或丢失），保证 fold 请求大小有界。摘要必须收到 `done` 且 `finishReason` 不是 `length` / `max_tokens` / `model_context_window_exceeded` / `content_filter` / `refusal` / `pause_turn`，且文本非空才算成功；流未发 `done` 即结束视为失败。用户取消（abort）不被摘要 `catch` 吞掉，直接向上传播。摘要成功提交时，各分块与最终合并请求的 usage 会汇总到该 `summarize` 动作并携带实际摘要 `model`；失败或回滚的摘要不报告 usage。
+- **摘要熔断**：`runAgentLoop` 每次运行维护一个 `summaryCircuit`（`failures` / `paused`）。每次摘要抛错、空文本或「不回本」计 1 次失败，成功提交摘要则清零；连续累计达 **3** 次后 `paused = true`，本次运行后续 `prepareContext` 调用跳过模型摘要，但**本地 prune、超 hard limit 的组丢弃和正常主请求照常执行**。传入 `summarizer: null` 时同样跳过模型摘要，只做本地剪枝与超 hard limit 的本地兜底。
 - 删除的组会留下一条占位 user 消息，提示模型重新读文件或重跑命令。
 - 最新的权限模式通知必须存活：被摘要或删除带走时原样重挂，保证模式始终对模型可见。
-- 有动作时调用 [`invalidatePrefixContinuations()`](../packages/core/src/provider/continuation.ts)，把依赖被编辑前缀的续传数据标记为 `stale`，见 [模型协议与档位](providers.md)。
-- 仍超限时抛错并保留原历史；若适配器要求保留进行中的工具轮（`protectedToolHistoryLength > 0`），只能 stub 新追加的结果，错误信息会说明原因。
+- 有动作时调用 [`invalidatePrefixContinuations()`](../packages/core/src/provider/continuation.ts)，把依赖被编辑前缀的非 `message` 续传标记为 `stale`（payload 保留用于可见块投影，适配器过滤其 thinking），见 [模型协议与档位](providers.md)。
+- **`requireFit` 显式预算收敛**：只有显式传 `requireFit: true`（如切模型/恢复会话预算预检 `compactForModel()`）时，最终估算仍高于 `hardLimit` 才抛 `Context exceeds the configured limit (...)`，且不改动调用方的原始 `messages`。默认 `requireFit` 为 false 时，即使压缩后仍高于内部 `hardLimit` 也提交已取得的缩减并返回动作，把请求交给模型端点裁决。
 
-端点以「上下文过长」拒绝时，[`runAgent()`](../packages/core/src/agent.ts) 在**本轮尚未向用户输出任何文本**的前提下，把上一次估算减半作为新预算强制压缩，至多重试一次；没有产生任何动作就原样抛出。
+端点返回上下文/窗口溢出错误（HTTP 413、`code: "context_length_exceeded"`、`prompt is too long`、明确的 context length/window `exceeded`/`reached` 或 `maximum context length/window`、`model_context_window_exceeded` 等；`429`、`code: "rate_limit_exceeded"`/`insufficient_quota`/`too_many_requests`、`per min`/`TPM`/`RPM`/每分钟每天速率限制与配额错误被明确排除；裸 `exceeds the maximum`、单独的 `context window` 字样或文档 URL 不判为溢出）时，[`runAgent()`](../packages/core/src/agent.ts) 在**可安全重试流**（未输出回答正文，且 `retryAfterReasoning` 允许）的前提下，在**候选副本**上以 `budgetOverride = floor(estimated / 2)`（`estimated` 为本次被拒请求的校准后估算）强制压缩，且**仅当压缩返回了动作并且压缩后的估算严格小于被拒时的估算**才提交回原历史、发出 `context-compacted` 事件并重发；每个模型轮次最多强制压缩重试一次。若不满足重试条件，原历史完全不变并抛出**原始 provider 错误**；重发后仍失败则抛出该次请求的 provider 错误（绝不替换为本地预算拒发错误），会话保持可回放，用户下一轮仍可继续发送或切换模型。
 
 ## 持久化与恢复
 
@@ -92,4 +94,4 @@ limit     = floor(budget * 0.92)
 - 调度与兜底：首条非 runtime 非空用户消息落盘后立即后台调度（输入取首条用户消息前 4,000 字符），每条会话每个进程最多尝试一次（进程内 `scheduledTitleIds` 去重 + 已有 `model`/`user` sidecar 跳过）。模型、effort 与输出预算来自 `auxiliary.tasks.title` 槽位；请求超时 60 秒，失败/超时/空结果/不完整无正文一律保留 `preview` 不换模型重试，也不在后续用户消息上自动重试。退出进程/窗口时 abort 在途任务，未落盘则下次自然显示 `preview`。
 - `/rename <title>`（TUI 与 Desktop 共用 `@cooper/host/commands` 注册）：同样的单行规范化与 120 UTF-8 字节上限，写 `source: "user"` 永久钉住标题并中止该会话在途自动标题；空标题报用法错误，无已落盘 `.jsonl`（`--no-session` 或尚未发首条消息的新会话）报不可用且不创建孤儿 sidecar。手动删掉 `.jsonl` 留下的孤儿 `.title.json` 不会出现在 `listSessions` 中。
 
-相关测试：[估算](../packages/core/test/estimator.test.ts)、[分组](../packages/core/test/groups.test.ts)、[压缩与预算](../packages/core/test/context.test.ts)、[会话与恢复](../packages/core/test/session.test.ts)、[完整性截断与恢复](../packages/core/test/session-integrity.test.ts)、[会话标题 sidecar](../packages/core/test/session-title.test.ts)、[辅助模型路由与标题生成](../apps/cli/test/auxiliary-routing.test.ts)、[图片附件与工具图片](../packages/core/test/images.test.ts)、[恢复视图](../apps/cli/test/session-view.test.ts)、[启动模式](../apps/cli/test/args.test.ts)、[无头存档往返](../apps/cli/test/headless.test.ts)。
+相关测试：[估算](../packages/core/test/estimator.test.ts)、[分组](../packages/core/test/groups.test.ts)、[压缩与预算](../packages/core/test/context.test.ts)、[摘要分块与合并](../packages/core/test/summarize.test.ts)、[会话与恢复](../packages/core/test/session.test.ts)、[完整性截断与恢复](../packages/core/test/session-integrity.test.ts)、[会话标题 sidecar](../packages/core/test/session-title.test.ts)、[辅助模型路由与标题生成](../apps/cli/test/auxiliary-routing.test.ts)、[图片附件与工具图片](../packages/core/test/images.test.ts)、[恢复视图](../apps/cli/test/session-view.test.ts)、[启动模式](../apps/cli/test/args.test.ts)、[无头存档往返](../apps/cli/test/headless.test.ts)。

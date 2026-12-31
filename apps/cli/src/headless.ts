@@ -443,7 +443,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
         : undefined,
       contextBudget: config.context,
       summarizer: resolveSummaryTarget(config, { model: config.model, contextWindow: config.context.window, provider }),
-      useProviderEstimate: Boolean(config.modelSelection?.tier),
+      useProviderEstimate: true,
       preserveFittingInitialHistory: resumed !== null && resumed !== undefined && needsResumeBudgetCheck(config, resumed.modelSelection),
       signal,
       beforeTool: run?.beforeTool,

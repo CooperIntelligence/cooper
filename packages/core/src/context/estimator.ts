@@ -55,6 +55,16 @@ export function estimateImageTokens(image: ImageBlock): number {
   );
 }
 
+/** Image tokens carried by tool results; wire estimators add these when projecting without image bytes. */
+export function estimateMessageImageTokens(messages: Message[]): number {
+  let total = 0;
+  for (const message of messages) {
+    if (message.role !== "tool" || message.images === undefined) continue;
+    for (const image of message.images) total += estimateImageTokens(image);
+  }
+  return total;
+}
+
 export function estimateMessageTokens(message: Message): number {
   let tokens = MESSAGE_OVERHEAD + estimateTextTokens(message.content);
   if (message.role === "tool" && message.images !== undefined) {
@@ -68,9 +78,15 @@ export function estimateMessageTokens(message: Message): number {
         estimateTextTokens(call.arguments);
     }
   }
-  // Continuation payloads are resent on every request and billed as input
-  // tokens. Encrypted/signed blocks are opaque but still occupy the window.
-  if (message.role === "assistant" && message.continuation !== undefined) {
+  // Heuristic fallback only: stale continuations have their prefix-dependent
+  // blocks stripped by adapters before sending, so their payloads are not
+  // input tokens. Adapters that implement estimateInputTokens project the
+  // actual wire payload (avoiding duplicated text/tool_use blocks entirely).
+  if (
+    message.role === "assistant" &&
+    message.continuation !== undefined &&
+    message.continuation.stale !== true
+  ) {
     tokens += estimateTextTokens(JSON.stringify(message.continuation.payload));
   }
   return tokens;
@@ -96,6 +112,8 @@ export function estimateConversationTokens(
 /**
  * Multiplier learned from real `usage` numbers reported by the provider.
  * Starts at 1 (trust the heuristic) and blends toward the observed ratio.
+ * `estimatedTokens` must be the uncalibrated baseline estimate, not one that
+ * already had `previous.ratio` applied.
  */
 export type Calibration = { ratio: number; samples: number };
 

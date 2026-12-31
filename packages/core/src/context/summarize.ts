@@ -2,7 +2,7 @@ import type { Message, ToolCall } from "../types.js";
 import { imagePlaceholder } from "../attachments.js";
 import type { Provider, ProviderCost, TokenUsage } from "../provider/types.js";
 import type { ReasoningEffort } from "../model-selection.js";
-import { estimateMessageTokens } from "./estimator.js";
+import { estimateTextTokens } from "./estimator.js";
 import { groupMessages, toolCallIndex } from "./groups.js";
 
 export const DEFAULT_SUMMARY_REASONING_EFFORT: ReasoningEffort = "low";
@@ -87,12 +87,13 @@ export function chunkMessages(
   const chunks: Message[][] = [];
   let current: Message[] = [];
   let tokens = 0;
+  // Price what summarizeChunk actually sends: rendered, bounded text without
+  // continuation payloads, not raw tool outputs or continuation JSON.
+  const calls = toolCallIndex(messages);
 
   for (const group of groupMessages(messages)) {
-    const groupTokens = group.messages.reduce(
-      (sum, message) => sum + estimateMessageTokens(message),
-      0,
-    );
+    const rendered = group.messages.map((message) => renderMessage(message, calls)).join("\n\n");
+    const groupTokens = estimateTextTokens(rendered);
     if (current.length > 0 && tokens + groupTokens > maxTokens) {
       chunks.push(current);
       current = [];
@@ -118,13 +119,20 @@ async function summarizeChunk(
   messages: Message[],
   options: SummarizeOptions,
 ): Promise<string> {
-  const budgetTokens = options.budgetTokens ?? 1200;
   const calls = toolCallIndex(messages);
   const transcript = messages
     .map((message) => renderMessage(message, calls))
     .join("\n\n");
+  return summarizeTranscript(transcript, options.budgetTokens ?? 1200, options);
+}
 
+async function summarizeTranscript(
+  transcript: string,
+  budgetTokens: number,
+  options: SummarizeOptions,
+): Promise<string> {
   let text = "";
+  let completed = false;
   for await (const event of options.provider.stream({
     model: options.model,
     messages: [
@@ -145,14 +153,87 @@ async function summarizeChunk(
     if (event.type === "text") {
       text += event.delta;
     } else if (event.type === "done") {
+      completed = true;
       options.onUsage?.(event.usage, event.cost);
+      if (
+        event.finishReason !== null &&
+        [
+          "length",
+          "max_tokens",
+          "model_context_window_exceeded",
+          "content_filter",
+          "refusal",
+          "pause_turn",
+        ].includes(event.finishReason)
+      ) {
+        throw new Error(`Summarizer stopped before completion (${event.finishReason}).`);
+      }
       if (event.message.content) text = event.message.content;
     }
   }
 
+  options.signal?.throwIfAborted();
+  if (!completed) throw new Error("Provider stream ended before summary completion.");
   const trimmed = text.trim();
   if (trimmed.length === 0) throw new Error("Summarizer returned no text.");
   return trimmed;
+}
+
+function renderFoldBatch(partials: readonly string[]): string {
+  return partials.map((partial, index) => `PART ${index + 1}:\n${partial}`).join("\n\n");
+}
+
+/**
+ * Groups partials into batches small enough for one fold request. Never relies
+ * on renderMessage, which would truncate partials to MAX_MESSAGE_CHARS. When
+ * single partials exceed the token budget, falls back to pairing so every
+ * round strictly reduces the number of partials.
+ */
+function groupFoldBatches(partials: readonly string[], maxInputTokens: number): string[][] {
+  const batches: string[][] = [];
+  let batch: string[] = [];
+  for (const partial of partials) {
+    if (batch.length > 0 && estimateTextTokens(renderFoldBatch([...batch, partial])) > maxInputTokens) {
+      batches.push(batch);
+      batch = [partial];
+    } else {
+      batch.push(partial);
+    }
+  }
+  if (batch.length > 0) batches.push(batch);
+  if (batches.length < partials.length) return batches;
+
+  const paired: string[][] = [];
+  for (let index = 0; index < partials.length; index += 2) {
+    paired.push(partials.slice(index, index + 2));
+  }
+  return paired;
+}
+
+async function foldPartials(
+  partials: readonly string[],
+  options: SummarizeOptions,
+): Promise<string> {
+  // Always terminates: `current.length` strictly decreases every round (batch
+  // grouping reduces it, otherwise ceil(n/2) pairing reduces it). Batches stay
+  // near `chunkTokens` (floor 2,000); extreme single oversized partials fall
+  // back to pairing bounded by ~2 * maxOutputTokens rather than unbounded input,
+  // and an endpoint rejection there fails summary safely without blocking chat.
+  const maxInputTokens = Math.max(2_000, options.chunkTokens ?? 60_000);
+  const budgetTokens = options.budgetTokens ?? 1200;
+  let current = [...partials];
+  while (current.length > 1) {
+    const batches = groupFoldBatches(current, maxInputTokens);
+    if (batches.length === 1) {
+      return summarizeTranscript(renderFoldBatch(batches[0]!), budgetTokens, options);
+    }
+    const next: string[] = [];
+    for (const batch of batches) {
+      next.push(await summarizeTranscript(renderFoldBatch(batch), budgetTokens, options));
+    }
+    current = next;
+  }
+  return current[0] ?? "";
 }
 
 /**
@@ -174,15 +255,5 @@ export async function summarizeMessages(
 
   if (partials.length === 1) return partials[0] ?? "";
 
-  return summarizeChunk(
-    [
-      {
-        role: "user",
-        content: partials
-          .map((partial, index) => `PART ${index + 1}:\n${partial}`)
-          .join("\n\n"),
-      },
-    ],
-    options,
-  );
+  return foldPartials(partials, options);
 }

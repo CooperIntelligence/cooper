@@ -45,6 +45,8 @@ type Chat = {
   saved?: LoadedSession;
   pendingNotices: Message[];
   preserveFittingHistory: boolean;
+  /** Learned input-token calibration shared across runs of this conversation. */
+  calibrationState: { model?: string; current: { ratio: number; samples: number } };
   lastError?: string;
   recoveryNotice?: string;
 };
@@ -327,6 +329,7 @@ export class DesktopRuntime {
     const preserveFittingHistory = needsResumeBudgetCheck(config, saved?.modelSelection);
     return {
       messages, config, provider, mode: activeMode, pendingNotices, preserveFittingHistory,
+      calibrationState: { current: { ratio: 1, samples: 0 } },
       grants: new SessionGrants(),
       jobOwner: randomUUID(),
       writer: saved?.header.version === 1 ? SessionWriter.from(saved) : null,
@@ -783,7 +786,8 @@ export class DesktopRuntime {
         summarizer: resolveSummaryTarget(chat.config, { model: chat.config.model, contextWindow: chat.config.context.window, provider: chat.provider }), signal,
         // Renderer appends reasoning deltas to an already-visible card with no segment reset.
         retryAfterReasoning: false,
-        useProviderEstimate: Boolean(chat.config.modelSelection?.tier),
+        useProviderEstimate: true,
+        calibrationState: chat.calibrationState,
         preserveFittingInitialHistory: chat.preserveFittingHistory,
         requireCompleteResponse: Boolean(turn),
         beforeTool: turn ? (call, mutable) => {
