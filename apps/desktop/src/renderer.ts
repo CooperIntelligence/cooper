@@ -1,5 +1,6 @@
 import type { ApprovalOutcome } from "@cooper/core";
-import { isSlashInput } from "@cooper/host/commands";
+import { commandDescription, isSlashInput } from "@cooper/host/commands";
+import { languageSettingLabel, resolveLocale, t, type I18nKey, type Language, type TranslateParams } from "@cooper/host/i18n";
 import { approvalBadges } from "./approval-presentation.js";
 import { bindCommandMenu } from "./command-menu.js";
 import { Dropdown } from "./dropdown.js";
@@ -9,6 +10,7 @@ import { formatDuration, formatProcessSummary, formatRelativeTime, groupSessions
 import type { ActiveTool, ApprovalEvent, ChatMessage, DesktopApi, DesktopCommandResult, DesktopDraft, DesktopEvent, DesktopMode, DesktopState, RunDisplay, ToolDisplay } from "./ipc.js";
 import { codeLanguageLabel, renderMarkdown } from "./markdown.js";
 import { bindModelSetup } from "./model-setup.js";
+import { UI_TEXT_BINDINGS } from "./ui-strings.js";
 
 declare global {
   interface Window { cooper: DesktopApi }
@@ -59,6 +61,19 @@ const sendShortcutDropdown = new Dropdown(element<HTMLButtonElement>("send-short
   value: "enter",
   preferAbove: true,
 });
+const languageDropdown = new Dropdown(element<HTMLButtonElement>("language-select"), element("language-menu"), {
+  options: [
+    { value: "auto", label: "Auto (system)" },
+    { value: "zh", label: "中文" },
+    { value: "en", label: "English" },
+  ],
+  value: "auto",
+  preferAbove: true,
+});
+let currentLocale: Language = resolveLocale("auto", navigator.language);
+function tr(key: I18nKey, params?: TranslateParams): string {
+  return t(currentLocale, key, params);
+}
 const composer = element<HTMLFormElement>("composer");
 const sendOptions = element("send-options");
 const model = element("model");
@@ -96,9 +111,9 @@ if (savedShortcut && sendShortcutDropdown.hasOption(savedShortcut)) {
   sendShortcutDropdown.value = savedShortcut;
 }
 function displaySendShortcut(): void {
-  sendButton.title = `Send (${sendShortcutDropdown.selectedLabel})`;
+  sendButton.title = tr("ui.sendWithShortcut", { shortcut: sendShortcutDropdown.selectedLabel });
   const sendKey = sendShortcutDropdown.value === "mod-enter" ? "Ctrl/⌘+Enter" : sendShortcutDropdown.value === "shift-enter" ? "Shift+Enter" : "Enter";
-  element("empty-hint").textContent = `${sendKey} to send · type / for commands`;
+  element("empty-hint").textContent = tr("ui.sendHint", { shortcut: sendKey });
 }
 
 sendShortcutDropdown.trigger.addEventListener("change", () => {
@@ -140,7 +155,48 @@ let tierOptionsKey = "";
 const commandMenu = bindCommandMenu(prompt, element("command-menu-list"), availableCommands, saveCurrentDraft);
 
 function availableCommands() {
-  return DESKTOP_COMMANDS;
+  return DESKTOP_COMMANDS.map((spec) => ({ ...spec, description: commandDescription(spec, tr) }));
+}
+
+function applyLocaleLabels(): void {
+  document.documentElement.lang = currentLocale === "zh" ? "zh-CN" : "en";
+  for (const binding of UI_TEXT_BINDINGS) {
+    const target = document.getElementById(binding.id);
+    if (!target) continue;
+    const value = tr(binding.key);
+    switch (binding.prop) {
+      case "aria-label":
+        target.setAttribute("aria-label", value);
+        break;
+      case "title":
+        (target as HTMLElement).title = value;
+        break;
+      case "placeholder":
+        (target as HTMLTextAreaElement).placeholder = value;
+        break;
+      default:
+        target.textContent = value;
+        break;
+    }
+  }
+  modeDropdown.setOptions([
+    { value: "ask", label: tr("modeOption.ask") },
+    { value: "plan", label: tr("modeOption.plan") },
+    { value: "acceptEdits", label: tr("modeOption.acceptEdits") },
+    { value: "auto", label: tr("modeOption.auto") },
+  ]);
+  modelTierDropdown.placeholder = tr("ui.modelTier");
+  languageDropdown.setOptions([
+    { value: "auto", label: tr("language.autoLabel") },
+    { value: "zh", label: languageSettingLabel("zh", currentLocale) },
+    { value: "en", label: languageSettingLabel("en", currentLocale) },
+  ]);
+  displaySendShortcut();
+  setup.refreshLocale();
+  if (currentApproval) {
+    renderApprovalChrome(currentApproval);
+    renderApprovalPreview(currentApproval);
+  }
 }
 
 function scrollToEnd(): void {
@@ -174,7 +230,7 @@ function updateControls(): void {
   modelTierDropdown.disabled = working || state === null || modelTierDropdown.optionCount === 0;
   prompt.disabled = state === null;
   prompt.readOnly = state?.draft.pending ?? false;
-  prompt.placeholder = "Ask Cooper about your workspace";
+  prompt.placeholder = tr("ui.promptPlaceholder");
   updateSendButton();
   pendingDraft.hidden = !prompt.readOnly;
   keepEditingButton.disabled = working;
@@ -186,16 +242,17 @@ function updateControls(): void {
     if (sendOptions.matches(":popover-open")) sendOptions.hidePopover();
     modeDropdown.close();
     modelTierDropdown.close();
+    languageDropdown.close();
   }
   commandMenu.refresh();
   const stopping = displayedRun?.status === "stopping";
   stopButton.disabled = stopping;
   approvalStopButton.disabled = stopping;
-  const activityText = pendingApproval ? "Approval required" :
-    stopping ? "Stopping…" :
-    activeTools.size > 0 ? "Running tool…" :
-    preparingTool ? "Checking approval…" :
-    retryStatus || (running ? "Working…" : "");
+  const activityText = pendingApproval ? tr("ui.activityApproval") :
+    stopping ? tr("ui.activityStopping") :
+    activeTools.size > 0 ? tr("ui.activityRunningTool") :
+    preparingTool ? tr("ui.activityChecking") :
+    retryStatus || (running ? tr("ui.activityWorking") : "");
   activity.textContent = activityText;
   activity.hidden = !activityText;
 
@@ -577,6 +634,8 @@ function appendReasoning(delta: string): void {
 
 function displayState(next: DesktopState, resetConversation: boolean): void {
   state = next;
+  currentLocale = next.locale;
+  applyLocaleLabels();
   displayedRun = next.run;
   main.dataset.view = next.sessionId === null ? "new" : "chat";
   const workspaceName = next.root.split(/[\\/]/).filter(Boolean).at(-1) ?? next.root;
@@ -585,10 +644,10 @@ function displayState(next: DesktopState, resetConversation: boolean): void {
   workspacePath.title = next.root;
   workspacePath.textContent = next.root;
   openButton.title = next.root;
-  openButton.setAttribute("aria-label", `Workspace ${next.root}. Open or change workspace`);
+  openButton.setAttribute("aria-label", tr("ui.openWorkspaceAria", { root: next.root }));
   newWorkspaceLabel.textContent = next.root;
   newWorkspace.title = next.root;
-  newWorkspace.setAttribute("aria-label", `Change workspace from ${workspaceName}`);
+  newWorkspace.setAttribute("aria-label", tr("ui.changeWorkspaceAria", { name: workspaceName }));
   model.textContent = next.model;
   model.title = next.model;
   model.hidden = next.modelTierOptions.length > 0;
@@ -600,15 +659,16 @@ function displayState(next: DesktopState, resetConversation: boolean): void {
   }
   modelTierDropdown.hidden = next.modelTierOptions.length === 0;
   modelTierDropdown.value = next.modelTier;
+  languageDropdown.value = next.language;
   displaySessionGrants(next.sessionGrants);
   displayWarnings(next.permissionWarnings);
   recoveryBanner.textContent = next.recoveryNotice ?? "";
   recoveryBanner.hidden = !next.recoveryNotice;
   const active = next.sessions.find(({ id }) => id === next.sessionId);
   const title = element("conversation-title");
-  title.textContent = active?.title ?? "New conversation";
+  title.textContent = active?.title ?? tr("ui.newConversation");
   title.title = active?.title ?? "";
-  sessions.replaceChildren(...groupSessionsByDate(next.sessions).flatMap(({ label, items }) => {
+  sessions.replaceChildren(...groupSessionsByDate(next.sessions, Date.now(), currentLocale).flatMap(({ label, items }) => {
     const heading = document.createElement("div");
     heading.className = "session-group-label";
     heading.textContent = label;
@@ -620,7 +680,7 @@ function displayState(next: DesktopState, resetConversation: boolean): void {
       labelSpan.textContent = title;
       const time = document.createElement("span");
       time.className = "session-item-time";
-      time.textContent = formatRelativeTime(updatedAt);
+      time.textContent = formatRelativeTime(updatedAt, Date.now(), currentLocale);
       button.append(labelSpan, time);
       button.title = `${title}\n${id}`;
       if (id === next.sessionId) button.setAttribute("aria-current", "true");
@@ -680,6 +740,7 @@ async function transition(operation: () => Promise<DesktopState | null>, resetCo
     } else if (state) {
       modeDropdown.value = state.mode;
       modelTierDropdown.value = state.modelTier;
+      languageDropdown.value = state.language;
     }
   } catch (error) {
     failed = true;
@@ -687,6 +748,7 @@ async function transition(operation: () => Promise<DesktopState | null>, resetCo
     if (state) {
       modeDropdown.value = state.mode;
       modelTierDropdown.value = state.modelTier;
+      languageDropdown.value = state.language;
     }
   } finally {
     working = false;
@@ -727,7 +789,7 @@ function receive(event: DesktopEvent): void {
       }
       break;
     case "retry":
-      retryStatus = `Reconnecting… attempt ${event.attempt}/${event.maxAttempts}`;
+      retryStatus = tr("ui.retrying", { attempt: event.attempt, maxAttempts: event.maxAttempts });
       break;
     case "accepted": {
       if (!state) break;
@@ -785,19 +847,8 @@ function receive(event: DesktopEvent): void {
       currentApproval = event;
       confirmingSessionGrant = false;
       pendingApproval = event.id;
-      element("approval-title").textContent = event.title;
+      renderApprovalChrome(event);
       renderApprovalPreview(event);
-      approvalBadgesBox.replaceChildren(...approvalBadges(event).map((badge) => {
-        const span = document.createElement("span");
-        span.className = "approval-badge";
-        span.dataset.tone = badge.tone;
-        span.textContent = badge.text;
-        return span;
-      }));
-      approvalChanged.hidden = !event.previewChanged;
-      approvalChanged.textContent = event.previewChanged
-        ? "Target changed since the previous preview. Review the updated diff or command before approving."
-        : "";
       approval.hidden = false;
       sessionConfirm.hidden = true;
       approvalActions.hidden = false;
@@ -822,6 +873,22 @@ function receive(event: DesktopEvent): void {
       break;
   }
   updateControls();
+}
+
+function renderApprovalChrome(event: ApprovalEvent): void {
+  const title = event.title === "Run command" ? tr("approval.runCommand")
+    : event.title === "Approve tool" ? tr("approval.approveTool")
+    : event.title;
+  element("approval-title").textContent = title;
+  approvalBadgesBox.replaceChildren(...approvalBadges(event, currentLocale).map((badge) => {
+    const span = document.createElement("span");
+    span.className = "approval-badge";
+    span.dataset.tone = badge.tone;
+    span.textContent = badge.text;
+    return span;
+  }));
+  approvalChanged.hidden = !event.previewChanged;
+  approvalChanged.textContent = event.previewChanged ? tr("approval.changedNotice") : "";
 }
 
 function renderApprovalPreview(event: ApprovalEvent): void {
@@ -872,13 +939,13 @@ function renderApprovalPreview(event: ApprovalEvent): void {
     if (info.note) {
       const note = document.createElement("p");
       note.className = "command-note";
-      note.textContent = `Note: ${info.note}`;
+      note.textContent = tr("approval.noteLine", { text: info.note });
       box.append(note);
     }
     if (info.review) {
       const review = document.createElement("p");
       review.className = "command-review";
-      review.textContent = `Reviewer note: ${info.review}`;
+      review.textContent = tr("approval.reviewNoteLine", { text: info.review });
       box.append(review);
     }
     const meta = document.createElement("div");
@@ -894,7 +961,9 @@ function renderApprovalPreview(event: ApprovalEvent): void {
 
   const pre = document.createElement("pre");
   pre.className = "approval-plain";
-  pre.textContent = event.preview;
+  pre.textContent = event.preview === "Create an empty file." ? tr("approval.emptyDiff")
+    : event.preview === "No changes." ? tr("approval.noChanges")
+    : event.preview;
   container.append(pre);
 }
 
@@ -968,12 +1037,12 @@ function showCommandOutput(title: string, rows: readonly (readonly [string, stri
 }
 
 function renderGrantsRows(): void {
-  const rows: [string, string][] = sessionGrants.length === 0 ? [["Session grants", "None active"]] :
+  const rows: [string, string][] = sessionGrants.length === 0 ? [[tr("ui.sessionGrants"), tr("ui.noneActive")]] :
     sessionGrants.map((key) => {
       const separator = key.indexOf(":");
       return separator < 0 ? [key, ""] : [key.slice(0, separator), key.slice(separator + 1)];
     });
-  renderCommandOutput("Session permissions (memory only)", rows);
+  renderCommandOutput(tr("ui.sessionGrantsTitle"), rows);
   clearGrantsButton.hidden = sessionGrants.length === 0;
 }
 
@@ -986,8 +1055,8 @@ function presentGrantsDialog(): void {
 function displaySessionGrants(grants: readonly string[]): void {
   sessionGrants = [...grants];
   grantsButton.hidden = sessionGrants.length === 0;
-  grantsButton.textContent = `Grants · ${sessionGrants.length}`;
-  grantsButton.title = sessionGrants.length ? `Active session grants (in memory only):\n${sessionGrants.join("\n")}` : "";
+  grantsButton.textContent = tr("ui.grantsCount", { count: sessionGrants.length });
+  grantsButton.title = sessionGrants.length ? tr("ui.grantsTitle", { list: sessionGrants.join("\n") }) : "";
   if (grantsDialogOpen) renderGrantsRows();
 }
 
@@ -995,7 +1064,7 @@ function displayWarnings(warnings: readonly string[]): void {
   permissionWarnings = [...warnings];
   warningsBox.replaceChildren(...permissionWarnings.map((warning) => {
     const row = document.createElement("p");
-    row.textContent = `Permission rule: ${warning}`;
+    row.textContent = tr("ui.permissionRuleLine", { warning });
     return row;
   }));
   warningsBox.hidden = permissionWarnings.length === 0;
@@ -1004,17 +1073,17 @@ function displayWarnings(warnings: readonly string[]): void {
 function presentCommand({ view, state }: DesktopCommandResult): void {
   switch (view) {
     case "help":
-      showCommandOutput("Commands", availableCommands().map(({ usage, description }) => [usage, description]));
+      showCommandOutput(tr("ui.commandsTitle"), availableCommands().map(({ usage, description }) => [usage, description]));
       break;
     case "status":
-      showCommandOutput("Workspace status", [
-        ["Workspace", state.root],
-        ["Conversation ID", state.sessionId ?? "New conversation"],
-        ["Model", state.model],
-        ["Model tier", state.modelTier === "base" ? "base model" : state.modelTier],
-        ["Approval mode", state.mode],
-        ["Session grants", state.sessionGrants.length ? `${state.sessionGrants.length} active (memory only)` : "none"],
-        ...(state.permissionWarnings.length > 0 ? [["Permission warnings", state.permissionWarnings.join("\n")] as [string, string]] : []),
+      showCommandOutput(tr("ui.workspaceStatus"), [
+        [tr("ui.workspace"), state.root],
+        [tr("ui.conversationId"), state.sessionId ?? tr("ui.newConversation")],
+        [tr("ui.model"), state.model],
+        [tr("ui.modelTier"), state.modelTier === "base" ? tr("ui.baseModel") : state.modelTier],
+        [tr("ui.approvalMode"), state.mode],
+        [tr("ui.sessionGrants"), state.sessionGrants.length ? tr("ui.grantsActiveMemory", { count: state.sessionGrants.length }) : tr("ui.none")],
+        ...(state.permissionWarnings.length > 0 ? [[tr("ui.permissionWarnings"), state.permissionWarnings.join("\n")] as [string, string]] : []),
       ]);
       break;
     case "sessions":
@@ -1024,6 +1093,13 @@ function presentCommand({ view, state }: DesktopCommandResult): void {
       break;
     case "config":
       setup.open();
+      break;
+    case "language":
+      showCommandOutput(tr("language.label"), [
+        [tr("language.settingLabel"), languageSettingLabel(state.language, currentLocale)],
+        [tr("language.label"), tr("language.current", { setting: languageSettingLabel(state.language, currentLocale), resolved: languageSettingLabel(state.locale, currentLocale) })],
+        ["/language", "auto | zh | en"],
+      ]);
       break;
   }
 }
@@ -1057,6 +1133,7 @@ starterChips.addEventListener("click", (event) => {
 });
 modeDropdown.trigger.addEventListener("change", () => { void transition(() => api.setMode(modeDropdown.value as DesktopMode), false); });
 modelTierDropdown.trigger.addEventListener("change", () => { void transition(() => api.setModelTier(modelTierDropdown.value), false); });
+languageDropdown.trigger.addEventListener("change", () => { void transition(() => api.setLanguage(languageDropdown.value), false); });
 allowButton.addEventListener("click", () => { void approve("allow"); });
 allowSessionButton.addEventListener("click", () => {
   if (!pendingApproval || currentApproval?.allowSessionGrant !== true) return;
@@ -1201,8 +1278,9 @@ const setup = bindModelSetup(api, (next) => {
   if (next) displayState(next, false);
   updateControls();
   if (next === null && !state) newWorkspace.focus();
-}, showError);
+}, showError, () => currentLocale);
 settingsButton.addEventListener("click", setup.open);
+applyLocaleLabels();
 updateControls();
 void setup.start();
 void api.getState().then((current) => {

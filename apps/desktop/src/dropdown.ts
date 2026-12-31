@@ -18,7 +18,7 @@ export class Dropdown {
   private readonly labelSpan: HTMLSpanElement;
   private optionsList: DropdownOption[];
   private currentValue: string;
-  private readonly placeholder: string;
+  private placeholderText: string;
   private readonly preferAbove: boolean;
   private highlighted = -1;
   private openState = false;
@@ -27,7 +27,7 @@ export class Dropdown {
     this.trigger = trigger;
     this.menu = menu;
     this.optionsList = config.options ?? [];
-    this.placeholder = config.placeholder ?? "Select…";
+    this.placeholderText = config.placeholder ?? "Select…";
     this.currentValue = config.value ?? "";
     this.preferAbove = config.preferAbove !== false;
 
@@ -82,6 +82,15 @@ export class Dropdown {
 
   get selectedLabel(): string {
     return this.labelSpan.textContent ?? this.currentValue;
+  }
+
+  get placeholder(): string {
+    return this.placeholderText;
+  }
+
+  set placeholder(value: string) {
+    this.placeholderText = value;
+    this.updateLabel();
   }
 
   get optionCount(): number {

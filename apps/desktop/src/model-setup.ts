@@ -1,4 +1,5 @@
 import { Dropdown } from "./dropdown.js";
+import { t, type I18nKey, type Language, type TranslateParams } from "@cooper/host/i18n";
 import { formatErrorMessage } from "./errors.js";
 import type { ConnectionInput, ConnectionStatus, DesktopApi, DesktopState } from "./ipc.js";
 
@@ -6,6 +7,7 @@ export function bindModelSetup(
   api: DesktopApi,
   onReady: (state?: DesktopState | null) => void,
   onError: (error: unknown) => void,
+  getLocale: () => Language = () => "en",
 ) {
   const dialog = document.querySelector<HTMLDialogElement>("#model-setup")!;
   const title = dialog.querySelector("#setup-title")!;
@@ -19,7 +21,7 @@ export function bindModelSetup(
         { value: "openai-responses", label: "OpenAI Responses" },
         { value: "anthropic-messages", label: "Anthropic Messages" },
       ],
-      placeholder: "Select a protocol",
+      placeholder: t(getLocale(), "setup.protocolPlaceholder"),
       preferAbove: false,
     },
   );
@@ -43,6 +45,14 @@ export function bindModelSetup(
   let busy = false;
   let required = false;
   let editing = false;
+  let saveLabelState: "untested" | "tested" = "untested";
+
+  const tr = (key: I18nKey, params?: TranslateParams) => t(getLocale(), key, params);
+
+  function updateLabels(): void {
+    protocol.placeholder = tr("setup.protocolPlaceholder");
+    save.textContent = saveLabelState === "tested" ? tr("setup.saveAndContinue") : tr("setup.saveWithoutTest");
+  }
 
   function setBusy(value: boolean): void {
     busy = value;
@@ -55,6 +65,7 @@ export function bindModelSetup(
     const message = formatErrorMessage(error);
     errorBox.textContent = message;
     errorBox.hidden = false;
+    // Match the English host error codes (host error strings are locale-stable).
     reload.hidden = status?.kind === "invalid" || !/config\.json changed|Reopen model settings/.test(message);
   }
 
@@ -62,7 +73,8 @@ export function bindModelSetup(
     result.hidden = true;
     errorBox.hidden = true;
     reload.hidden = true;
-    save.textContent = "Save without testing";
+    saveLabelState = "untested";
+    updateLabels();
   }
 
   function updateFields(): void {
@@ -72,14 +84,14 @@ export function bindModelSetup(
       protocol.value === status.fields.protocol && address.value.trim() === status.fields.baseURL;
     key.required = !retainsKey;
     keyNote.hidden = !retainsKey;
-    key.placeholder = retainsKey ? "Key is set" : "";
+    key.placeholder = retainsKey ? tr("setup.keyPlaceholderSet") : "";
     const current = status;
     const showTierNote = current !== undefined && current.kind !== "invalid" && current.hasTiers;
     tierNote.hidden = !showTierNote;
     if (showTierNote && current !== undefined) {
       tierNote.textContent = current.activeTier
-        ? `Active tier: ${current.activeTier}. Model ID below edits this tier's model; switch tiers in the composer selector.`
-        : "Active model: base model (no tier). Model ID below edits the top-level model; switch tiers in the composer selector.";
+        ? tr("setup.tierNoteActive", { tier: current.activeTier })
+        : tr("setup.tierNoteBase");
     }
   }
 
@@ -100,7 +112,7 @@ export function bindModelSetup(
       resetFeedback();
       key.value = "";
       const broken = current.kind === "invalid";
-      title.textContent = broken ? "Check model configuration" : required ? "Connect a model" : "Model settings";
+      title.textContent = broken ? tr("setup.titleBroken") : required ? tr("setup.titleConnect") : tr("ui.modelSettings");
       form.hidden = broken;
       invalid.hidden = !broken;
       for (const control of [test, save]) control.hidden = broken;
@@ -128,7 +140,7 @@ export function bindModelSetup(
   async function submit(saveSettings: boolean): Promise<void> {
     if (busy || !status || status.kind === "invalid") return;
     if (!protocol.value) {
-      showError("Select an API protocol.");
+      showError(tr("setup.selectProtocolError"));
       protocol.focus();
       return;
     }
@@ -149,15 +161,16 @@ export function bindModelSetup(
         dialog.close();
         onReady(state);
       } else {
-        result.textContent = "Checking access to the models endpoint…";
+        result.textContent = tr("setup.checking");
         result.hidden = false;
         const response = await api.testConnection(status.revision, input);
         if (response.ok) {
-          result.textContent = "Models endpoint reachable. Cooper checks the selected model on your first message.";
-          save.textContent = "Save and continue";
+          result.textContent = tr("setup.reachable");
+          saveLabelState = "tested";
+          updateLabels();
         } else {
           result.hidden = true;
-          showError(`Model listing failed. ${response.error}`);
+          showError(tr("setup.listingFailed", { error: response.error }));
         }
       }
     } catch (error) {
@@ -187,12 +200,21 @@ export function bindModelSetup(
   });
   dialog.addEventListener("close", () => { protocol.close(); key.value = ""; });
 
+  updateLabels();
   return {
     start: read,
     open() {
       if (busy || dialog.open) return;
       editing = true;
       void read();
+    },
+    refreshLocale() {
+      updateLabels();
+      updateFields();
+      if (status !== undefined) {
+        const broken = status.kind === "invalid";
+        title.textContent = broken ? tr("setup.titleBroken") : required ? tr("setup.titleConnect") : tr("ui.modelSettings");
+      }
     },
   };
 }

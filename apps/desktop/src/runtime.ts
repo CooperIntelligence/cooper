@@ -4,16 +4,17 @@ import { stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
   JobService, SessionGrants, SessionWriter, createRunCommandTool, createAutoReviewer, createSkillTool, diffText, discoverSkills,
-  hasSessionLocks, isDurableSessionVersion, isRuntimeNotice, jobScope, latestRuntimeNotice, listSessions, loadPermissionRules, loadProjectInstructions, loadSession, modelTierNames, newSessionId, permissionModeNotice,
+  hasSessionLocks, isDurableSessionVersion, isLegacyModelTier, isRuntimeNotice, jobScope, latestRuntimeNotice, listSessions, loadPermissionRules, loadProjectInstructions, loadSession, modelTierNames, newSessionId, permissionModeNotice,
   formatSessionRecoveryNotice, resumeSession, runAgent, sessionBackupFile, sessionWriterBusy, sessionsDir, workspaceKey,
   type ApprovalOutcome, type ApprovalRequest, type LoadedSession, type Message, type ModelTier,
   type ModeName, type Provider, type RunPhase, type SkillCatalog, type StopCause, type Tool, type ToolCall,
 } from "@cooper/core";
 import {
   buildSystemPrompt, compactForModel, configureWebSearchTool, createProvider, loadConfig, modelBudget, needsResumeBudgetCheck,
-  prepareTools, selectModelTier, transitionMessage, type Config, type PreparedTools,
+  prepareTools, readSettingsDocument, selectModelTier, transitionMessage, type Config, type PreparedTools,
   writeSettingsDocument, type SettingsDocument,
 } from "@cooper/host";
+import { isLanguageSetting, resolveLocale, systemLocaleFrom, t, type Language, type LanguageSetting } from "@cooper/host/i18n";
 import { parseCommand } from "@cooper/host/commands";
 import { DESKTOP_COMMANDS, type DesktopCommandName } from "./commands.js";
 import type { Draft, DraftStore } from "./drafts.js";
@@ -161,6 +162,7 @@ export class DesktopRuntime {
   private approval?: { event: ApprovalEvent; resolve(outcome: ApprovalOutcome): void };
   private preparingTool = false;
   private activeTool?: ActiveTool;
+  private languageSetting: LanguageSetting = "auto";
 
   constructor(
     private readonly emit: (event: DesktopEvent) => void,
@@ -168,7 +170,34 @@ export class DesktopRuntime {
     private readonly home?: string,
     private readonly useV2 = hasSessionLocks(),
     private readonly confirmCompaction?: (request: CompactionConfirmRequest) => Promise<boolean>,
+    private readonly options?: { systemLocale?: () => string },
   ) {}
+
+  /** Effective UI language for interface chrome only; model-facing text stays English. */
+  locale(): Language {
+    const systemLocale = this.options?.systemLocale?.() ??
+      systemLocaleFrom(process.env, Intl.DateTimeFormat().resolvedOptions().locale);
+    return resolveLocale(this.languageSetting, systemLocale);
+  }
+
+  setLanguage(language: string): DesktopState {
+    this.requireIdle();
+    const { workspace, chat } = this.current();
+    const value = language.trim().toLowerCase();
+    if (!isLanguageSetting(value)) {
+      throw new Error(t(this.locale(), "language.invalid", { value: language.trim() }));
+    }
+    const document = readSettingsDocument(this.home);
+    writeSettingsDocument(document, { ...document.raw, language: value });
+    this.languageSetting = value;
+    workspace.config = {
+      ...workspace.config,
+      language: value,
+      sources: { ...workspace.config.sources, language: "config" },
+    };
+    chat.config = { ...chat.config, language: value };
+    return this.snapshot(workspace, chat);
+  }
 
   getState(): DesktopState | null {
     if (!this.workspace || !this.chat) return null;
@@ -186,10 +215,11 @@ export class DesktopRuntime {
     this.requireIdle();
     const workspace = this.workspace;
     const chat = this.chat;
-    const selected = selectModelTier(config, tier !== undefined ? tier : chat?.config.modelSelection?.tier);
+    const selected = selectModelTier(config, tier !== undefined ? tier : chat?.config.modelSelection?.tier, chat?.config.modelSelection);
     const provider = createProvider(selected);
     if (!workspace || !chat) {
       writeSettingsDocument(document, values);
+      this.languageSetting = config.language;
       return null;
     }
 
@@ -217,6 +247,7 @@ export class DesktopRuntime {
       workspace.tools = tools;
       chat.config = selected;
       chat.provider = provider;
+      this.languageSetting = config.language;
       chat.preserveFittingHistory ||= checkBudget;
       return this.snapshot(workspace, chat);
     });
@@ -234,6 +265,7 @@ export class DesktopRuntime {
     const root = resolve(directory);
     if (!(await stat(root)).isDirectory()) throw new Error(`Not a directory: ${root}`);
     const config = loadConfig({ home: this.home });
+    this.languageSetting = config.language;
     const userHome = this.home === undefined ? undefined : dirname(this.home);
     const [instructions, skills] = await Promise.all([
       loadProjectInstructions(root, { home: userHome }),
@@ -274,7 +306,7 @@ export class DesktopRuntime {
   }
 
   private createChat(workspace: Workspace, saved?: LoadedSession, mode?: DesktopMode): Chat {
-    const config = selectModelTier(workspace.config, saved?.modelSelection?.tier);
+    const config = selectModelTier(workspace.config, saved?.modelSelection?.tier, saved?.modelSelection);
     const activeMode = mode ?? config.defaultMode ?? "ask";
     const system = buildSystemPrompt({
       root: workspace.root, desktop: true, interactive: true,
@@ -397,6 +429,9 @@ export class DesktopRuntime {
     const command = parseCommand(input, DESKTOP_COMMANDS);
     if (command.kind === "prompt") return { kind: "message", state: await this.send(command.text) };
     if (command.kind === "unknown") {
+      if (isLegacyModelTier(command.name)) {
+        return { kind: "command-error", message: t(this.locale(), "tier.retiredCommand", { command: `/${command.name}` }) };
+      }
       return { kind: "command-error", message: `Unknown command /${command.name}. Type /help to list commands.` };
     }
     try {
@@ -411,7 +446,7 @@ export class DesktopRuntime {
     const draft = this.drafts.read(key);
     if (draft.pending) throw new Error("Check the pending draft before running a command.");
     if (command.name === "resume" && !command.args) throw new Error("Usage: /resume <id>. Use /sessions to show conversations.");
-    if (command.name !== "resume" && command.args) throw new Error(`Usage: /${command.name}`);
+    if (command.name !== "resume" && command.name !== "language" && command.args) throw new Error(`Usage: /${command.name}`);
 
     let state: DesktopState | null;
     let resetConversation = false;
@@ -430,9 +465,8 @@ export class DesktopRuntime {
       case "accept-edits":
         state = this.setMode("acceptEdits");
         break;
-      case "sera":
-      case "cher":
-      case "thr":
+      case "fast":
+      case "pro":
         state = await this.setModelTier(command.name);
         break;
       case "help":
@@ -441,6 +475,13 @@ export class DesktopRuntime {
       case "config":
         state = this.snapshot(workspace, chat);
         view = command.name;
+        break;
+      case "language":
+        if (command.args) state = this.setLanguage(command.args);
+        else {
+          state = this.snapshot(workspace, chat);
+          view = "language";
+        }
         break;
     }
 
@@ -633,7 +674,7 @@ export class DesktopRuntime {
     kind: CompactionConfirmRequest["kind"], check: boolean): Promise<{ messages: Message[]; compacted: boolean }> {
     const budget = modelBudget(target, messages, tools, provider);
     if (!check || budget.estimated <= budget.limit) return { messages, compacted: false };
-    const message = transitionMessage(target, budget);
+    const message = transitionMessage(target, budget, this.locale());
     const confirmed = this.confirmCompaction
       ? await this.confirmCompaction({ kind, model: target.model, estimated: budget.estimated, limit: budget.limit, message })
       : false;
@@ -951,16 +992,21 @@ export class DesktopRuntime {
           ? [{ role: "user", text: message.content }] : [];
       });
     const tiers = chat.config.modelTiers;
-    const modelTierOptions = tiers ? [
-      { value: "base", label: `Base · ${tiers.fallback.model}` },
-      ...(Object.keys(modelTierNames) as ModelTier[]).map((name) => ({
+    const configuredTiers = tiers !== undefined &&
+      (Object.keys(tiers.entries).length > 0 || tiers.defaultTier !== undefined);
+    // Only configured fast/pro tiers appear in the selector; no duplicate "base"
+    // entry when tiers are configured. When no tiers are configured, show plain model.
+    const modelTierOptions = configuredTiers ? (Object.keys(modelTierNames) as ModelTier[])
+      .filter((name) => tiers!.entries[name] !== undefined)
+      .map((name) => ({
         value: name,
-        label: `${modelTierNames[name]} · ${tiers.entries[name]?.selection.model ?? tiers.fallback.model}${tiers.entries[name] ? "" : " (fallback)"}`,
-      })),
-    ] : [];
+        label: `${modelTierNames[name]} · ${tiers!.entries[name]!.selection.model}`,
+      })) : [];
     return {
       root: workspace.root,
       model: chat.config.model,
+      locale: this.locale(),
+      language: this.languageSetting,
       expandReasoning: chat.config.showReasoning,
       mode: chat.mode,
       sessionId: chat.sessionId,

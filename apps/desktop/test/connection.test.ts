@@ -81,35 +81,35 @@ it("edits the active tier model without clobbering the top-level model, and supp
   await writeFile(file, JSON.stringify({
     ...input,
     model: "base-model",
-    defaultTier: "sera",
+    defaultTier: "fast",
     context: { window: 300_000 },
     modelTiers: {
-      sera: { model: "sera-v1", displayName: "Custom Sera", contextWindow: 300_000, maxOutputTokens: 4_096 },
-      thr: { model: "thr-v1", contextWindow: 300_000, maxOutputTokens: 4_096 },
+      fast: { model: "fast-v1", displayName: "Custom Fast", contextWindow: 300_000, maxOutputTokens: 4_096 },
+      pro: { model: "pro-v1", contextWindow: 300_000, maxOutputTokens: 4_096 },
     },
   }));
   const status = connection.read();
-  expect(status).toMatchObject({ kind: "ready", hasTiers: true, activeTier: "sera", activeModel: "sera-v1" });
+  expect(status).toMatchObject({ kind: "ready", hasTiers: true, activeTier: "fast", activeModel: "fast-v1" });
   if (status.kind !== "ready") return;
-  expect(status.fields.model).toBe("sera-v1");
+  expect(status.fields.model).toBe("fast-v1");
 
   const tierEdit = connection.prepare(status.revision, {
-    protocol: input.protocol, baseURL: input.baseURL, model: "sera-v2", tier: status.activeTier,
+    protocol: input.protocol, baseURL: input.baseURL, model: "fast-v2", tier: status.activeTier,
   });
-  expect(tierEdit.tier).toBe("sera");
+  expect(tierEdit.tier).toBe("fast");
   expect(tierEdit.values.model).toBe("base-model");
   expect(tierEdit.values.modelTiers).toMatchObject({
-    sera: { model: "sera-v2", displayName: "Custom Sera", contextWindow: 300_000, maxOutputTokens: 4_096 },
-    thr: { model: "thr-v1" },
+    fast: { model: "fast-v2", displayName: "Custom Fast", contextWindow: 300_000, maxOutputTokens: 4_096 },
+    pro: { model: "pro-v1" },
   });
-  expect(selectModelTier(tierEdit.config, "sera").model).toBe("sera-v2");
+  expect(selectModelTier(tierEdit.config, "fast").model).toBe("fast-v2");
 
   const baseEdit = connection.prepare(status.revision, {
     protocol: input.protocol, baseURL: input.baseURL, model: "base-v2", tier: null,
   });
   expect(baseEdit.values.model).toBe("base-v2");
-  expect((baseEdit.values.modelTiers as Record<string, { model: string }>).sera!.model).toBe("sera-v1");
+  expect((baseEdit.values.modelTiers as Record<string, { model: string }>).fast!.model).toBe("fast-v1");
 
   expect(() => connection.prepare(status.revision, { ...input, tier: "bogus" as never })).toThrow(/Unsupported model tier/);
-  expect(connection.read("thr")).toMatchObject({ activeTier: "thr", activeModel: "thr-v1" });
+  expect(connection.read("pro")).toMatchObject({ activeTier: "pro", activeModel: "pro-v1" });
 });

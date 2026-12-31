@@ -24,6 +24,7 @@ const FIELDS: readonly Field[] = [
   { name: "context.reserveOutputTokens", kind: "number" },
   { name: "context.compact", kind: "boolean" },
   { name: "context.summaryModel" },
+  { name: "language", hint: "auto | zh | en" },
 ];
 
 export function configFieldIndex(name: string): number {

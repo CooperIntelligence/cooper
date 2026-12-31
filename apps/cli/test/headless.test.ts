@@ -31,6 +31,7 @@ const config: Config = {
   context: { window: 200_000 },
   contextWindowAssumed: false,
   showReasoning: false,
+  language: "auto",
   defaultMode: undefined,
   shell: resolveCommandShell(),
   permissions: [],

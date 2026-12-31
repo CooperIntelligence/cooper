@@ -52,8 +52,8 @@ limit     = floor(budget * 0.92)
 | --- | --- |
 | `session` | 头部：版本、id、绝对工作区路径、初始模型、创建时间 |
 | `message` | 用户、assistant、工具消息与宿主运行时通知；工具消息附带展示元数据与图片引用（v3） |
-| `checkpoint` | 压缩或模型切换后的有效历史快照（不含 system） |
-| `model-selection` | 生效的模型选择 |
+| `checkpoint` | 压缩或模型切换后的有效历史快照（不含 system）；`modelSelection` 中 `tier` 恒写 `null`、`fast`/`pro` 档位名写在可选 `tierId` 中 |
+| `model-selection` | 生效的模型选择（同样以 `tier: null` + `tierId` 落盘，兼容旧二进制读取器） |
 
 写入规则：
 

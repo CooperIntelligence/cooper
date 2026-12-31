@@ -73,7 +73,7 @@ PowerShell 命令中出现 `$HOME`（包括 `$home`、`${HOME}`、`$global:HOME`
 | `-r` / `--resume <id>` | 继续已保存的会话；接受完整 id 或唯一前缀 |
 | `--sessions` | 列出当前工作区的会话后退出 |
 | `--no-session` | 本次不写会话文件 |
-| `--tier <档位>` | 选择 `sera`、`cher`、`thr`（覆盖会话保存的档位） |
+| `--tier <档位>` | 选择 `fast` 或 `pro`（覆盖会话保存的档位；旧 `sera`/`cher`/`thr` 已废弃并会报错） |
 | `--mcp-project` | 允许加载 `<工作区>/.cooper/mcp.json` |
 | `--mcp-config <文件>` | 追加一份 MCP 配置，可重复传入 |
 | `--show-reasoning` | 显示端点支持的推理文本或摘要 |
@@ -135,15 +135,16 @@ echo "列出行数最多的文件" | npm run dev -- -p
 | `/clear`（`/new`、`/reset`） | 开启新对话，保留原会话文件与当前模式 |
 | `/sessions`、`/resume <id>` | 列出会话，或切换到已有会话（id 可用唯一前缀） |
 | `/compact` | 在达到摘要阈值时手动压缩上下文 |
-| `/sera`、`/cher`、`/thr` | 切换模型档位（CLI 与 Desktop 均支持；Desktop 也可在输入框旁下拉选择） |
+| `/fast`、`/pro` | 切换模型档位：日常便宜档 `fast` 或攻坚档 `pro`（CLI 与 Desktop 均支持；Desktop 也可在输入框旁下拉选择）。旧 `/sera`、`/cher`、`/thr` 已废弃，输入时会提示改用 `/fast` 或 `/pro` |
 | `/status` | 查看生效配置、来源与上下文占用 |
 | `/metrics` | 查看本进程最近一次 run 的 token、缓存、延迟、工具与审批汇总 |
 | `/config [设置项]` | 打开配置编辑器：Enter 编辑，Ctrl+S 保存并应用，Esc 先退出编辑态、再按一次关闭编辑器 |
 | `/reload` | 重新读取外部修改过的 `config.json` |
+| `/language [语言]`（`/lang`） | 切换界面语言：`auto`、`zh`（中文）或 `en`（English），写入 `config.json` 并即时生效（CLI 与 Desktop 均支持）；不带参数时显示当前语言与用法 |
 | `/tools`、`/mcp`、`/skills` | 查看工具与能力、MCP 状态、已发现的 Skill |
 | `/skill <name> [请求]` | 为本轮选择一个 Skill |
 
-Desktop 目前支持模式命令、`/help`、`/clear`（及别名 `/new` `/reset`）、`/sessions`、`/resume`、`/status`、`/config` 和 `/sera`、`/cher`、`/thr`，其余命令仍只在 CLI 提供；Desktop 切换会话与新对话保持窗口当前权限模式。
+Desktop 目前支持模式命令、`/help`、`/clear`（及别名 `/new` `/reset`）、`/sessions`、`/resume`、`/status`、`/config`、`/language`（及别名 `/lang`）和 `/fast`、`/pro`，其余命令仍只在 CLI 提供；Desktop 切换会话与新对话保持窗口当前权限模式。
 
 命令只在空闲时执行：任务进行中输入命令会提示等待（`/skill` 例外，忙碌时被静默忽略，不发送也不提示）；以 `/` 开头但不匹配的输入会报 `Unknown command`，不会发给模型。模式切换只在空闲时生效，且不会改写已发送的系统提示。
 
@@ -160,7 +161,7 @@ Desktop 目前支持模式命令、`/help`、`/clear`（及别名 `/new` `/reset
 
 - 受保护路径由内置 floor 决定：`.git/**` 与 `.cooper/**` 的写入直接拒绝，`AGENTS.md` 的写入与 `.env*` 的读取需要确认。floor 只能加严，任何 allow 规则都不能把它放松。
 - **授权只限本次或本会话**：审批面板的 `1` 只允许这一次；`2` 进入确认页后按 `1`，允许同一个**资源键**直到会话结束。键是 `exec:命令`、`fs.write:路径`、`net:主机`、`mcp:server__tool`、`mcp.read:server`、`skill.read:ref`，不包含 cwd、MCP 参数或 URL 路径，所以同一键的后续调用会复用这次授权。授权只存在内存，`/clear` 与 `/resume` 会清空，进程退出后 `--resume` 不会恢复。没有“总是允许并写规则”的选项。
-- `auto` 的 reviewer 是一次独立模型调用：它只看这次动作、资源、预览、摘要，加上最近几条用户消息、最近工具调用的名称与参数（有长度上限），以及工作区和宿主边界；它不能推翻 `deny`、floor 或上限，拿不准就是拒绝，不会把问题退回给你。审查模型由 `reviewModel` 指定，缺省等于当前对话模型。
+- `auto` 的 reviewer 是一次独立模型调用：它只看这次动作、资源、预览、摘要，加上最近几条用户消息、最近工具调用的名称与参数（有长度上限），以及工作区和宿主边界；它不能推翻 `deny`、floor 或上限，拿不准就是拒绝，不会把问题退回给你。审查模型由 `reviewModel` 指定，缺省等于当前对话生效模型；审查请求固定使用低推理强度（`low`）与 `4096` 输出上限，不继承主模型档位的高推理参数或默认 64K 输出预算。
 - 规则分三层：用户 `~/.cooper/config.json` 的 `permissions`（allow/ask/deny）、工作区 `.cooper/permissions.local.json`（只能 ask/deny，allow 会被丢弃并警告）、工作区 `.cooper/permissions.json`（只能 ask/deny，allow 会被丢弃并警告）。合并顺序是用户 → 本地 → 项目，最后匹配赢；放行只能来自用户层。TUI 与 headless 在启动时读取规则，desktop 在每轮开始前读取；规则文件写错会让启动（或 desktop 的该轮运行）失败。本地层放在工作区里，只适合本机手写调整，不要随仓库提交。
 - 模式不作为可恢复状态保存，也不会随 `--resume` 恢复；会话里只有给模型看的 `<cooper-runtime>` 通知文本，启动时不会据此选择模式。启动顺序是 `--mode` > `config.json` 的 `mode` > `ask`；`auto` 只能通过 `--mode auto` 或界面显式选择。配置默认只接受 `plan`、`ask`、`acceptEdits`。
 - shell 不改变规则与审批的判断，只决定“批准之后命令在哪里跑”。Linux、Windows 和 macOS 都以当前宿主用户执行；批准后的命令拥有该用户的文件系统与网络权限。Auto 在所有平台都可用，reviewer 收到的边界是宿主权限（无隔离、网络可用）。
@@ -185,16 +186,18 @@ Desktop 目前支持模式命令、`/help`、`/clear`（及别名 `/new` `/reset
 | --- | --- |
 | `maxOutputTokens` | 64,000 |
 | `showReasoning` | `false`；`--show-reasoning` 优先 |
+| `language` | `auto`（可选 `auto`、`zh`、`en`）；只控制交互式 TUI 与 Desktop 界面文案 |
 | `mode` | `plan`、`ask` 或 `acceptEdits`，默认 `ask` |
 | `context.window` | 按模型窗口表推断，未知模型按 200,000 tokens |
 | `context.reserveOutputTokens` | 16,384 |
 | `context.compact` | `true` |
-| `context.summaryModel` | 使用主模型 |
+| `context.summaryModel` | 使用会话模型（摘要请求固定用 `low` 推理强度与 `4096` 输出上限，不随档位高推理参数放大） |
 | `shell` | Windows 默认使用系统 Windows PowerShell（5.1），Linux 默认 Bash，macOS 默认 zsh |
 | `webSearch` | 默认使用 Tavily 免费免 Key 搜索，设为 `false` 可关闭 |
 
 - 首次在交互界面启动且缺少必填字段时进入引导：选择协议、模型 ID（必填）、可选的上下文窗口、服务地址与密钥，再用该配置请求一次模型列表（10 秒超时）验证连接；验证失败可重试、修改或跳过，放弃则退出并提示手工写入。无头或重定向启动不会进入引导，直接报错。
-- 编辑器可改四个连接字段、`maxOutputTokens`、`showReasoning`、`mode`、`shell` 和四个 `context.*`。`webSearch`、`defaultTier`、`modelTiers` 只能手改文件后用 `/reload` 应用。
+- 编辑器可改四个连接字段、`maxOutputTokens`、`showReasoning`、`language`、`mode`、`shell` 和四个 `context.*`。`webSearch`、`defaultTier`、`modelTiers` 只能手改文件后用 `/reload` 应用。
+- **界面语言边界**：`language: "auto"` 按系统 locale 解析（中文语言 tag 归为 `zh`，其余包括 `C`/`POSIX` 归为 `en`）；`language` 随用户级 `config.json` 保存，不随会话保存或恢复，也不改变权限模式。界面切换只改界面文案：发往模型的系统提示、工具 `description`、`<cooper-runtime>`、拒绝工具结果和审核/摘要提示始终为英文，主模型回复语言由模型跟随用户消息；headless（`-p`）输出契约保持英文。已提交的 TUI `<Static>` 历史行和会话 JSONL 里已存的工具 `ui.summary` 不因切语言而重写。目前已本地化审批面板框架、斜杠帮助与补全描述、Desktop 侧栏/输入框/审批与模型设置弹窗骨架等；`/status`/`/metrics` 文本、部分工具行摘要正文与起步提示按钮等暂仍为英文，将在后续批次接入。
 - 未知字段、疑似密钥的其他字段、旧的 `env` 对象、`mode: "auto"` 都只是警告并忽略；JSON 语法错误或类型不匹配是硬错误，不会静默改变行为。
 - `/config` 保存时先写同目录临时文件（POSIX 上权限 `0600`）再替换，并检查保存期间是否被外部修改；`/reload` 应用外部编辑，校验失败时继续使用已生效的配置。
 - 旧配置可以把 `env` 中的 `COOPER_BASE_URL`、`COOPER_API_KEY` 移到顶层 `baseURL`、`apiKey`，然后删除 `env`。
@@ -207,28 +210,30 @@ Desktop 目前支持模式命令、`/help`、`/clear`（及别名 `/new` `/reset
 
 可选解释器为 `pwsh`、`sh`、`bash` 或 `zsh`，Windows 上还包括 `powershell` 和 `cmd`。`shell.executable` 接受绝对路径。Windows 上配置 `pwsh` 时依次从 PATH、Program Files 和 Store 应用别名解析 PowerShell 7。
 
-## 模型档位（实验性）
+## 模型档位
 
-三个档位共用顶层 `protocol`、`baseURL`、`apiKey`：
+主对话有两个可选档位：`fast`（日常便宜模型）与 `pro`（重大规划/高难问题模型）。它们共用顶层 `protocol`、`baseURL`、`apiKey`：
 
 ```json
 {
   "model": "fallback-model-id",
-  "context": { "window": 256000 },
-  "defaultTier": "cher",
+  "context": { "window": 128000 },
+  "defaultTier": "fast",
   "modelTiers": {
-    "sera": { "model": "large-model-id", "reasoningEffort": "high" },
-    "cher": { "model": "balanced-model-id", "displayName": "Balanced", "maxOutputTokens": 16384 },
-    "thr": { "model": "fast-model-id", "contextWindow": 256000 }
+    "fast": { "model": "cheap-flash-model-id", "maxOutputTokens": 16384 },
+    "pro": { "model": "strong-pro-model-id", "contextWindow": 200000, "maxOutputTokens": 16384 }
   }
 }
 ```
 
-- 每档字段：`model`（必填）、`displayName`、`reasoningEffort`、`contextWindow`、`maxOutputTokens`、`imageInput`。
+- 每档字段：`model`（必填）、`displayName`、`reasoningEffort`、`contextWindow`、`maxOutputTokens`、`imageInput`；不接受档位内 `apiKey` 等额外字段。未写 `reasoningEffort` 时暂定默认 `"high"`（后续策略可能调整，可显式覆盖）；若显式值不被该协议/模型接受会在启动时报错，默认 `"high"` 若不被接受则回退 provider 默认并给出 warning。
+- 窗口：不再有 256,000 tokens 硬下限；`contextWindow` 为正整数且 `maxOutputTokens` 必须小于窗口即可。未写 `contextWindow` 时按「档位 `contextWindow` → 顶层 `context.window` → 模型窗口表」解析。
 - `imageInput: true` 声明该模型接受图片输入（可写在顶层或 `modelTiers.<tier>`）；省略按仅文本处理。模型可通过 `view_image` 读取工作区内的 PNG/JPEG/WebP/GIF，仅文本路由只会收到“图片未发送”的文字说明。Anthropic 与 Responses 路由在工具结果块里原生携带图片；`openai-chat` 路由在 `imageInput: true` 时由适配器在整组工具结果后追加一条只存在于线上请求的合成 user 消息发送图片（不写回历史或会话），且要求对应网关支持 user 消息 `image_url`。
-- 配置了档位时，每档与兜底模型的有效窗口至少 256,000 tokens，`maxOutputTokens` 必须小于窗口。传入 `--tier` 即使没有配置任何档位也会启用同一套校验（此时用顶层模型充当该档位），窗口不足会直接启动失败。
-- 启动按 `--tier`、会话保存的档位、`defaultTier` 选择；配置了档位而未指定时默认 `cher`。
-- TUI 切换时先按目标模型估算输入，预算不足会显示估算与上限，确认并压缩成功后才提交；无头恢复遇到预算不足会报告原因并退出。
+- 启动/新对话选择顺序：`--tier fast|pro` > 会话保存的选择 > `defaultTier` > `fast`（仅在配置了档位项时默认 `fast`；完全未配置档位时使用顶层 `model`）。所选档位没有对应配置项时回退顶层 `model` 并标明 `fallback`。
+- Desktop 档位下拉只列出已配置的 `fast`/`pro` 项（不再多一个 `base` 选项；未配置任何档位时不显示档位下拉，只显示当前模型）。
+- 旧配置迁移：`modelTiers.sera` / `cher` / `thr` 与 `defaultTier: "sera" | "cher" | "thr"` 已废弃——启动/重载时会给出明确 warning 并忽略，不做猜测映射，请手动改名为 `fast`/`pro`。
+- 旧会话兼容：恢复旧版写有 `sera`/`cher`/`thr` 的会话时，沿用该会话保存的模型与窗口/输出快照（不猜映射到 `fast`/`pro`），并照常执行预算检查。会话文件里选择记录以 `tier: null` + `tierId` 写入，旧版本二进制打开新版会话也不会丢 checkpoint。
+- TUI 与 Desktop 切换时先按目标模型估算输入，预算不足会显示估算与上限，确认并压缩成功后才提交；无头恢复遇到预算不足会报告原因并退出（退出码 1，不改会话文件）。
 
 ## 会话
 

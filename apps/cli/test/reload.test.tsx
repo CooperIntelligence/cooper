@@ -72,6 +72,7 @@ it("edits and reloads settings in a running TUI without losing the conversation"
     const config = loadConfig({ showReasoning: true });
     app = render(
       <App
+        systemLocale="en-US"
         config={config}
         root={root}
         mode="ask"

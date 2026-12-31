@@ -1,8 +1,13 @@
 import type { Message, ToolCall } from "../types.js";
 import { imagePlaceholder } from "../attachments.js";
 import type { Provider, ProviderCost, TokenUsage } from "../provider/types.js";
+import type { ReasoningEffort } from "../model-selection.js";
 import { estimateMessageTokens } from "./estimator.js";
 import { groupMessages, toolCallIndex } from "./groups.js";
+
+export const DEFAULT_SUMMARY_REASONING_EFFORT: ReasoningEffort = "low";
+/** Explicit output budget for a summary call (~1200 target tokens + reasoning room). */
+export const DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS = 4_096;
 
 export type SummarizeOptions = {
   provider: Provider;
@@ -15,7 +20,12 @@ export type SummarizeOptions = {
   chunkTokens?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** @deprecated Ignored: summary requests always send explicit per-request parameters. */
   useBaseModelOptions?: boolean;
+  /** Explicit reasoning effort for summary calls (defaults to "low"). */
+  reasoningEffort?: ReasoningEffort;
+  /** Explicit output token cap for summary calls (defaults to 4096). */
+  maxOutputTokens?: number;
   /** Called once per completed summarizer request. */
   onUsage?: (usage: TokenUsage | undefined, cost?: ProviderCost) => void;
 };
@@ -127,7 +137,9 @@ async function summarizeChunk(
       },
     ],
     tools: [],
-    ...(options.useBaseModelOptions ? { purpose: "summary" as const } : {}),
+    purpose: "summary",
+    reasoningEffort: options.reasoningEffort ?? DEFAULT_SUMMARY_REASONING_EFFORT,
+    maxOutputTokens: options.maxOutputTokens ?? DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS,
     signal: withTimeout(options.signal, options.timeoutMs ?? 60_000),
   })) {
     if (event.type === "text") {

@@ -12,7 +12,7 @@ TUI 只有 4 个写死的斜杠命令（`/help` `/plan` `/ask` `/auto`）：命�
 
 ### 注册表作为唯一事实来源
 
-`@cooper/host/commands` 提供浏览器可用的内置命令注册表和纯解析、补全函数。CLI 在 `apps/cli/src/commands.ts` 追加模型档位命令并保留终端格式化，执行入口位于 `app.tsx`。Desktop 用同一份元数据为已接入的命令生成帮助和补全，主进程分流提交。 [Desktop 宿主](../architecture/2026-11-17-electron-desktop-host.md)
+`@cooper/host/commands` 提供浏览器可用的内置命令注册表和纯解析、补全函数。`CommandSpec` 含英文回退 `description` 以及可选 `descriptionKey`/`descriptionParams`，界面通过 `commandDescription(spec, t)` 在渲染时解析本地化描述，`parseCommand`/`filterCommands`/`completeCommand` 不依赖语言。CLI 在 `apps/cli/src/commands.ts` 追加模型档位命令并保留终端格式化，执行入口位于 `app.tsx`。Desktop 用同一份元数据为已接入的命令生成帮助和补全，主进程分流提交。 [Desktop 宿主](../architecture/2026-11-17-electron-desktop-host.md)
 
 ### 首批命令
 
@@ -55,7 +55,7 @@ Claude Code 中 `/clear`、`/new`、`/reset` 是同一命令的别名，语义�
 
 ### Desktop 的入口和草稿
 
-Desktop 的命令是现有图形操作的键盘入口。切换会话（鼠标侧栏或 `/resume`）、`/clear` 与新对话保持窗口当前权限模式（不从会话历史恢复模式；窗口首次启动取 `config.defaultMode ?? "ask"`），与 TUI 保持进程模式一致。同一个会话通过鼠标或命令打开时拥有相同的权限。Desktop 还接入了 `/sera`、`/cher`、`/thr` 档位切换命令，与输入框旁的档位下拉共用 `setModelTier`。
+Desktop 的命令是现有图形操作的键盘入口。切换会话（鼠标侧栏或 `/resume`）、`/clear` 与新对话保持窗口当前权限模式（不从会话历史恢复模式；窗口首次启动取 `config.defaultMode ?? "ask"`），与 TUI 保持进程模式一致。同一个会话通过鼠标或命令打开时拥有相同的权限。Desktop 还接入了 `/fast`、`/pro` 档位切换命令，与输入框旁的档位下拉共用 `setModelTier`；旧 `/sera`、`/cher`、`/thr` 已废弃（不在注册表和补全中，手动输入返回迁移提示），档位体系见 [Two-Tier Model Selection](../architecture/2026-12-31-two-tier-model-selection.md)。TUI 与 Desktop 均接入 `/language`（别名 `/lang`）：TUI 支持带参数切换或无参查看，`DesktopCommandResult.view` 含 `"language"` 用于无参查看弹窗，`runCommand` 对 `language` 和 `resume` 一样放行参数。 [Bilingual Product UI](../../proposed/feature/2026-12-31-bilingual-product-ui.md)
 
 主进程在聊天提交的持久化流程之前识别本地命令。命令成功后清除来源会话中与提交文本匹配的草稿，失败时保留输入。这样切换会话可以保留目标草稿，命令也不会产生聊天提交回执。 [Desktop 草稿与提交决策](../../proposed/feature/2026-11-18-desktop-draft-and-submit-idempotency.md)
 

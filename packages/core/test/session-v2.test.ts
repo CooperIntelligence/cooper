@@ -85,6 +85,28 @@ itWithLocks("distinguishes a confirmed stop before dispatch from an abrupt exit"
   expect(last?.role === "tool" ? last.content : "").toContain("not executed");
 });
 
+itWithLocks("keeps not-started recovery evidence when fast/pro tierId selection rows are present", () => {
+  const session = start();
+  expect(session.appendModelSelection({
+    tier: "pro", model: "pro-model", reasoningEffort: "high", contextWindow: 128_000, maxOutputTokens: 8_000, inputLimit: 90_000,
+  })).toBeNull();
+  expect(session.recordEvent({ type: "assistant-done", content: "", toolCalls: [calls[0]!] }, [])).toBeNull();
+  expect(session.stopRequested("host-shutdown")).toBeNull();
+  expect(session.endRun("stopped", "host-shutdown", "approval")).toBeNull();
+
+  const saved = loadSession(session.file);
+  expect(saved.integrity.skippedRecords).toBe(0);
+  expect(saved.modelSelection).toMatchObject({ tier: "pro", model: "pro-model" });
+  // not-started is only chosen when evidenceDowngraded is false.
+  expect([...saved.toolUi.values()][0]?.recovery).toBe("not-started");
+
+  // Negative control: an invalid selection row flips evidenceDowngraded -> unconfirmed.
+  appendFileSync(session.file, JSON.stringify({ type: "model-selection", at: new Date().toISOString(), selection: { tier: 123 } }) + "\n");
+  const downgraded = loadSession(session.file);
+  expect(downgraded.integrity.skippedRecords).toBe(1);
+  expect([...downgraded.toolUi.values()][0]?.recovery).toBe("unconfirmed");
+});
+
 itWithLocks("commits a final answer and completion in the same record", () => {
   const session = start();
   expect(session.recordEvent({ type: "assistant-done", content: "Finished", toolCalls: [] }, [])).toBeNull();

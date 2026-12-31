@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { AskResolver, AskResolverInput, AskReview } from "./permission/ask.js";
 import type { Provider, ProviderCost, TokenUsage } from "./provider/types.js";
+import type { ReasoningEffort } from "./model-selection.js";
 import type { Message } from "./types.js";
 
 const verdictSchema = z.strictObject({
@@ -18,6 +19,10 @@ const rules = [
 ].join("\n");
 
 const DEFAULT_CALL_TIMEOUT_MS = 30_000;
+/** Low reasoning by default so `fast`/`pro` tier effort never leaks into reviews. */
+export const DEFAULT_REVIEWER_REASONING_EFFORT: ReasoningEffort = "low";
+/** Room for brief reasoning plus the JSON verdict; avoids 64K-tier runaway budgets. */
+export const DEFAULT_REVIEWER_MAX_OUTPUT_TOKENS = 4_096;
 const MAX_EVIDENCE_CHARS = 32_000;
 const MAX_FIELD_CHARS = 1_500;
 /** A file diff is the reviewer's main evidence for a write; keep enough to judge it. */
@@ -145,7 +150,10 @@ export function createAutoReviewer(
   provider: Provider,
   model: string,
   boundary: ReviewerBoundary,
+  options: { reasoningEffort?: ReasoningEffort; maxOutputTokens?: number } = {},
 ): AskResolver {
+  const reasoningEffort = options.reasoningEffort ?? DEFAULT_REVIEWER_REASONING_EFFORT;
+  const maxOutputTokens = options.maxOutputTokens ?? DEFAULT_REVIEWER_MAX_OUTPUT_TOKENS;
   return async (input) => {
     const evidence = buildEvidence(input, boundary);
     if (evidence.length > MAX_EVIDENCE_CHARS) {
@@ -179,6 +187,9 @@ export function createAutoReviewer(
         model,
         messages: [{ role: "system", content: rules }, { role: "user", content: evidence }],
         tools: [],
+        purpose: "review",
+        reasoningEffort,
+        maxOutputTokens,
         signal,
       })) {
         signal.throwIfAborted();

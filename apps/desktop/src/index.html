@@ -14,15 +14,15 @@
         <button id="toggle-sidebar" class="sidebar-toggle" type="button" aria-label="Toggle sidebar" aria-controls="sidebar" aria-expanded="true">
           <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2"/><line x1="6" y1="3" x2="6" y2="13"/></svg>
         </button>
-        <button type="button" data-menu="file" aria-haspopup="menu">File</button>
-        <button type="button" data-menu="edit" aria-haspopup="menu">Edit</button>
-        <button type="button" data-menu="view" aria-haspopup="menu">View</button>
-        <button type="button" data-menu="window" aria-haspopup="menu">Window</button>
+        <button id="titlebar-menu-file" type="button" data-menu="file" aria-haspopup="menu">File</button>
+        <button id="titlebar-menu-edit" type="button" data-menu="edit" aria-haspopup="menu">Edit</button>
+        <button id="titlebar-menu-view" type="button" data-menu="view" aria-haspopup="menu">View</button>
+        <button id="titlebar-menu-window" type="button" data-menu="window" aria-haspopup="menu">Window</button>
       </div>
     </header>
     <aside id="sidebar" class="sidebar">
       <div class="brand"><img src="assets/cooper-code-logo.png" alt="Cooper Code" width="308" height="72" draggable="false"></div>
-      <div class="sidebar-label">Workspace</div>
+      <div class="sidebar-label" id="sidebar-workspace-label">Workspace</div>
       <button id="open-workspace" class="folder" type="button" title="Open or change workspace">
         <svg class="ui-icon folder-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.4 1.6h5A1.5 1.5 0 0 1 14 6.1v5.4a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/></svg>
         <span class="workspace-card-text">
@@ -31,12 +31,12 @@
         </span>
         <svg class="ui-icon workspace-chevron" viewBox="0 0 16 16" aria-hidden="true"><polyline points="6 3.5 10.5 8 6 12.5"/></svg>
       </button>
-      <div class="session-heading"><h2>Conversations</h2><button id="new-chat" type="button" aria-label="New conversation" title="New conversation"><svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg></button></div>
+      <div class="session-heading"><h2 id="conversations-heading">Conversations</h2><button id="new-chat" type="button" aria-label="New conversation" title="New conversation"><svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg></button></div>
       <nav id="sessions" aria-label="Conversations"></nav>
       <p id="sessions-empty" class="sessions-empty" hidden>No conversations yet</p>
       <button id="model-settings" class="sidebar-settings" type="button" aria-haspopup="dialog">
         <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5h1.7M7.3 4.5H14M2 11.5h6.7M12.3 11.5H14"/><circle cx="5.5" cy="4.5" r="1.8"/><circle cx="10.5" cy="11.5" r="1.8"/></svg>
-        <span>Model settings</span>
+        <span id="model-settings-label">Model settings</span>
       </button>
     </aside>
     <main id="main" data-view="new">
@@ -49,7 +49,7 @@
       </header>
       <section id="conversation" class="conversation" aria-label="Conversation">
         <div id="empty" class="empty" hidden>
-          <p class="empty-title">Start a conversation.</p>
+          <p class="empty-title" id="empty-title">Start a conversation.</p>
           <p id="empty-hint" class="empty-hint"></p>
         </div>
         <div id="messages" class="messages" role="log" aria-label="Messages"></div>
@@ -87,7 +87,7 @@
           <div id="approval-actions" class="actions approval-actions">
             <div class="approval-actions-left">
               <button id="stop-approval" type="button" title="Stop the entire agent run">Stop run</button>
-              <span class="approval-hint">Enter to approve · Esc to deny</span>
+              <span class="approval-hint" id="approval-key-hint">Enter to approve · Esc to deny</span>
             </div>
             <div class="approval-buttons">
               <button id="deny" type="button">Deny</button>
@@ -96,7 +96,7 @@
             </div>
           </div>
           <div id="session-confirm" class="session-confirm" hidden>
-            <p>Allow this action and identical calls for the rest of this conversation. Grants stay in memory only, are not written to disk, and are cleared when you switch or start a conversation.</p>
+            <p id="session-confirm-text">Allow this action and identical calls for the rest of this conversation. Grants stay in memory only, are not written to disk, and are cleared when you switch or start a conversation.</p>
             <div class="actions session-confirm-actions">
               <button id="cancel-session-grant" type="button">Back</button>
               <button id="confirm-session-grant" class="primary" type="button">Confirm session grant</button>
@@ -107,26 +107,31 @@
           <div id="command-menu" class="command-menu" hidden>
             <div id="command-menu-list" role="listbox" aria-label="Commands"></div>
             <div class="command-menu-footer" aria-hidden="true">
-              <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
-              <span><kbd>↵</kbd> Select</span>
-              <span><kbd>Esc</kbd> Dismiss</span>
+              <span><kbd>↑</kbd><kbd>↓</kbd> <span id="menu-hint-nav">Navigate</span></span>
+              <span><kbd>↵</kbd> <span id="menu-hint-select">Select</span></span>
+              <span><kbd>Esc</kbd> <span id="menu-hint-dismiss">Dismiss</span></span>
             </div>
           </div>
           <div id="pending-draft" class="pending-draft" hidden>
-            <span>This draft may have been sent. Check the conversation before sending it again.</span>
+            <span id="pending-draft-text">This draft may have been sent. Check the conversation before sending it again.</span>
             <button id="keep-editing" type="button">Keep editing</button>
           </div>
           <textarea id="prompt" aria-label="Message" aria-autocomplete="list" aria-controls="command-menu-list" rows="2" placeholder="Ask Cooper about your workspace"></textarea>
           <div class="composer-actions">
-            <div class="composer-label"><span>Approvals</span><button id="mode" type="button"></button></div>
+            <div class="composer-label"><span id="approvals-label">Approvals</span><button id="mode" type="button"></button></div>
             <div id="mode-menu"></div>
             <button id="composer-settings" type="button" popovertarget="send-options" aria-label="Send shortcut" title="Send shortcut">
               <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.8" y="4" width="12.4" height="8" rx="1.5"/><path d="M4.2 6.8h.8M6.6 6.8h.8M9 6.8h.8M11.2 6.8h.6M4.5 9.4h7"/></svg>
             </button>
             <div id="send-options" popover>
-              <span class="composer-label">Send with</span>
+              <span class="composer-label" id="send-with-label">Send with</span>
               <button id="send-shortcut" type="button"></button>
               <div id="send-shortcut-menu"></div>
+              <div class="send-option-group">
+                <span class="composer-label" id="language-label">Language</span>
+                <button id="language-select" type="button"></button>
+                <div id="language-menu"></div>
+              </div>
             </div>
             <span id="activity" role="status" hidden></span>
             <div class="composer-readouts">
@@ -167,22 +172,22 @@
             <button id="setup-protocol" type="button"></button>
             <div id="setup-protocol-menu"></div>
           </div>
-          <label>API address
+          <label><span id="setup-address-label">API address</span>
             <input id="setup-address" type="url" spellcheck="false" required>
           </label>
-          <label>Model ID
+          <label><span id="setup-model-label">Model ID</span>
             <input id="setup-model" type="text" spellcheck="false" required>
           </label>
-          <p id="setup-tier-note" class="setup-note" hidden></p>
-          <label>API key
+          <label><span id="setup-key-label">API key</span>
             <input id="setup-key" type="password" spellcheck="false" aria-describedby="setup-key-note">
             <span id="setup-key-note" class="setup-note" hidden>The saved key will be used if you leave this field blank.</span>
           </label>
         </div>
+        <p id="setup-tier-note" class="setup-note" hidden></p>
         <p id="setup-result" class="setup-result" role="status" hidden></p>
       </form>
       <div id="setup-invalid" hidden>
-        <p>Cooper could not load your model configuration. Fix the file, then check again.</p>
+        <p><span id="setup-invalid-text">Cooper could not load your model configuration. Fix the file, then check again.</span></p>
         <code id="setup-file"></code>
       </div>
       <p id="setup-error" class="error" role="alert" hidden></p>

@@ -3,12 +3,13 @@ import type { ModeResolution } from "./args.js";
 import type { ApprovalMode, Config, ConfigSource } from "@cooper/host";
 import { describeModel } from "@cooper/host";
 import type { McpReport } from "@cooper/host";
+import { createTranslator, t, type Language } from "@cooper/host/i18n";
 import {
-  BUILTIN_COMMANDS, filterCommands as filterRegisteredCommands, parseCommand as parseRegisteredCommand,
+  BUILTIN_COMMANDS, commandDescription, filterCommands as filterRegisteredCommands, parseCommand as parseRegisteredCommand,
   type BuiltinCommandName, type CommandSpec as RegisteredCommandSpec, type ParsedCommand as RegisteredCommand,
 } from "@cooper/host/commands";
 
-export { commandArgsOf, completeCommand } from "@cooper/host/commands";
+export { commandArgsOf, commandDescription, completeCommand } from "@cooper/host/commands";
 
 export type CommandName = BuiltinCommandName | ModelTier;
 export type CommandSpec = RegisteredCommandSpec<CommandName>;
@@ -18,6 +19,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   ...BUILTIN_COMMANDS,
   ...(Object.entries(modelTierNames) as [ModelTier, string][]).map(([name, title]) => ({
     name, aliases: [], usage: `/${name}`, description: `switch to ${title}`,
+    descriptionKey: "cmd.switchToTier" as const, descriptionParams: { title },
   })),
 ];
 
@@ -40,25 +42,26 @@ export function modeForCommand(name: ModeCommandName): ApprovalMode {
   return name === "accept-edits" ? "acceptEdits" : name;
 }
 
-export function modeDescription(mode: ApprovalMode): string {
-  if (mode === "plan") return "plan (read-only)";
-  if (mode === "acceptEdits") return "accept edits (commands, web requests, and MCP calls still need approval)";
-  if (mode === "auto") return "auto (commands, web requests, and MCP calls are reviewed by an independent model)";
-  return "ask (writes, commands, web requests, and MCP calls need approval)";
+export function modeDescription(mode: ApprovalMode, locale: Language = "en"): string {
+  if (mode === "plan") return t(locale, "mode.plan");
+  if (mode === "acceptEdits") return t(locale, "mode.acceptEdits");
+  if (mode === "auto") return t(locale, "mode.auto");
+  return t(locale, "mode.ask");
 }
 
 /** Who answers approval prompts in this mode. */
-export function describeApprover(mode: ApprovalMode): string {
-  if (mode === "plan") return "nobody: read-only";
-  if (mode === "auto") return "the automatic reviewer";
-  return "you";
+export function describeApprover(mode: ApprovalMode, locale: Language = "en"): string {
+  if (mode === "plan") return t(locale, "approver.plan");
+  if (mode === "auto") return t(locale, "approver.auto");
+  return t(locale, "approver.human");
 }
 
-export function commandHelp(mode: ApprovalMode): string {
+export function commandHelp(mode: ApprovalMode, locale: Language = "en"): string {
   const width = Math.max(...COMMANDS.map((spec) => spec.usage.length));
-  const lines = [`Commands · current mode: ${modeDescription(mode)}`];
+  const translate = createTranslator(locale);
+  const lines = [t(locale, "tui.helpHeader", { mode: modeDescription(mode, locale) })];
   for (const spec of COMMANDS) {
-    lines.push(`${spec.usage.padEnd(width)}  ${spec.description}`);
+    lines.push(`${spec.usage.padEnd(width)}  ${commandDescription(spec, translate)}`);
   }
   return lines.join("\n");
 }
@@ -148,6 +151,7 @@ export function formatStatus(options: {
       config.showReasoning ? "on" : "off",
       configSourceLabel(config.sources.showReasoning),
     ],
+    ["language", config.language, configSourceLabel(config.sources.language)],
     [
       "context.window",
       `${config.context.window}${config.contextWindowAssumed ? " (assumed)" : ""}`,

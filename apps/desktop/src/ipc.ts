@@ -1,5 +1,6 @@
 import type { ApprovalOutcome, ModelTier, ModeName } from "@cooper/core";
 import type { OnboardingResult } from "@cooper/host";
+import type { Language, LanguageSetting } from "@cooper/host/i18n";
 
 export type ConnectionInput = Omit<OnboardingResult, "apiKey" | "contextWindow"> & { apiKey?: string; tier?: ModelTier | null };
 export type ConnectionStatus =
@@ -72,6 +73,9 @@ export type ApprovalEvent = {
 export type DesktopState = {
   root: string;
   model: string;
+  /** Resolved UI locale and raw user preference; UI-only, never sent to providers. */
+  locale: Language;
+  language: LanguageSetting;
   expandReasoning: boolean;
   mode: DesktopMode;
   sessionId: string | null;
@@ -94,7 +98,7 @@ export type DesktopCommandResult = {
   kind: "command";
   state: DesktopState;
   resetConversation: boolean;
-  view?: "help" | "status" | "sessions" | "config";
+  view?: "help" | "status" | "sessions" | "config" | "language";
   warning?: string;
 };
 
@@ -136,6 +140,7 @@ export type DesktopApi = {
   restoreSession(id: string): Promise<DesktopState | null>;
   setMode(mode: DesktopMode): Promise<DesktopState>;
   setModelTier(tier: string): Promise<DesktopState | null>;
+  setLanguage(language: string): Promise<DesktopState>;
   clearGrants(): Promise<DesktopState>;
   saveDraft(key: string, text: string): Promise<void>;
   keepEditingDraft(key: string): Promise<DesktopState>;

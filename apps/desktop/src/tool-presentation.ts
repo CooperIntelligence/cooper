@@ -1,3 +1,5 @@
+import { t, type Language } from "@cooper/host/i18n";
+
 export type ToolIconKind =
   | "terminal" | "read" | "write" | "edit" | "search" | "list"
   | "globe" | "image" | "job" | "skill" | "git" | "tool" | "reasoning";
@@ -91,6 +93,7 @@ export function reasoningPreview(text: string, maxChars = 160): string {
 export function groupSessionsByDate<T extends { updatedAt: string }>(
   sessions: readonly T[],
   nowMs = Date.now(),
+  locale: Language = "en",
 ): { label: string; items: T[] }[] {
   const midnight = new Date(nowMs);
   midnight.setHours(0, 0, 0, 0);
@@ -100,9 +103,9 @@ export function groupSessionsByDate<T extends { updatedAt: string }>(
   const yesterdayStart = yesterdayDate.getTime();
 
   const buckets: { label: string; items: T[] }[] = [
-    { label: "Today", items: [] },
-    { label: "Yesterday", items: [] },
-    { label: "Earlier", items: [] },
+    { label: t(locale, "ui.groupToday"), items: [] },
+    { label: t(locale, "ui.groupYesterday"), items: [] },
+    { label: t(locale, "ui.groupEarlier"), items: [] },
   ];
   const sorted = [...sessions].sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
   for (const session of sorted) {
@@ -113,17 +116,17 @@ export function groupSessionsByDate<T extends { updatedAt: string }>(
   return buckets.filter((bucket) => bucket.items.length > 0);
 }
 
-export function formatRelativeTime(iso: string, nowMs = Date.now()): string {
+export function formatRelativeTime(iso: string, nowMs = Date.now(), locale: Language = "en"): string {
   const time = Date.parse(iso);
   if (!Number.isFinite(time)) return "";
   const seconds = Math.max(0, Math.floor((nowMs - time) / 1000));
-  if (seconds < 45) return "now";
+  if (seconds < 45) return t(locale, "ui.timeNow");
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 60) return locale === "zh" ? `${minutes}分` : `${minutes}m`;
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
+  if (hours < 24) return locale === "zh" ? `${hours}时` : `${hours}h`;
   const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d`;
+  if (days < 30) return locale === "zh" ? `${days}天` : `${days}d`;
   const date = new Date(time);
   return `${date.getMonth() + 1}/${date.getDate()}`;
 }

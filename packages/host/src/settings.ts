@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { commandShellKinds, cooperHome, modelTierSchema, reasoningEffortSchema } from "@cooper/core";
+import { commandShellKinds, cooperHome, isLegacyModelTier, modelTierSchema, reasoningEffortSchema } from "@cooper/core";
 import { z } from "zod";
 
 /** The user configuration file is the source of provider settings. */
@@ -39,6 +39,8 @@ const settingsSchema = z.object({
   reviewModel: z.string().trim().min(1).optional(),
   maxOutputTokens: z.number().int().positive().optional(),
   showReasoning: z.boolean().optional(),
+  /** UI language preference; "auto" follows the system locale. Never model-facing. */
+  language: z.enum(["auto", "zh", "en"]).optional(),
   /** Declares image input support for the configured model; omitted means text-only. */
   imageInput: z.boolean().optional(),
   mode: z.enum(["plan", "ask", "acceptEdits"]).optional(),
@@ -53,9 +55,8 @@ const settingsSchema = z.object({
   webSearch: webSearchSchema.optional(),
   defaultTier: modelTierSchema.optional(),
   modelTiers: z.strictObject({
-    sera: modelTier.optional(),
-    cher: modelTier.optional(),
-    thr: modelTier.optional(),
+    fast: modelTier.optional(),
+    pro: modelTier.optional(),
   }).optional(),
 });
 
@@ -70,6 +71,7 @@ const KNOWN_SHAPE: Record<string, string[] | true> = {
   reviewModel: true,
   maxOutputTokens: true,
   showReasoning: true,
+  language: true,
   imageInput: true,
   mode: true,
   permissions: true,
@@ -194,6 +196,29 @@ export function parseSettings(values: Record<string, unknown>, file: string): Lo
         "Use --mode auto or /auto in the TUI.",
     );
     delete raw.mode;
+  }
+
+  // Retired sera/cher/thr keys are ignored with an explicit warning instead of
+  // failing strictObject parsing or being guessed into fast/pro. They must be
+  // stripped before collectUnknownKeys and settingsSchema run.
+  if (isPlainObject(raw.modelTiers)) {
+    const tiers = { ...raw.modelTiers };
+    const retired = Object.keys(tiers).filter((key) => isLegacyModelTier(key));
+    if (retired.length > 0) {
+      for (const key of retired) delete tiers[key];
+      raw.modelTiers = tiers;
+      warnings.push(
+        `${file}: modelTiers.${retired.join(", modelTiers.")} ${retired.length === 1 ? "is" : "are"} retired (ignored). ` +
+          'Use "fast" and "pro" keys and /fast or /pro; until renamed, Cooper falls back to the top-level model.',
+      );
+    }
+  }
+  if (isLegacyModelTier(raw.defaultTier)) {
+    warnings.push(
+      `${file}: defaultTier "${raw.defaultTier}" is retired (ignored); the default tier is now "fast". ` +
+        'Use "fast" or "pro".',
+    );
+    delete raw.defaultTier;
   }
 
   for (const key of Object.keys(raw)) {

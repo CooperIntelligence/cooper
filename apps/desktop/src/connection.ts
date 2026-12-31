@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { modelTierNames, type ModelTier } from "@cooper/core";
+import { isModelTier, modelTierNames, type ModelTier } from "@cooper/core";
 import {
   IncompleteConfigError, mergeOnboardingConfig, parseSettings, providerProtocols,
   readSettingsDocument, resolveConfig, selectModelTier, userConfigFile,
@@ -14,7 +14,7 @@ export class DesktopConnection {
 
   constructor(private readonly home?: string) {}
 
-  read(currentTier?: ModelTier | null): ConnectionStatus {
+  read(currentTier?: string | null): ConnectionStatus {
     this.edit = undefined;
     try {
       const document = readSettingsDocument(this.home);
@@ -25,9 +25,10 @@ export class DesktopConnection {
       let hasTiers = false;
       try {
         const base = resolveConfig(loaded, { home: this.home });
-        hasTiers = Boolean(base.modelTiers);
+        hasTiers = Boolean(base.modelTiers &&
+          (Object.keys(base.modelTiers.entries).length > 0 || base.modelTiers.defaultTier !== undefined));
         const selected = selectModelTier(base, currentTier !== undefined ? currentTier : undefined);
-        activeTier = selected.modelSelection?.tier ?? null;
+        activeTier = isModelTier(selected.modelSelection?.tier) ? selected.modelSelection.tier : null;
         activeModel = selected.model;
       } catch (error) {
         if (!(error instanceof IncompleteConfigError)) throw error;

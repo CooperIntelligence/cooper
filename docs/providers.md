@@ -22,12 +22,13 @@
 | --- | --- | --- |
 | `openai-chat` | [Chat Completions](../packages/core/src/provider/openai-compatible.ts) | 用 `tool_calls` / `tool_call_id` 对齐结果；配置了模型选项时发送 `reasoning_effort` 与 `max_completion_tokens`；兼容端点可续传 `reasoning_content`、`reasoning` 或 `reasoning_details`（数组块按 `index` 合并以保持顺序） |
 | `openai-responses` | [Responses](../packages/core/src/provider/openai-responses.ts) | `store: false` + `include: ["reasoning.encrypted_content"]`，按顺序回放输出 items，工具结果映射为带 `call_id` 的 `function_call_output`；工具 `strict: false`；发送 `max_output_tokens`，模型选项可设 `reasoning.effort` |
-| `anthropic-messages` | [Messages](../packages/core/src/provider/anthropic.ts) | 内容块承载调用与结果，`max_tokens` 默认 64,000；支持的模型发 adaptive thinking（`display: "summarized"`）与 `output_config.effort`（`none` / `minimal` 不发送） |
+| `anthropic-messages` | [Messages](../packages/core/src/provider/anthropic.ts) | 内容块承载调用与结果，`max_tokens` 默认 64,000；主对话（无 `purpose`）在支持的模型上发 adaptive thinking（`display: "summarized"`）与 `output_config.effort`（`none` / `minimal` 不发）；辅助请求（有 `purpose`）只在显式给了 `reasoningEffort` 时发 `output_config.effort`（`none`/`minimal` 映射为 `low`），不发 `display` |
 
 各自的降级与防御行为：
 
 - Chat Completions 对不接受 `stream_options.include_usage` 的端点（400/422 且报错提到该字段）重试一次并记住不再发送；用量只是校准手段，不能让它打断 Agent。工具调用的 `finish_reason` 与实际调用是否出现必须一致。拼完所有分片后，空串或纯空白的 `arguments` 按 `{}` 处理。缺少 `arguments`、`id` 或 `name`，以及 `id` 重复时仍会抛错。
-- Responses 用 `baseURL` 作为 API 根路径（SDK 拼接 `/responses`）；开启推理显示时请求 `summary: "auto"`，端点拒绝摘要参数时去掉该参数重试一次；**必须等到 terminal `response.completed` 才把工具调用交给循环**，进行中的响应不算完成。
+- Responses 用 `baseURL` 作为 API 根路径（SDK 拼接 `/responses`）；主对话开启推理显示时请求 `summary: "auto"`，端点拒绝摘要参数时去掉该参数重试一次；辅助请求（`purpose` 有值）不请求 `summary: "auto"`、`max_output_tokens` 只用请求显式值、不套构造器 `modelOptions`；**必须等到 terminal `response.completed` 才把工具调用交给循环**，进行中的响应不算完成。
+- **主对话与辅助请求的参数来源**：`ChatRequest.purpose` 缺省表示主对话请求，适配器按 `modelOptions` 的模型匹配规则套用 `reasoningEffort`/`maxOutputTokens`；`purpose` 为 `"summary"`、`"review"` 或 `"title"` 时忽略构造器 `modelOptions`，只看请求自带的 `reasoningEffort` 与 `maxOutputTokens`。当前内置 reviewer 固定发送 `purpose: "review"`、默认 `reasoningEffort: "low"` 与 `maxOutputTokens: 4096`；压缩摘要固定发送 `purpose: "summary"`、默认 `"low"` 与 `4096`（均可用 API 参数覆盖），不再继承主档位的高 effort 或退回 64K 默认上限。
 - Messages 把连续的工具结果合并成一条含多个 `tool_use` 的消息；`stop_reason` 不是 `tool_use` 却带工具调用、参数 JSON 不完整或 id 重复时抛错。被 `max_tokens` 或窗口截断的响应**不生成续传**——半截的 thinking 不能进下一次请求。
 - Chat Completions、Responses 与 Messages 三个适配器都显式设置了 `maxRetries: 0`，关闭 SDK 内建重试；模型请求级重试统一由上层 `runAgent()` 的 `providerRetryDelay` 策略决定（仅对临时性状态码/连接错误且非配额耗尽类错误生效，受剩余累计等待预算约束，且只在尚未输出回答正文等可安全重试条件下发起，最多 3 次尝试）。
 - 请求级重试只在尚未输出可见正文（`text`）前发生。CLI（TUI 与 headless）默认开启 `retryAfterReasoning`：仅收到推理（reasoning）增量后的断流或瞬时错误照常按退避重试（推理是临时的，不进入消息历史；重试在生成新的 assistant 消息前触发，不会把两次尝试拼进 `messages`）。Desktop 显式传 `retryAfterReasoning: false`（渲染器不支持推理卡片分段重置），一旦展示过推理即不重放。
@@ -59,14 +60,16 @@
 
 相关测试：[续传锚点](../packages/core/test/continuation.test.ts)、[Messages](../packages/core/test/anthropic.test.ts)、[Chat Completions](../packages/core/test/openai-compatible.test.ts)、[Responses](../apps/cli/test/responses.test.ts)。
 
-## 实验性模型档位
+## 模型档位
 
-配置结构见 [使用参考](../USAGE.md)。实现侧的约束与流程：
+两档为 `fast`（日常便宜模型，未指定时的默认档）与 `pro`（重大规划与高难问题模型）。配置结构见 [使用参考](../USAGE.md)，决策与兼容理由见 [Two-Tier Model Selection](../.agents/notes/implemented/architecture/2026-12-31-two-tier-model-selection.md)。实现侧的约束与流程：
 
-- [`config.ts`](../packages/host/src/config.ts) 按「档位 `contextWindow` → 顶层 `context.window` → 模型窗口表」依次确定窗口；配置了档位时，每档与兜底模型的有效窗口至少 256,000 tokens，`maxOutputTokens` 必须小于对应窗口。
-- [`validateModelRequest()`](../packages/core/src/provider/model-request.ts) 校验协议与模型是否接受给定的 `reasoningEffort`（例如 Anthropic 官方端点上的 `none` / `minimal` 不支持）。
-- 选择顺序：`--tier` > 会话保存的档位 > `defaultTier` >（配置了档位时）`cher`；选中的档位缺少独立配置时回退到顶层模型。
-- [`model-transition.ts`](../packages/host/src/model-transition.ts) 用目标适配器的 `estimateInputTokens` 对比 `contextInputLimit()`：预算不足时 TUI 与 Desktop 显示估算与上限并要求确认（Desktop 为原生确认框），确认后 `compactForModel()` 在副本上压缩（保留最新可见消息），成功并写入 `model-switch` checkpoint 后才提交切换；取消时 Desktop 不改当前模型/档位或会话，配置保存本身也不落盘；无头模式直接报告原因、以退出码 1 结束，不发请求也不改会话文件。Desktop 还可在输入框旁档位下拉或 `/sera`、`/cher`、`/thr` 切档（`base` 选项切回顶层模型），模型设置弹窗在当前档位生效时编辑对应 `modelTiers.<tier>.model`。
+- [`config.ts`](../packages/host/src/config.ts) 按「档位 `contextWindow` → 顶层 `context.window` → 模型窗口表」依次确定窗口；不设 256K 窗口下限，`maxOutputTokens` 必须小于对应窗口。
+- [`validateModelRequest()`](../packages/core/src/provider/model-request.ts) 校验显式配置的 `reasoningEffort`（例如 Anthropic 官方端点上的 `none` / `minimal` 不支持）；未显式配置时暂定默认 `"high"`，若默认档不被目标支持则回退 provider 默认并写 `settingsWarnings`。
+- 选择顺序：`--tier fast|pro` > 会话保存的有效选择 > `defaultTier` >（配置了档位项时的隐式默认）`fast`；选中的档位缺少独立配置时回退顶层模型。旧 `modelTiers.sera`/`cher`/`thr` 键与旧 `defaultTier` 值在 `parseSettings` 阶段 warning 并删除，不做猜测映射。
+- 入口：TUI 与 Desktop 均用 `/fast`、`/pro` 或 `--tier`；Desktop 输入框旁下拉只列已配置的 `fast`/`pro`（无 `base` 项，未配档位时不显示下拉）。旧 `/sera`、`/cher`、`/thr` 不在补全中，手动输入返回迁移提示而不改模型。模型设置弹窗在命名档位生效时编辑 `modelTiers.<tier>.model` 并保留顶层 `model`。
+- 会话 JSONL 中 `ModelSelection` 以 `tier: null` 加可选 `tierId`（`"fast"`/`"pro"`）写入，兼容只认 `sera/cher/thr` 枚举的旧二进制；读取时优先 `tierId` 再回退 `tier`。恢复旧档名（如 `"cher"`）或当前配置缺失的档位时，`selectModelTier(config, tier, saved)` 使用 `saved` 里的模型、窗口、输出与 effort 快照恢复（`modelSnapshot: true`），`createProvider` 对快照仍传 `modelOptions`。
+- [`model-transition.ts`](../packages/host/src/model-transition.ts) 用目标适配器的 `estimateInputTokens` 对比 `contextInputLimit()`：预算不足时 TUI 与 Desktop 显示估算与上限并要求确认（Desktop 为原生确认框），确认后 `compactForModel()` 在副本上压缩（保留最新可见消息），成功并写入 `model-switch` checkpoint 后才提交切换；取消时 Desktop 不改当前模型/档位或会话，配置保存本身也不落盘；无头模式直接报告原因、以退出码 1 结束，不发请求也不改会话文件。
 - 恢复会话时只要任一端有档位、或新 `inputLimit` 小于保存值，就触发同样的预算检查；切回大窗口则继续使用当前有效历史。
 
-相关测试：[档位与切换](../apps/cli/test/model-tiers.test.tsx)（含三个协议的请求参数与无头超限保护）、[配置解析](../apps/cli/test/config.test.ts)。
+相关测试：[档位与切换](../apps/cli/test/model-tiers.test.tsx)（含三个协议的请求参数、JSONL 兼容与无头超限保护）、[辅助请求参数](../packages/core/test/auxiliary-params.test.ts)、[配置解析](../apps/cli/test/config.test.ts)。

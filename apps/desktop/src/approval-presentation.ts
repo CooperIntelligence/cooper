@@ -1,3 +1,4 @@
+import { t, type Language } from "@cooper/host/i18n";
 import type { ApprovalCommandPreview, ApprovalDiffLine } from "./ipc.js";
 
 export type ApprovalBadge = {
@@ -19,7 +20,7 @@ export function approvalBadges(input: {
   previewKind?: string;
   diffLines?: readonly ApprovalDiffLine[];
   commandPreview?: ApprovalCommandPreview;
-}): ApprovalBadge[] {
+}, locale: Language = "en"): ApprovalBadge[] {
   if (input.previewKind === "diff") {
     const { added, removed } = diffStat(input.diffLines);
     return [
@@ -29,7 +30,7 @@ export function approvalBadges(input: {
   }
   if (input.previewKind === "command" && input.commandPreview) {
     const badges: ApprovalBadge[] = [{ text: input.commandPreview.shell, tone: "muted" }];
-    if (input.commandPreview.outbound) badges.push({ text: "Outbound network", tone: "warning" });
+    if (input.commandPreview.outbound) badges.push({ text: t(locale, "approval.outboundBadge"), tone: "warning" });
     return badges;
   }
   return [];
