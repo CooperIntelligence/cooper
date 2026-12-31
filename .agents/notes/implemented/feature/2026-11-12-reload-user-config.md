@@ -24,4 +24,4 @@ The user can save and apply settings directly in Cooper or use `/reload` after e
 
 The [single configuration source](../architecture/2026-11-11-single-provider-configuration-source.md) and [process-scoped mode/authorization rules](2026-11-11-per-process-auto-authorization.md) still apply.
 
-Partial replacement of the fixed field-table editor and the implicit reload-boundary presentation is proposed in [配置体验与统一设置目录（Settings Catalog、分层状态与预设引导）](../../proposed/feature/2026-12-31-config-experience-and-settings-catalog.md) (`proposed`, not yet shipped). Atomic replace with optimistic concurrency check, masked keys, staged draft validation before apply, no implicit file-watching, and startup-only `mode` defaults remain owned here.
+在 [配置体验与统一设置目录（Settings Catalog、分层状态与预设引导）](../../proposed/feature/2026-12-31-config-experience-and-settings-catalog.md)（`proposed`，尚未落地）中提出了对本 Note 的部分取代方案：落地后由目录驱动的分组设置表单取代固定的一张 `/config` 字段编辑表，并把重载范围与生效时点在 UI 中显式说明。原子写与乐观并发检查、密钥输入遮罩、草稿暂存后整份校验再应用、不监听文件外部变化而由显式命令应用、`mode` 仅作启动默认、MCP 生命周期绑定启动信任配置仍归本 Note 所有（配置异常 JSON 的恢复在该提案中也采用系统外部编辑器修复后显式重读，不开无遮罩裸 JSON 直写通道）。
