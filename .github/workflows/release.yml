@@ -24,7 +24,7 @@ env:
 jobs:
   validate:
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,11 +52,11 @@ jobs:
       - name: Check release preflight in CI mode
         run: npm run release -- check --ci
       - run: npm run typecheck
-      - name: Test (excluding the slow model-tier TUI on CI)
+      - name: Test
         run: |
           npm test --workspace @cooper/core
           npm test --workspace @cooper/desktop
-          npm test --workspace @cooper-intelligence/cooper-code -- --exclude "**/model-tiers.test.tsx"
+          npm test --workspace @cooper-intelligence/cooper-code
       - name: Check Agent Notes contract
         run: npm run check:notes
 
@@ -221,8 +221,110 @@ jobs:
           path: dist/native-setup/CooperSetup-*-windows-x64.exe
           if-no-files-found: error
 
+  build-windows-desktop:
+    needs: validate
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.13.0"
+          cache: npm
+      - run: npm ci
+      - name: Use a non-8.3 temp directory
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path 'C:\Temp' -Force | Out-Null
+          "TEMP=C:\Temp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "TMP=C:\Temp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Install Inno Setup 7
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe'
+          $expected = '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup-7.1.1-x64.exe'
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $installer
+          $actual = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -cne $expected) { throw 'Inno Setup download hash mismatch.' }
+          Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait
+          $iscc = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 7\ISCC.exe'),
+            'C:\Program Files\Inno Setup 7\ISCC.exe',
+            'C:\Program Files (x86)\Inno Setup 7\ISCC.exe'
+          ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $iscc) { throw 'ISCC.exe was not found after installing Inno Setup 7.' }
+          "ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Verify installers do not propagate RedirectionGuard to child processes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./scripts/windows/test-setup-redirection.ps1 -InnoCompiler $env:ISCC
+      - name: Build public Windows Desktop preview installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content apps/cli/package.json -Raw | ConvertFrom-Json).version
+          if ($version -cne $env:RELEASE_TAG.Substring(1)) { throw "Package version $version does not match tag $env:RELEASE_TAG" }
+          # Public build is the default (InternalBuild omitted): COOPER_BUILD_CHANNEL=public, AppId Cooper.Desktop.
+          ./scripts/build-desktop-setup.ps1 -Version $version -InnoCompiler $env:ISCC
+          $distDir = Join-Path (Get-Location) 'dist/desktop-setup'
+          $setup = Join-Path $distDir "CooperDesktopSetup-$version-windows-x64.exe"
+          if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw "Expected Desktop installer not found: $setup" }
+          $item = Get-Item -LiteralPath $setup
+          if ($item.Length -le 0) { throw "Desktop installer is empty: $setup" }
+          $exes = @(Get-ChildItem -LiteralPath $distDir -Filter '*.exe' -File)
+          if ($exes.Count -ne 1 -or $exes[0].Name -cne $item.Name) {
+            throw "Expected exactly one Desktop installer ($($item.Name)); found: $($exes.Name -join ', ')"
+          }
+      - name: Install and uninstall the Desktop package without launching GUI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content apps/cli/package.json -Raw | ConvertFrom-Json).version
+          $setup = Join-Path (Get-Location) "dist/desktop-setup/CooperDesktopSetup-$version-windows-x64.exe"
+          $install = Join-Path $env:RUNNER_TEMP 'cooper-release-desktop-install'
+          $setupProc = Start-Process -FilePath $setup `
+            -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$install") -Wait -PassThru
+          if ($setupProc.ExitCode -ne 0) { throw "Desktop installer failed with exit code $($setupProc.ExitCode)." }
+          $desktop = Join-Path $install 'Cooper Desktop.exe'
+          if (-not (Test-Path -LiteralPath $desktop -PathType Leaf)) { throw 'Installed Desktop executable is missing.' }
+          $appManifestPath = Join-Path $install 'resources\app\package.json'
+          if (-not (Test-Path -LiteralPath $appManifestPath -PathType Leaf)) { throw 'Installed Desktop app manifest is missing.' }
+          $appManifest = Get-Content -LiteralPath $appManifestPath -Raw | ConvertFrom-Json
+          if ($appManifest.name -cne 'cooper-desktop' -or $appManifest.productName -cne 'Cooper Desktop' -or $appManifest.version -cne $version) {
+            throw "Installed Desktop identity mismatch: $($appManifest | ConvertTo-Json -Compress)"
+          }
+          $uninstall = Join-Path $install 'unins000.exe'
+          if (-not (Test-Path -LiteralPath $uninstall -PathType Leaf)) { throw 'Uninstaller unins000.exe is missing.' }
+          $uninstallProc = Start-Process -FilePath $uninstall `
+            -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
+          if ($uninstallProc.ExitCode -ne 0) { throw "Desktop uninstaller failed with exit code $($uninstallProc.ExitCode)." }
+          # Inno uninstaller can finish its outer process before removing files; wait for processes and files to drain.
+          $deadline = [DateTime]::UtcNow.AddSeconds(60)
+          while ([DateTime]::UtcNow -lt $deadline) {
+            $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+              $_.Path -and $_.Path.StartsWith($install, [StringComparison]::OrdinalIgnoreCase)
+            })
+            if ($running.Count -eq 0 -and -not (Test-Path -LiteralPath $desktop)) { break }
+            Start-Sleep -Seconds 2
+          }
+          $leftover = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+            $_.Path -and $_.Path.StartsWith($install, [StringComparison]::OrdinalIgnoreCase)
+          })
+          if ($leftover.Count -gt 0) { throw "Desktop processes still running after uninstall: $($leftover.Name -join ', ')" }
+          if (Test-Path -LiteralPath $desktop) { throw 'Desktop executable still present after uninstall.' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-desktop
+          path: dist/desktop-setup/CooperDesktopSetup-*-windows-x64.exe
+          if-no-files-found: error
+
   stage-release:
-    needs: [pack-npm, build-linux-native, build-windows-cli]
+    needs: [pack-npm, build-linux-native, build-windows-cli, build-windows-desktop]
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     permissions:
@@ -248,7 +350,11 @@ jobs:
         with:
           name: release-windows-cli
           path: ${{ runner.temp }}/candidate/assets
-      - name: Assemble exact CLI bundle, checksums, manifest, and notes
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-windows-desktop
+          path: ${{ runner.temp }}/candidate/assets
+      - name: Assemble exact release assets (CLI + Windows Desktop preview), checksums, manifest, and notes
         run: |
           set -euo pipefail
           stage="$RUNNER_TEMP/candidate"
@@ -257,14 +363,16 @@ jobs:
           cp scripts/install-native-cli.sh "$stage/assets/install.sh"
           chmod +x "$stage/assets/install.sh"
 
-          expected=$(printf '%s\n' \
-            "CooperSetup-$version-windows-x64.exe" \
-            "cooper-$version-linux-x64.tar.gz" \
-            "cooper-launcher-$version-linux-x64" \
-            "install.sh" | sort)
+          expected=$(node --input-type=module -e '
+            import { expectedPayloadAssetNames } from "./scripts/release-lib.mjs";
+            process.stdout.write(expectedPayloadAssetNames(process.argv[1]).join("\n") + "\n");
+          ' "$version" | sort)
           actual=$(cd "$stage/assets" && ls -A1 | sort)
           if [ "$actual" != "$expected" ]; then
             echo "Staged public assets mismatch:" >&2
+            echo "Expected:" >&2
+            printf '%s\n' "$expected" >&2
+            echo "Actual:" >&2
             printf '%s\n' "$actual" >&2
             exit 1
           fi
@@ -272,11 +380,10 @@ jobs:
 
           (
             cd "$stage/assets"
-            sha256sum -t \
-              "CooperSetup-$version-windows-x64.exe" \
-              "cooper-$version-linux-x64.tar.gz" \
-              "cooper-launcher-$version-linux-x64" \
-              "install.sh" > SHA256SUMS
+            while IFS= read -r asset_name; do
+              [ -n "$asset_name" ] || continue
+              sha256sum -t "$asset_name"
+            done <<< "$expected" > SHA256SUMS
             sha256sum -c SHA256SUMS
           )
 
@@ -284,7 +391,7 @@ jobs:
           import { readFileSync, writeFileSync, readdirSync, existsSync } from "node:fs";
           import { execFileSync } from "node:child_process";
           import path from "node:path";
-          import { sha256Hex, sha512Integrity, releaseInfoFromVersion } from "./scripts/release-lib.mjs";
+          import { sha256Hex, sha512Integrity, releaseInfoFromVersion, expectedReleaseAssetNames } from "./scripts/release-lib.mjs";
 
           const stage = process.env.STAGE_DIR;
           const assetsDir = path.join(stage, "assets");
@@ -294,8 +401,13 @@ jobs:
           const npmFiles = readdirSync(path.join(stage, "npm")).filter((name) => name.endsWith(".tgz"));
           if (npmFiles.length !== 1) throw new Error("Expected one npm tarball.");
           const npmIntegrity = sha512Integrity(readFileSync(path.join(stage, "npm", npmFiles[0])));
+          const stagedNames = readdirSync(assetsDir).sort();
+          const expectedReleaseNames = expectedReleaseAssetNames(info.version);
+          if (JSON.stringify(stagedNames) !== JSON.stringify(expectedReleaseNames)) {
+            throw new Error(`Staged assets do not match expectedReleaseAssetNames: got [${stagedNames.join(", ")}], expected [${expectedReleaseNames.join(", ")}].`);
+          }
           const assetHashes = {};
-          for (const name of readdirSync(assetsDir).sort()) {
+          for (const name of stagedNames) {
             const bytes = readFileSync(path.join(assetsDir, name));
             assetHashes[name] = `sha256:${sha256Hex(bytes)}`;
           }
@@ -313,9 +425,10 @@ jobs:
           const docPath = path.join("docs", "releases", `${info.version}.md`);
           const releaseDoc = existsSync(docPath) ? readFileSync(docPath, "utf8").trim() : "";
           const exe = `CooperSetup-${info.version}-windows-x64.exe`;
+          const desktopExe = `CooperDesktopSetup-${info.version}-windows-x64.exe`;
           const baseUrl = `https://github.com/CooperIntelligence/cooper/releases/download/${info.gitTag}`;
           const npmChannel = info.line === "alpha"
-            ? `本版本的 npm 上传指针为 \`alpha\`（已随上传移动）；\`latest\` 不受影响。也可直接用精确版本号安装。`
+            ? `本版本的 npm 上传指针为 \`alpha\`（已随上传移动）；\`latest\` 不受影响（\`latest\` 需等 alpha 验证后进入 rc 再经显式 promote 推进）。建议显式使用 \`@alpha\` 或精确版本号 \`@${info.version}\` 安装，避免裸包名装到 \`latest\`。`
             : `本版本先上传到 npm 的 \`next\` 暂存指针；\`latest\` 需等发布验收后由维护者执行 \`promote\` 才移动，当前裸包名安装的仍是上一个已提升版本。`;
           const npmCommand = info.line === "alpha"
             ? `npm install -g @cooper-intelligence/cooper-code@alpha`
@@ -323,7 +436,7 @@ jobs:
           const notes = [
             `# Cooper Code ${info.gitTag}`,
             "",
-            `预览版本（line=${info.line}），仅发布并测试 x64；Desktop 仍在内部打磨阶段，本 Release 不含 Desktop 安装包。`,
+            `预览版本（line=${info.line}）：本 Release 发布 CLI（npm 包、Linux x64 原生包、Windows x64 CLI 安装包）以及 **Windows x64 Desktop 预览安装包**。macOS 与 Linux 暂不提供 Desktop 原生安装包；macOS 也不提供 CLI 原生安装包（npm 包理论上可通过 Node.js 在 macOS 安装，但官方验证平台仅为 Windows x64 与 Linux x64），也不发布 arm64 构建。`,
             "",
             ...(releaseDoc ? [releaseDoc, ""] : []),
             "## 安装与升级",
@@ -341,7 +454,30 @@ jobs:
             `curl -fsSL ${baseUrl}/install.sh | sh -s -- --version ${info.version}`,
             "```",
             "",
-            `Windows x64 CLI：下载并运行 [${exe}](${baseUrl}/${exe})。在线 \`cooper update\` 尚未接入，升级请重跑对应版本安装命令或安装包。`,
+            `Windows x64 CLI：下载并运行 [${exe}](${baseUrl}/${exe})。原生安装版 CLI（Windows Setup 与 Linux 原生 launcher）可用 \`cooper rollback\` 回退到上一个本地已安装版本；在线 \`cooper update\` 尚未接入，npm 安装版升级请重新执行对应版本的 \`npm install -g\`。`,
+            "",
+            "## Desktop 预览版（Windows x64）",
+            "",
+            `下载并运行：[${desktopExe}](${baseUrl}/${desktopExe})。这是公开桌面端预览版（非内部测试构建）。`,
+            "",
+            "### 未做代码签名（SmartScreen 提示）",
+            "",
+            `本安装包**未进行 Authenticode 代码签名**，Windows SmartScreen 可能显示蓝色「Windows 已保护你的电脑」提示。请先下载同一 Release 的 [SHA256SUMS](${baseUrl}/SHA256SUMS)，在 PowerShell 中计算文件哈希并与 \`SHA256SUMS\` 中 \`CooperDesktopSetup-...-windows-x64.exe\` 对应行的十六进制值核对一致后，再选择「更多信息 → 仍要运行」：`,
+            "",
+            "```powershell",
+            `Get-FileHash .\\${desktopExe} -Algorithm SHA256`,
+            "# 将输出的 Hash 与 SHA256SUMS 中同名文件的哈希对照",
+            "```",
+            "",
+            "### 数据目录与内部测试版隔离",
+            "",
+            "公开 Desktop 使用 AppId `Cooper.Desktop` 与独立安装目录（默认 `%LOCALAPPDATA%\\Programs\\Cooper Desktop`），用户数据目录为 `%USERPROFILE%\\.cooper`。它与内部测试版 **Cooper Desktop Internal**（AppId `Cooper.Desktop.Internal`、数据目录 `%USERPROFILE%\\.cooper-internal`）互不影响、可并存。",
+            "",
+            "从内部测试版迁移的用户，请先退出两端客户端，再自行把 `.cooper-internal\\config.json`（含 `apiKey`）复制到 `.cooper\\config.json` 后启动公开 Desktop。",
+            "",
+            "### 升级与回退",
+            "",
+            "Desktop **暂无内置自动更新**，在线 `cooper update` 也尚未接入。升级请下载并运行新版 `CooperDesktopSetup-<版本>-windows-x64.exe` 覆盖安装，`%USERPROFILE%\\.cooper` 下的配置和会话不受影响；回退可重新运行旧版本安装包覆盖安装（若跨不兼容版本回退，以对应 Release 说明为准）。",
             "",
           ].join("\n");
           writeFileSync(path.join(process.env.RUNNER_TEMP, "release-notes.md"), notes);
@@ -466,23 +602,41 @@ jobs:
           root="$home/.local/share/cooper"
           test "$("$root/bin/cooper" --launcher-version)" = "$version"
           test "$("$root/bin/cooper" --version)" = "$version"
+
+          # audit checks API digests against SHA256SUMS; also prove the anonymous public download URL serves matching Desktop bytes.
+          desktop_asset="CooperDesktopSetup-$version-windows-x64.exe"
+          public_dl="$RUNNER_TEMP/public-desktop-download"
+          mkdir -p "$public_dl"
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/$desktop_asset" -o "$public_dl/$desktop_asset"
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/SHA256SUMS" -o "$public_dl/SHA256SUMS"
+          (
+            cd "$public_dl"
+            awk -v f="$desktop_asset" '$2 == f' SHA256SUMS | sha256sum -c -
+          )
       - name: Report promotion status
         run: |
+          set -euo pipefail
           version=$(node -p "require('./apps/cli/package.json').version")
+          counts=$(node --input-type=module -e '
+            import { expectedPayloadAssetNames, expectedReleaseAssetNames } from "./scripts/release-lib.mjs";
+            const v = process.argv[1];
+            process.stdout.write(`${expectedPayloadAssetNames(v).length} ${expectedReleaseAssetNames(v).length}`);
+          ' "$version")
+          read -r payload_count release_count <<< "$counts"
           {
             echo "### Cooper preview release $RELEASE_TAG published"
-            echo "- GitHub Release is public (\`prerelease=true\`) and all 5 CLI assets passed cross-side audit."
+            echo "- GitHub Release is public (\`prerelease=true\`) with exact ${release_count} release assets (${payload_count} payload files including Windows Desktop preview + SHA256SUMS); cross-side audit matched SHA256SUMS and asset digests, the public Desktop download hash matched, and npm + Linux native install smoke passed."
             case "$version" in
               *-rc.*)
-                echo "- npm upload moved \`next\` only. To move default \`latest\` to \`$version\` after review, run:"
+                echo "- npm upload moved \`next\` only. To move default \`latest\` to \`$version\` after \`alpha\`/release review, either run locally after maintainer \`npm login\`:"
                 echo '  ```'
                 echo "  npm run release -- promote $version"
                 echo "  npm run release -- promote $version --apply"
                 echo '  ```'
-                echo "  or dispatch the **Promote preview npm dist-tag** workflow in \`apply\` mode."
+                echo "  (add \`--otp <code>\` when 2FA is required), or dispatch the **Promote preview npm dist-tag** workflow in \`apply\` mode after configuring the \`npm-stage\` environment secret \`NPM_STAGE_TOKEN\` (npm \`dist-tag\` does not support OIDC)."
                 ;;
               *)
-                echo "- npm \`alpha\` moved on upload; \`latest\` was not changed."
+                echo "- npm \`alpha\` moved on upload; \`latest\` was not changed. Validate on \`alpha\` first, then cut an \`-rc.\` build before promoting \`latest\`."
                 ;;
             esac
           } >> "$GITHUB_STEP_SUMMARY"

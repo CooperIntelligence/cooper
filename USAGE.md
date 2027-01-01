@@ -6,9 +6,19 @@
 
 ### Windows x64 Setup
 
-从 [GitHub Releases](https://github.com/CooperIntelligence/cooper/releases) 下载对应版本的 `CooperSetup-<版本>-windows-x64.exe`（例如 [`0.2.0-rc.1`](https://github.com/CooperIntelligence/cooper/releases/download/v0.2.0-rc.1/CooperSetup-0.2.0-rc.1-windows-x64.exe)）并运行。安装使用当前 Windows 账户。完成后打开新的终端，用 `cooper --version` 检查版本，再运行 `cooper`。公开 Release 只提供 Windows CLI 安装包；Cooper Desktop 仍在打磨 UI 与交互，暂不提供公开安装包，可用 `npm run dev:desktop` 从源码预览。
+从 [GitHub Releases](https://github.com/CooperIntelligence/cooper/releases) 下载对应版本的 `CooperSetup-<版本>-windows-x64.exe`（例如 [`0.2.0-rc.1`](https://github.com/CooperIntelligence/cooper/releases/download/v0.2.0-rc.1/CooperSetup-0.2.0-rc.1-windows-x64.exe)）并运行。安装使用当前 Windows 账户。完成后打开新的终端，用 `cooper --version` 检查版本，再运行 `cooper`。原生安装版 CLI 可用 `cooper rollback` 回退到本地上一已安装版本；`cooper update` 在线更新尚未接入，升级可重跑目标版本安装包。
 
-重跑安装包可以修复安装文件和用户 `PATH`。如果 Cooper CLI 正在运行，先退出相应实例。卸载入口在 Windows「已安装的应用」里的 **Cooper CLI**，重装后仍可使用 `~/.cooper` 下的配置和会话。
+重跑 CLI 安装包可以修复安装文件和用户 `PATH`。如果 Cooper CLI 正在运行，先退出相应实例。CLI 卸载入口在 Windows「已安装的应用」里的 **Cooper CLI**，重装后仍可使用 `~/.cooper` 下的配置和会话。
+
+#### Cooper Desktop 预览安装包（Windows x64）
+
+支持它的新预览 Release 会同时提供 `CooperDesktopSetup-<版本>-windows-x64.exe`（公开桌面预览版，非内部构建；请在该 Release 页面确认资产存在——`v0.2.0-rc.1` 等更早的已发布 Release 不含此文件，也可 `npm run dev:desktop` 从源码运行）。安装、升级与边界如下：
+
+- **未签名与校验**：安装包未做 Authenticode 代码签名，Windows SmartScreen 可能显示蓝色提示。先下载同 Release 的 `SHA256SUMS`，在 PowerShell 运行 `Get-FileHash .\CooperDesktopSetup-<版本>-windows-x64.exe -Algorithm SHA256` 核对哈希一致后，再点「更多信息 → 仍要运行」。
+- **安装位置与身份**：AppId `Cooper.Desktop`，默认装到 `%LOCALAPPDATA%\Programs\Cooper Desktop`（当前用户安装，无需管理员），主程序为 `Cooper Desktop.exe`；卸载入口在 Windows「已安装的应用」里的 **Cooper Desktop**，与 **Cooper CLI** 各自独立。
+- **与内部测试版隔离与迁移**：公开 Desktop 的数据目录是 `%USERPROFILE%\.cooper`（`~/.cooper`），与内部测试版 **Cooper Desktop Internal**（AppId `Cooper.Desktop.Internal`、数据目录 `~/.cooper-internal`）互不影响、可并存。从内部版迁移时先退出两端，再自行把 `.cooper-internal\config.json`（含 `apiKey`）复制到 `.cooper\config.json` 后启动。
+- **升级与回退**：Desktop 暂无内置自动更新，在线 `cooper update` 也尚未接入；升级请下载并运行新版安装包覆盖安装，配置和会话仍在 `~/.cooper` 不受影响；回退可重新运行旧版本安装包覆盖安装。
+- **平台边界**：只提供 Windows x64 原生安装包；macOS 和 Linux 暂不提供 Desktop 原生安装包，也不发布 arm64。
 
 ### Linux x64 原生安装
 
@@ -26,7 +36,7 @@ Loading... or you can send us a MacBook :)
 
 ### npm
 
-需要 Node.js >= 22.13.0。预览期 `latest` 是默认通道，指向已验收提升的 `rc` 候选版（不是正式稳定版承诺）；刚上传待验收的 rc 先进入 `next` 指针，验收后才会被提升为 `latest`。独立推进的 `alpha` 实验线用 `@alpha`：
+需要 Node.js >= 22.13.0。预览期 `latest` 是默认通道，指向已验收提升的 `rc` 候选版（不是正式稳定版承诺）；修复优先进入 `alpha` 实验线（只推进 `alpha` 指针，`latest` 不动），`alpha` 验证稳定后发布 `rc` 先进入 `next` 暂存指针，验收后才由维护者显式提升为 `latest`。获取 `alpha` 实验线用 `@alpha`：
 
 ```bash
 npm install -g @cooper-intelligence/cooper-code

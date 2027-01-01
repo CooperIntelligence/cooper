@@ -18,7 +18,7 @@ Cooper Code 是 AI 编码助手，跑在终端和 Windows 桌面里。你用自�
 
 CLI 安装包不内嵌 PowerShell：Windows 上默认使用系统 Windows PowerShell，`shell` 配置在所有入口生效，可配置 `pwsh`、`cmd`、`git-bash` 等。首次启动时选择 API 协议，填写模型 ID、服务地址和 API 密钥。安装、修复与卸载见 [使用参考](USAGE.md#windows-x64-setup)。
 
-**Cooper Desktop 暂不提供公开安装包**：桌面端的 UI 与交互仍在打磨，目前只支持源码预览（`npm run dev:desktop`，见下文）或内部测试构建；公开 Release 不包含 `CooperDesktopSetup`。
+**Cooper Desktop（Windows x64 预览）**：支持它的新预览 Release 会与 CLI 一起提供公开桌面安装包 `CooperDesktopSetup-<版本>-windows-x64.exe`（在 [GitHub Releases](https://github.com/CooperIntelligence/cooper/releases) 选对应版本，查看 Release 说明与资产列表；在此之前发布的历史 Release 如 `v0.2.0-rc.1` 不含该文件，也可继续用源码 `npm run dev:desktop` 预览）。它是未做代码签名的预览包：SmartScreen 可能提示，请先 `Get-FileHash` 对照该 Release 的 `SHA256SUMS` 再选择「更多信息 → 仍要运行」。公开版 AppId 为 `Cooper.Desktop`、数据目录 `~/.cooper`，与内部测试版 `Cooper Desktop Internal`（`~/.cooper-internal`）可并存；从内部版迁移需自行复制 `.cooper-internal\config.json`（含 `apiKey`）到 `.cooper\config.json`。Desktop 暂无内置自动更新，升级用新版安装包覆盖安装；macOS/Linux 暂不提供 Desktop 原生安装包（macOS 也无 CLI 原生安装包，npm 包官方验证平台为 Windows x64 与 Linux x64）。
 
 ### Linux x64 原生安装
 
@@ -32,7 +32,7 @@ curl -fsSL https://github.com/CooperIntelligence/cooper/releases/download/v0.2.0
 
 ### npm
 
-预览期 `latest` 是默认安装通道，指向已验收提升的 `rc` 候选版（不是正式稳定版承诺）。新上传的 rc 先落在 `next` 暂存指针，验收后再由维护者把 `latest` 提升过去；`alpha` 是独立推进的实验线（基线比当前 rc 更新），用 `@alpha` 获取：
+预览期 `latest` 是默认安装通道，指向已验收提升的 `rc` 候选版（不是正式稳定版承诺）。修复优先发到 `alpha` 线（基线比当前 rc 更新，只推进 `alpha` 指针），`alpha` 验证稳定后进入 `rc`（先落在 `next` 暂存指针），验收后再由维护者把 `latest` 显式提升过去；alpha 发布不动 `latest`。用 `@alpha` 获取最新修复实验线：
 
 ```bash
 npm install -g @cooper-intelligence/cooper-code

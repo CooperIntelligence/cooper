@@ -374,6 +374,7 @@ export function verifyReleaseCommitBranches(branches) {
 export function expectedPayloadAssetNames(version) {
   releaseInfoFromVersion(version);
   return [
+    `CooperDesktopSetup-${version}-windows-x64.exe`,
     `CooperSetup-${version}-windows-x64.exe`,
     `cooper-${version}-linux-x64.tar.gz`,
     `cooper-launcher-${version}-linux-x64`,
@@ -429,7 +430,7 @@ export function verifyReleaseAssetSet({ assets, sumsText, version, requireDigest
     const unexpected = sortedActual.filter((name) => !expectedAll.includes(name));
     const missing = expectedAll.filter((name) => !sortedActual.includes(name));
     throw new Error(
-      `Release assets mismatch for ${version}. Missing: [${missing.join(", ") || "none"}]; unexpected (Desktop assets are forbidden): [${unexpected.join(", ") || "none"}].`,
+      `Release assets mismatch for ${version}. Missing: [${missing.join(", ") || "none"}]; unexpected: [${unexpected.join(", ") || "none"}].`,
     );
   }
 

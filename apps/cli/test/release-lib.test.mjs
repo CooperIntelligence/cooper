@@ -321,11 +321,44 @@ describe("release script pure rules", () => {
     expect(() => findReleaseByTag([draft], "")).toThrow(/non-empty tag/);
   });
 
+  it("declares the exact 5 payload and 6 release asset names including Windows Desktop preview in deterministic sorted order", () => {
+    for (const version of ["0.2.1-alpha.1", "0.2.1-alpha.2", "0.2.1-rc.1", "1.2.3-rc.4"]) {
+      const desktop = `CooperDesktopSetup-${version}-windows-x64.exe`;
+      const payload = expectedPayloadAssetNames(version);
+      expect(payload).toHaveLength(5);
+      expect(payload).toEqual([
+        desktop,
+        `CooperSetup-${version}-windows-x64.exe`,
+        `cooper-${version}-linux-x64.tar.gz`,
+        `cooper-launcher-${version}-linux-x64`,
+        "install.sh",
+      ].sort());
+      expect(payload).toEqual([...payload].sort());
+
+      const release = expectedReleaseAssetNames(version);
+      expect(release).toHaveLength(6);
+      expect(release).toEqual([...payload, "SHA256SUMS"].sort());
+      expect(release).toEqual([...release].sort());
+
+      // Callers mutating the returned array must not affect later calls.
+      payload.reverse();
+      expect(expectedPayloadAssetNames(version)).toEqual([...payload].sort());
+      expect(expectedReleaseAssetNames(version)).toHaveLength(6);
+    }
+    expect(expectedPayloadAssetNames("0.2.1-alpha.1")).toEqual(expectedPayloadAssetNames("0.2.1-alpha.1"));
+    expect(() => expectedPayloadAssetNames("0.2.1")).toThrow(/Stable version/);
+    expect(() => expectedReleaseAssetNames("v0.2.1-alpha.1")).toThrow(/Invalid release version/);
+  });
+
   it("parses SHA256SUMS text/binary formats and cross-checks Release asset digests without downloading large files", () => {
     const fixture = makeReleaseFixture("0.2.0-rc.1");
-    expect(expectedReleaseAssetNames("0.2.0-rc.1")).toHaveLength(5);
-    expect(verifyReleaseAssetSet({ assets: fixture.assets, sumsText: fixture.sumsText, version: "0.2.0-rc.1" })).toHaveLength(4);
-    expect(verifyGitHubRelease({ release: fixture.release, version: "0.2.0-rc.1", sumsText: fixture.sumsText })).toHaveLength(4);
+    const desktopName = "CooperDesktopSetup-0.2.0-rc.1-windows-x64.exe";
+    const desktopFile = fixture.files.find((file) => file.name === desktopName);
+    expect(desktopFile).toBeDefined();
+    expect(parseSha256Sums(fixture.sumsText)).toHaveProperty(desktopName, desktopFile.hex);
+    expect(expectedReleaseAssetNames("0.2.0-rc.1")).toHaveLength(6);
+    expect(verifyReleaseAssetSet({ assets: fixture.assets, sumsText: fixture.sumsText, version: "0.2.0-rc.1" })).toEqual(expectedPayloadAssetNames("0.2.0-rc.1"));
+    expect(verifyGitHubRelease({ release: fixture.release, version: "0.2.0-rc.1", sumsText: fixture.sumsText })).toHaveLength(5);
 
     const firstFile = fixture.files[0];
     const binarySums = fixture.files.map((file) => `${file.hex.toUpperCase()} *${file.name}`).join("\n");
@@ -337,8 +370,6 @@ describe("release script pure rules", () => {
     expect(verifySha256Digest(Buffer.from(fixture.sumsText), sumsAsset.digest, "SHA256SUMS")).toBeTruthy();
     expect(() => verifySha256Digest(Buffer.from("tampered"), sumsAsset.digest, "SHA256SUMS")).toThrow(/SHA-256 mismatch/);
 
-    const desktopExtra = [...fixture.assets, { name: "CooperDesktopSetup-0.2.0-rc.1-windows-x64.exe", digest: fixture.assets[0].digest }];
-    expect(() => verifyReleaseAssetSet({ assets: desktopExtra, sumsText: fixture.sumsText, version: "0.2.0-rc.1" })).toThrow(/Desktop assets are forbidden/);
     expect(() => verifyReleaseAssetSet({ assets: fixture.assets.slice(1), sumsText: fixture.sumsText, version: "0.2.0-rc.1" })).toThrow(/Missing:/);
 
     const tamperedAssets = fixture.assets.map((asset) => asset.name === firstFile.name ? { ...asset, digest: `sha256:${"0".repeat(64)}` } : asset);
@@ -347,5 +378,77 @@ describe("release script pure rules", () => {
     expect(() => verifyGitHubRelease({ release: { ...fixture.release, draft: true }, version: "0.2.0-rc.1", sumsText: fixture.sumsText })).toThrow(/draft/);
     expect(() => verifyGitHubRelease({ release: { ...fixture.release, prerelease: false }, version: "0.2.0-rc.1", sumsText: fixture.sumsText })).toThrow(/prerelease/);
     expect(() => verifyGitHubRelease({ release: { ...fixture.release, tag_name: "v0.2.0-rc.2" }, version: "0.2.0-rc.1", sumsText: fixture.sumsText })).toThrow(/tag_name/);
+  });
+
+  it("requires the Desktop preview installer in both the asset set and SHA256SUMS and matches its digest", () => {
+    const version = "0.2.1-alpha.2";
+    const desktopName = `CooperDesktopSetup-${version}-windows-x64.exe`;
+    const fixture = makeReleaseFixture(version);
+    const escapedDesktop = desktopName.replace(/[.]/g, "\\.");
+
+    // Desktop asset missing from GitHub Release metadata.
+    const withoutDesktopAsset = fixture.assets.filter((asset) => asset.name !== desktopName);
+    expect(() => verifyReleaseAssetSet({ assets: withoutDesktopAsset, sumsText: fixture.sumsText, version }))
+      .toThrow(new RegExp(`Missing: \\[[^\\]]*${escapedDesktop}`));
+    expect(() => verifyGitHubRelease({
+      release: { ...fixture.release, assets: withoutDesktopAsset },
+      version,
+      sumsText: fixture.sumsText,
+    })).toThrow(/Release assets mismatch/);
+
+    // Desktop listed as a Release asset but omitted from SHA256SUMS (or SHA256SUMS self-listed).
+    const sumsLines = fixture.sumsText.trim().split("\n");
+    const withoutDesktopInSums = sumsLines.filter((line) => !line.endsWith(`  ${desktopName}`)).join("\n") + "\n";
+    expect(() => verifyReleaseAssetSet({ assets: fixture.assets, sumsText: withoutDesktopInSums, version }))
+      .toThrow(/SHA256SUMS entries mismatch/);
+    expect(() => verifyReleaseAssetSet({
+      assets: fixture.assets,
+      sumsText: fixture.sumsText + `${"a".repeat(64)}  SHA256SUMS\n`,
+      version,
+    })).toThrow(/SHA256SUMS entries mismatch/);
+
+    // Desktop asset bytes/digest disagree with SHA256SUMS.
+    const desktopDigestMismatch = fixture.assets.map((asset) => asset.name === desktopName
+      ? { ...asset, digest: `sha256:${"f".repeat(64)}` }
+      : asset);
+    expect(() => verifyReleaseAssetSet({ assets: desktopDigestMismatch, sumsText: fixture.sumsText, version }))
+      .toThrow(new RegExp(`SHA-256 mismatch for asset ${escapedDesktop}`));
+
+    const desktopMissingDigest = fixture.assets.map((asset) => asset.name === desktopName ? { name: asset.name } : asset);
+    expect(() => verifyReleaseAssetSet({ assets: desktopMissingDigest, sumsText: fixture.sumsText, version }))
+      .toThrow(/missing a valid GitHub sha256 digest/);
+    expect(() => verifyReleaseAssetSet({ assets: desktopMissingDigest, sumsText: fixture.sumsText, version, requireDigests: false }))
+      .not.toThrow();
+    expect(() => verifyReleaseAssetSet({ assets: desktopDigestMismatch, sumsText: fixture.sumsText, version, requireDigests: false }))
+      .toThrow(new RegExp(`SHA-256 mismatch for asset ${escapedDesktop}`));
+
+    // Duplicate Desktop asset entries are rejected.
+    const desktopAsset = fixture.assets.find((asset) => asset.name === desktopName);
+    expect(() => verifyReleaseAssetSet({
+      assets: [...fixture.assets, desktopAsset],
+      sumsText: fixture.sumsText,
+      version,
+    })).toThrow(/duplicate asset names/);
+  });
+
+  it("rejects undeclared extra files even when SHA256SUMS or desktop naming is abused", () => {
+    const version = "0.2.1-alpha.2";
+    const fixture = makeReleaseFixture(version);
+    const extras = [
+      { name: "extra-notes.txt", body: "undeclared" },
+      { name: "CooperDesktopSetup-0.2.1-alpha.2-macos-arm64.dmg", body: "mac desktop not in contract" },
+      { name: "CooperDesktopSetup-0.2.0-rc.1-windows-x64.exe", body: "stale version desktop installer" },
+    ];
+    for (const extra of extras) {
+      const hex = sha256Hex(Buffer.from(extra.body));
+      const assets = [...fixture.assets, { name: extra.name, digest: `sha256:${hex}` }];
+      expect(() => verifyReleaseAssetSet({ assets, sumsText: fixture.sumsText, version }))
+        .toThrow(/Release assets mismatch/);
+      expect(() => verifyReleaseAssetSet({
+        assets,
+        sumsText: `${fixture.sumsText}${hex}  ${extra.name}\n`,
+        version,
+      })).toThrow(/Release assets mismatch/);
+    }
   });
 });
