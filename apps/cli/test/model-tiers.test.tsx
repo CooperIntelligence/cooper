@@ -306,16 +306,65 @@ describe("session JSONL modelSelection compatibility", () => {
       });
       expect(restored.modelSnapshot).toBe(true);
 
-      // Saving selection back writes legacy-safe tier:null (no tierId for non fast/pro), and still parses cleanly.
+      // Saving selection back writes legacy-safe tier:null + tierId for the snapshot label,
+      // so old binaries strip tierId and new binaries keep resolving the snapshot label.
       const w = SessionWriter.from(loaded, { writeV2: true });
       expect(w.appendModelSelection(restored.modelSelection!)).toBeNull();
       w.close();
       const after = loadSession(writer.file);
       expect(after.integrity.skippedRecords).toBe(0);
-      expect(after.modelSelection?.model).toBe("legacy-small");
+      expect(after.modelSelection).toMatchObject({ tier: "cher", model: "legacy-small" });
       const lastLine = JSON.parse(fs.readFileSync(writer.file, "utf8").trim().split("\n").at(-1)!) as { selection: Record<string, unknown> };
-      expect(lastLine.selection).toMatchObject({ tier: null, model: "legacy-small" });
-      expect("tierId" in lastLine.selection).toBe(false);
+      expect(lastLine.selection).toMatchObject({ tier: null, tierId: "cher", model: "legacy-small" });
+      expect(legacySelectionSchema.safeParse(lastLine.selection).success).toBe(true);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a legacy sera snapshot model across repeated persist and resume cycles instead of fallback", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cooper-model-legacy-cycle-"));
+    try {
+      const configured = parse({
+        ...settings,
+        model: "configured-fallback",
+        context: { window: 64_000 },
+      });
+      const snapshot = {
+        tier: "sera", model: "legacy-sera-model", reasoningEffort: "medium" as const,
+        contextWindow: 96_000, maxOutputTokens: 6_000, inputLimit: 70_000, imageInput: true,
+      };
+      const writer = SessionWriter.create({ cwd: root, home: root, model: "configured-fallback", version: 3 });
+      writer.close();
+      // Seed as an older binary would: raw legacy `tier` without `tierId`.
+      fs.appendFileSync(writer.file, JSON.stringify({
+        type: "model-selection", at: new Date().toISOString(), selection: snapshot,
+      }) + "\n");
+
+      const { inputLimit: _seedInputLimit, ...expectedFields } = snapshot;
+      let resumed = loadSession(writer.file);
+      expect(resumed.modelSelection).toMatchObject(snapshot);
+      let stableInputLimit: number | undefined;
+      for (let cycle = 1; cycle <= 4; cycle++) {
+        expect(resumed.integrity.skippedRecords).toBe(0);
+        expect(resumed.modelSelection).toMatchObject(expectedFields);
+        const restored = selectModelTier(configured, resumed.modelSelection!.tier, resumed.modelSelection);
+        expect(restored.modelSnapshot).toBe(true);
+        expect(restored.model).toBe("legacy-sera-model");
+        expect(restored.context.window).toBe(96_000);
+        expect(restored.modelSelection).toMatchObject(expectedFields);
+        stableInputLimit ??= restored.modelSelection!.inputLimit;
+        expect(restored.modelSelection!.inputLimit).toBe(stableInputLimit);
+        if (cycle > 1) expect(resumed.modelSelection!.inputLimit).toBe(stableInputLimit);
+        expect(restored.model).not.toBe(configured.modelTiers!.fallback.model);
+
+        // Persist back through the real SessionWriter (same path as flushModelSelection).
+        const rw = SessionWriter.from(resumed, { writeV2: true });
+        expect(rw.appendModelSelection(restored.modelSelection!)).toBeNull();
+        rw.close();
+        resumed = loadSession(writer.file);
+      }
+      expect(resumed.modelSelection?.model).toBe("legacy-sera-model");
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

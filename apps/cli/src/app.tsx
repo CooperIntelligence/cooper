@@ -469,7 +469,8 @@ export function App({
   const abortRef = useRef<AbortController | null>(null);
   const busyRef = useRef(false);
   const lastMetrics = useRef<RunMetricsSummary | null>(null);
-  // Loaded at startup and on /reload; every turn reads this ref.
+  // Loaded at startup and committed atomically with /reload and /config saves;
+  // every turn reads this ref.
   const permissionRules = useRef<readonly Rule[]>([]);
   // Approvals for this conversation only; cleared on /clear and /resume.
   const grants = useRef(new SessionGrants());
@@ -646,6 +647,7 @@ export function App({
       config.model === current.config.model &&
       config.maxOutputTokens === current.config.maxOutputTokens &&
       config.modelSelection?.reasoningEffort === current.config.modelSelection?.reasoningEffort &&
+      (config.modelSelection?.imageInput === true) === (current.config.modelSelection?.imageInput === true) &&
       config.context.maxOutputTokens === current.config.context.maxOutputTokens &&
       config.tierFallback === current.config.tierFallback &&
       config.modelTiers?.fallback.maxOutputTokens === current.config.modelTiers?.fallback.maxOutputTokens &&
@@ -737,6 +739,7 @@ export function App({
   const applyModelConfig = async (
     next: ReturnType<typeof prepareConfig>,
     beforeApply?: () => void,
+    candidateRules?: readonly Rule[],
   ) => {
     const current = active.current.config;
     const original = history.current;
@@ -753,12 +756,13 @@ export function App({
       } catch (error) {
         if (!beforeApply) throw error;
         setConfigEdit(null);
-        notice(`Configuration saved. The running session kept its previous model. ${error instanceof Error ? error.message : String(error)}`, "error");
+        notice(`Configuration saved. The running session kept its previous model and permission rules. ${error instanceof Error ? error.message : String(error)}`, "error");
         return false;
       }
     }
     history.current = effective;
     activateConfig(next);
+    if (candidateRules !== undefined) permissionRules.current = candidateRules;
     if (check) preserveFittingHistory.current = true;
     if (effective !== original) notice(t(locale, "tier.contextCompacted"));
     return true;
@@ -773,22 +777,24 @@ export function App({
     }
   };
 
-  const reloadRules = async (config: Config) => {
+  /** Pure candidate load: never mutates permissionRules until activation commits. */
+  const loadCandidateRules = async (config: Pick<Config, "settingsFile" | "permissions">) => {
     const loaded = await loadPermissionRules({
       workspace: root,
       user: { file: config.settingsFile ?? "config.json", value: config.permissions ?? [] },
     });
-    permissionRules.current = [...loaded.rules, ...(flagRules ?? [])];
-    return loaded;
+    return { rules: [...loaded.rules, ...(flagRules ?? [])] as readonly Rule[], warnings: loaded.warnings };
   };
 
   const reloadConfig = async () => {
     try {
       const config = selectModelTier(loadConfig({ showReasoning: showReasoningFlag }),
         active.current.config.modelSelection?.tier, active.current.config.modelSelection);
-      const rules = await reloadRules(config);
-      if (await applyModelConfig(prepareConfig(config))) reportConfig(config, "config.reloaded");
-      for (const warning of rules.warnings) notice(t(locale, "ui.permissionRuleLine", { warning }));
+      const candidate = await loadCandidateRules(config);
+      if (await applyModelConfig(prepareConfig(config), undefined, candidate.rules)) {
+        reportConfig(config, "config.reloaded");
+        for (const warning of candidate.warnings) notice(t(locale, "ui.permissionRuleLine", { warning }));
+      }
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       notice(t(locale, "config.reloadFailed", { detail }), "error");
@@ -813,14 +819,22 @@ export function App({
     if (configEdit === null) return;
     if (busyRef.current) return;
     const { document } = configEdit;
+    const cleanedValues = { ...values };
+    const removedAutoMode = cleanedValues.mode === "auto";
+    if (removedAutoMode) delete cleanedValues.mode;
     try {
-      const settings = parseSettings(values, document.file);
+      const settings = parseSettings(cleanedValues, document.file);
       const config = selectModelTier(resolveConfig(settings, { showReasoning: showReasoningFlag }),
         active.current.config.modelSelection?.tier, active.current.config.modelSelection);
       const next = prepareConfig(config);
-      if (await applyModelConfig(next, () => writeSettingsDocument(document, values))) {
+      const candidate = await loadCandidateRules(config);
+      if (await applyModelConfig(next, () => {
+        writeSettingsDocument(document, cleanedValues);
+        if (removedAutoMode) notice(t(locale, "config.autoModeIgnored"));
+      }, candidate.rules)) {
         setConfigEdit(null);
         reportConfig(config, "config.savedAndApplied");
+        for (const warning of candidate.warnings) notice(t(locale, "ui.permissionRuleLine", { warning }));
       }
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -1304,7 +1318,8 @@ export function App({
       const { config } = active.current;
       const original = history.current;
       try {
-        const loadedRules = await reloadRules(config);
+        const loadedRules = await loadCandidateRules(config);
+        permissionRules.current = loadedRules.rules;
         for (const warning of loadedRules.warnings) notice(t(locale, "ui.permissionRuleLine", { warning }));
         const effective = resumed
           ? await prepareModelHistory(active.current, original, needsResumeBudgetCheck(config, resumed.modelSelection))
