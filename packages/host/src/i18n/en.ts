@@ -383,6 +383,10 @@ export const en = {
   "session.resumeFailed": "Could not resume: {error}",
   "session.openFailed": "Could not open session: {error}",
 
+  "config.autoModeIgnored": "Ignored and removed invalid persistent mode \"auto\" from settings. Use --mode auto or /auto for this session.",
+  "config.invalidPositiveInteger": "Invalid {name}: enter a positive integer (or leave blank to reset).",
+  "config.invalidBoolean": "Invalid {name}: enter true or false.",
+
   // Desktop configuration recovery, file actions, and warnings
   "setup.fileLabel": "Configuration file",
   "setup.openConfigFile": "Open config.json in default editor",
