@@ -20,7 +20,7 @@ Desktop 与 TUI 遵循同一条安全底线：密钥明文与配置文件原文�
 
 - `ConnectionStatus` 细分为 `ready`/`incomplete`（原语义不变，补 `file`/`fileExists`/`settingsWarnings`/`mcpWarnings`/`skillWarnings`）、`invalid-schema`（`readSettingsDocument` 成功但 `parseSettings` 或非 `IncompleteConfigError` 的 `resolveConfig` 失败）和 `invalid-json`（JSON 语法失败、根节点非普通对象、文件读取失败，附脱敏类别 `reason` 与固定通用文案）。`DesktopConnection.read()` 仍是纯只读管线，重新读取入口直接复用它。
 - `invalid-json` 返回绝对文件路径、`reason` 和静态通用英文说明，绝不返回 `SyntaxError.message`、原生 fs 报错原文、`raw` 或 `contents`；界面用 `t(locale, ...)` 按 `reason` 渲染本地化通用错误与文件路径。
-- `invalid-schema` 仍显示表单：从解析结果（或原始 JSON 的安全字符串白名单提取）预填 `protocol`/`baseURL`/`model`；密码输入框 DOM `value` 永远是 `""`，仅用 `hasKey` 布尔值驱动占位提示与「留空保留密钥」说明。内联错误列表给出 `path` 与期望类型/约束（zod v4 消息描述期望类型与枚举候选而不含收到的字符串值），并额外用 `collectConfigSecrets` 收集的主/辅助连接 `apiKey` 做子串替换（`[redacted]`）与 C0/C1 控制字符清洗——即使未知键名恰好等于密钥字符串也不会泄露。`prepare()` 的抛错同样经密钥清洗，且保留原有全部校验错误字符串（不改动连接校验英文消息契约）。
+- `invalid-schema` 仍显示表单：从解析结果（或原始 JSON 的安全字符串白名单提取）预填 `protocol`/`baseURL`/`model`；密码输入框 DOM `value` 永远是 `""`，仅用 `hasKey` 布尔值驱动占位提示与「留空保留密钥」说明。内联错误列表给出 `path` 与期望类型/约束（zod v4 消息描述期望类型与枚举候选而不含收到的字符串值），并额外用 `collectConfigSecrets` 收集的主/辅助连接 `apiKey` 做脱敏与 C0/C1 控制字符清洗：裸子串替换只用于长度 ≥8 的密钥（避免把 `"pro"`/`"fast"` 枚举候选或 `string`/`number` 类型名遮掉）；短于 8 的密钥仅在 `issue.path` 的带引号形式与 `Unrecognized key(s): "..."` 键名列表部分替换——即使未知键名恰好等于短密钥字符串也不会泄露。`prepare()` 的抛错同样经该规则清洗，且保留原有全部校验错误字符串（不改动连接校验英文消息契约）。
 - `apiKey` 留空复用仍在主进程完成（`prepare()` 的 `sameEndpoint` 判断 + `settings.apiKey` 回填），renderer 从不接收已保存密钥再回传。修正后保存沿用 `prepare` 离线校验 + `runtime.saveConnection` / `writeSettingsDocument(document, values)` 原子写与乐观锁，第二参始终是合并后的原始对象。
 
 **封闭枚举文件 IPC 与可信 sender 校验**（`apps/desktop/src/config-ipc.ts`、`ipc-guard.ts`）：

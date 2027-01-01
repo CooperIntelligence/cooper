@@ -6,7 +6,7 @@ import {
   readSettingsDocument, resolveConfig, selectModelTier, userConfigFile,
   type Settings, type SettingsDocument,
 } from "@cooper/host";
-import { collectConfigSecrets, extractConfigIssues, redactConfigSecrets } from "./config-recovery.js";
+import { collectConfigSecrets, extractConfigIssues, redactConfigSecrets, redactValidationErrorText } from "./config-recovery.js";
 import type { ConfigFieldIssue, ConnectionStatus } from "./ipc.js";
 
 const tierNames = Object.keys(modelTierNames) as ModelTier[];
@@ -163,7 +163,7 @@ export class DesktopConnection {
         secrets.push(...collectConfigSecrets({ apiKey: value.apiKey }));
       }
       const message = error instanceof Error ? error.message : String(error);
-      throw new Error(redactConfigSecrets(message, secrets));
+      throw new Error(redactValidationErrorText(message, secrets));
     }
   }
 

@@ -172,6 +172,84 @@ describe("connection status recovery projections", () => {
     expect(caught).toBeInstanceOf(Error);
     expect((caught as Error).message).not.toContain(secret);
   });
+
+  it("keeps short apiKey values from masking enum options or type names, while still hiding key-name leaks", async () => {
+    for (const shortKey of ["pro", "fast"]) {
+      await writeFile(file, JSON.stringify({
+        ...input,
+        apiKey: shortKey,
+        defaultTier: "not-a-tier",
+        modelTiers: { fast: { model: "ok", contextWindow: "bad-type" } },
+      }));
+      const status = new DesktopConnection(home).read();
+      expect(status.kind).toBe("invalid-schema");
+      if (status.kind !== "invalid-schema") throw new Error("Expected invalid-schema");
+      const tierIssue = status.issues.find((issue) => issue.path === "defaultTier");
+      expect(tierIssue).toBeDefined();
+      expect(tierIssue!.message).toContain("fast");
+      expect(tierIssue!.message).toContain("pro");
+      expect(tierIssue!.message).not.toContain("[redacted]");
+      // Path modelTiers.fast.contextWindow keeps "fast" in path even when apiKey is "fast".
+      expect(status.issues.some((issue) => issue.path === "modelTiers.fast.contextWindow")).toBe(true);
+    }
+
+    await writeFile(file, JSON.stringify({
+      ...input,
+      apiKey: "string",
+      context: { window: "not-a-number" },
+    }));
+    const typeStatus = new DesktopConnection(home).read();
+    expect(typeStatus.kind).toBe("invalid-schema");
+    if (typeStatus.kind !== "invalid-schema") throw new Error("Expected invalid-schema");
+    const windowIssue = typeStatus.issues.find((issue) => issue.path === "context.window");
+    expect(windowIssue?.message).toBe("Invalid input: expected number, received string");
+
+    // A short secret used as an unknown key name is masked only in the key-list/path parts,
+    // in both ConnectionStatus issues and prepare() thrown messages.
+    await writeFile(file, JSON.stringify({
+      ...input,
+      apiKey: "q7x",
+      modelTiers: { q7x: { model: "m" } },
+    }));
+    const conn = new DesktopConnection(home);
+    const keyStatus = conn.read();
+    expect(keyStatus.kind).toBe("invalid-schema");
+    if (keyStatus.kind !== "invalid-schema") throw new Error("Expected invalid-schema");
+    expect(JSON.stringify(keyStatus.issues)).not.toContain("q7x");
+    expect(JSON.stringify(keyStatus.issues)).toContain('Unrecognized key: \\"[redacted]\\"');
+    let prepareError = "";
+    try {
+      conn.prepare(keyStatus.revision, { ...input, apiKey: "q7x", model: "other-model" });
+    } catch (error) {
+      prepareError = (error as Error).message;
+    }
+    expect(prepareError).not.toContain("q7x");
+    expect(prepareError).toContain('Unrecognized key: "[redacted]"');
+
+    // >=8 character real keys are fully redacted in both path and message.
+    await writeFile(file, JSON.stringify({
+      ...input,
+      apiKey: "realSecretKey123",
+      auxiliary: {
+        connections: { realSecretKey123: { protocol: "openai-chat", baseURL: 123, apiKey: "auxRealSecret999" } },
+      },
+    }));
+    const pathSecretStatus = new DesktopConnection(home).read();
+    expect(pathSecretStatus.kind).toBe("invalid-schema");
+    expect(JSON.stringify(pathSecretStatus)).not.toContain("realSecretKey123");
+    expect(JSON.stringify(pathSecretStatus)).not.toContain("auxRealSecret999");
+
+  });
+
+  it("classifies cross-field resolveConfig baseURL failures as invalid-schema without leaking apiKey", async () => {
+    await writeFile(file, JSON.stringify({ ...input, baseURL: "not-a-url" }));
+    const status = new DesktopConnection(home).read();
+    expect(status.kind).toBe("invalid-schema");
+    if (status.kind !== "invalid-schema") throw new Error("Expected invalid-schema status");
+    expect(status.issues.some((issue) => issue.path === "baseURL")).toBe(true);
+    expect(status.fields.baseURL).toBe("not-a-url");
+    expect(JSON.stringify(status)).not.toContain(input.apiKey);
+  });
 });
 
 describe("closed-enum config open IPC, trusted sender guard, and read-only reload IPC", () => {

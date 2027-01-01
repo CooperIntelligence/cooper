@@ -26,16 +26,49 @@ export function collectConfigSecrets(raw: unknown): string[] {
   return [...new Set(secrets)].sort((a, b) => b.length - a.length);
 }
 
-/** Replaces any known credential occurrence and strips stray C0/C1 control characters. */
+/**
+ * Replaces bare credential occurrences only for secrets >= 8 chars (so short
+ * values like "pro"/"fast"/"string" never clobber enum options or type names)
+ * and strips stray C0/C1 control characters.
+ */
 export function redactConfigSecrets(text: string, secrets: readonly string[]): string {
   let output = text;
   for (const secret of secrets) {
-    if (!secret) continue;
-    if (secret.length >= 4) output = output.split(secret).join("[redacted]");
-    else output = output.split(JSON.stringify(secret)).join('"[redacted]"');
+    if (secret && secret.length >= 8) output = output.split(secret).join("[redacted]");
   }
   // eslint-disable-next-line no-control-regex
   return output.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, "");
+}
+
+const UNRECOGNIZED_KEYS_LIST = /Unrecognized keys?:\s+(?:"(?:[^"\\]|\\.)*"(?:,\s*)?)+/g;
+
+/**
+ * Scrubs validation error text without masking short enum/type words: bare
+ * substrings for secrets >= 8 chars, plus quoted key names strictly inside zod's
+ * `Unrecognized key(s): "..."` list for shorter secrets.
+ */
+export function redactValidationErrorText(text: string, secrets: readonly string[]): string {
+  return redactConfigSecrets(text, secrets).replace(UNRECOGNIZED_KEYS_LIST, (match) => {
+    let scrubbed = match;
+    for (const secret of secrets) {
+      if (secret && secret.length < 8) {
+        scrubbed = scrubbed.split(JSON.stringify(secret)).join('"[redacted]"');
+      }
+    }
+    return scrubbed;
+  });
+}
+
+/** Redacts field paths: bare secrets >= 8 chars, plus quoted short-secret forms. */
+export function redactIssuePath(path: string, secrets: readonly string[]): string {
+  if (!path) return "";
+  let output = redactConfigSecrets(path, secrets);
+  for (const secret of secrets) {
+    if (secret && secret.length < 8) {
+      output = output.split(JSON.stringify(secret)).join('"[redacted]"');
+    }
+  }
+  return output;
 }
 
 // Zod issue lists are joined with "; ", but a few host details also contain "; ".
@@ -53,7 +86,7 @@ export function extractConfigIssues(
   file: string,
   secrets: readonly string[],
 ): ConfigFieldIssue[] {
-  const rawMessage = redactConfigSecrets(error instanceof Error ? error.message : String(error), secrets);
+  const rawMessage = redactValidationErrorText(error instanceof Error ? error.message : String(error), secrets);
   if (/^Invalid baseURL in /.test(rawMessage)) {
     return [{ path: "baseURL", message: "must be an absolute HTTP or HTTPS URL." }];
   }
@@ -72,8 +105,8 @@ export function extractConfigIssues(
     const trimmed = segment.trim();
     if (!trimmed) continue;
     const match = FIELD_PREFIX.exec(trimmed);
-    const path = redactConfigSecrets(match ? match[1]! : "", secrets);
-    const message = redactConfigSecrets(match ? match[2]! : trimmed, secrets).slice(0, 500);
+    const path = redactIssuePath(match ? match[1]! : "", secrets);
+    const message = redactValidationErrorText(match ? match[2]! : trimmed, secrets).slice(0, 500);
     issues.push({ path: path.slice(0, 200), message });
     if (issues.length >= 50) break;
   }

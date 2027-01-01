@@ -126,8 +126,8 @@ export function OnboardingApp({
     switch (step) {
       case "welcome":
         lastEscAtRef.current = undefined;
+        setEscHint(false);
         if (key.return) {
-          setEscHint(false);
           setStep("protocol");
         }
         return;

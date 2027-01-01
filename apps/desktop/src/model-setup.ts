@@ -341,7 +341,8 @@ export function bindModelSetup(
     refreshLocale() {
       updateLabels();
       updateFields();
-      refreshStatusTexts();
+      // Closed dialog re-renders issues/warnings in applyStatus on its next open/read.
+      if (dialog.open) refreshStatusTexts();
     },
   };
 }

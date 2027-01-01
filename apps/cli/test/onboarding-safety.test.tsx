@@ -204,6 +204,21 @@ describe("onboarding Esc navigation", () => {
     await w.waitExit();
   });
 
+  it("pressing another non-Esc key on welcome clears the pending Esc hint without quitting", async () => {
+    const onDone = vi.fn();
+    const w = await mountWizard({}, onDone);
+    await w.step("\x1b", "Press Esc again");
+
+    const afterOtherKey = await w.step("x", "Complete the provider settings");
+    expect(afterOtherKey).not.toContain("Press Esc again");
+    expect(w.exited()).toBe(false);
+    expect(onDone).not.toHaveBeenCalled();
+
+    // Since the timer also reset, a following single Esc only shows the hint again.
+    await w.step("\x1b", "Press Esc again");
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
   it("a single coalesced double-Esc chunk (\\x1b\\x1b) never quits on the first step", async () => {
     const onDone = vi.fn();
     const w = await mountWizard({}, onDone);

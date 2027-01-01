@@ -670,7 +670,6 @@ function displayState(next: DesktopState, resetConversation: boolean): void {
   languageDropdown.value = next.language;
   displaySessionGrants(next.sessionGrants);
   displayWarnings(next.permissionWarnings);
-  displayConfigWarnings(next.settingsWarnings, next.mcpWarnings, next.skillWarnings);
   recoveryBanner.textContent = next.recoveryNotice ?? "";
   recoveryBanner.hidden = !next.recoveryNotice;
   const active = next.sessions.find(({ id }) => id === next.sessionId);
