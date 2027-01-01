@@ -382,6 +382,9 @@ export const en = {
   "session.startFailed": "Could not start a new session: {error}",
   "session.resumeFailed": "Could not resume: {error}",
   "session.openFailed": "Could not open session: {error}",
+  "config.autoModeIgnored": "Ignored and removed invalid persistent mode \"auto\" from settings. Use --mode auto or /auto for this session.",
+  "config.invalidPositiveInteger": "Invalid {name}: enter a positive integer (or leave blank to reset).",
+  "config.invalidBoolean": "Invalid {name}: enter true or false.",
 } as const;
 
 export type I18nKey = keyof typeof en;

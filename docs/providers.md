@@ -77,7 +77,7 @@
 - [`validateModelRequest()`](../packages/core/src/provider/model-request.ts) 校验显式配置的 `reasoningEffort`（例如 Anthropic 官方端点上的 `none` / `minimal` 不支持）；未显式配置时暂定默认 `"high"`，若默认档不被目标支持则回退 provider 默认并写 `settingsWarnings`。
 - 选择顺序：`--tier fast|pro` > 会话保存的有效选择 > `defaultTier` >（配置了档位项时的隐式默认）`fast`；选中的档位缺少独立配置时回退顶层模型。旧 `modelTiers.sera`/`cher`/`thr` 键与旧 `defaultTier` 值在 `parseSettings` 阶段 warning 并删除，不做猜测映射。
 - 入口：TUI 与 Desktop 均用 `/fast`、`/pro` 或 `--tier`；Desktop 输入框旁下拉只列已配置的 `fast`/`pro`（无 `base` 项，未配档位时不显示下拉）。旧 `/sera`、`/cher`、`/thr` 不在补全中，手动输入返回迁移提示而不改模型。模型设置弹窗在命名档位生效时编辑 `modelTiers.<tier>.model` 并保留顶层 `model`。
-- 会话 JSONL 中 `ModelSelection` 以 `tier: null` 加可选 `tierId`（`"fast"`/`"pro"`）写入，兼容只认 `sera/cher/thr` 枚举的旧二进制；读取时优先 `tierId` 再回退 `tier`。恢复旧档名（如 `"cher"`）或当前配置缺失的档位时，`selectModelTier(config, tier, saved)` 使用 `saved` 里的模型、窗口、输出与 effort 快照恢复（`modelSnapshot: true`），`createProvider` 对快照仍传 `modelOptions`。
+- 会话 JSONL 中 `ModelSelection` 以 `tier: null` 加可选 `tierId`（内存 `tier` 为任意非空标签时写入 `tierId`，含 `"fast"`/`"pro"`、旧档名与未来未知标签；仅 `tier: null` 省略）写入，兼容只认 `sera/cher/thr` 枚举的旧二进制；读取时优先 `tierId` 再回退 `tier`。恢复旧档名（如 `"sera"`/`"cher"`）或当前配置缺失的档位时，`selectModelTier(config, tier, saved)` 使用 `saved` 里的模型、窗口、输出与 effort 快照恢复（`modelSnapshot: true`），`createProvider` 对快照仍传 `modelOptions`；多次持久化再恢复仍还原同一 `tierId` 标签并命中同一快照，不退回 `tiers.fallback`。
 - [`model-transition.ts`](../packages/host/src/model-transition.ts) 用目标适配器的 `estimateInputTokens` 对比 `contextInputLimit()`：预算不足时 TUI 与 Desktop 显示估算与上限并要求确认（Desktop 为原生确认框），确认后 `compactForModel()` 在副本上压缩（保留最新可见消息），成功并写入 `model-switch` checkpoint 后才提交切换；取消时 Desktop 不改当前模型/档位或会话，配置保存本身也不落盘；无头模式直接报告原因、以退出码 1 结束，不发请求也不改会话文件。
 - 恢复会话时只要任一端有档位、或新 `inputLimit` 小于保存值，就触发同样的预算检查；切回大窗口则继续使用当前有效历史。
 
