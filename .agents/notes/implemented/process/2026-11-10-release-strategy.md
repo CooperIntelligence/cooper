@@ -66,7 +66,7 @@ git tag 与不可变纪律见
 ### 发布流程
 
 - **CI 主路径（`.github/workflows/release.yml`）**：tag 推送或手动 dispatch 触发后，从 tag commit 的 Linux 构建任务生成唯一的 npm `.tgz`（在 Linux 隔离 prefix 安装验证后，CI Windows 验证与正式发布不再重新打包它），并由 Linux、Windows CLI 与 Windows Desktop job 分别产出 Linux 原生资产、`CooperSetup` 与 Windows 公开预览 `CooperDesktopSetup`（Desktop 资产边界与未签名/无自动更新前提见 [Windows Desktop Preview Installer in Public Releases](2027-01-01-desktop-preview-release-assets.md)）。候选资产先进入 draft GitHub Release；npm 上传通过 OIDC trusted publishing（`--provenance`）发布同一个 `.tgz` 到版本对应的**上传指针**（alpha → `alpha`，rc → `next`），registry 对账通过后才把 Release 转公开并做公网冒烟。
-- **alpha 优先、`latest` 与 `promote`**：修复优先发 `alpha` 并只移动 npm `alpha` 指针，`alpha` 验证稳定后才进入 `rc`（上传只动 `next`）；`latest` 不随上传自动移动，验收通过后由 `npm run release -- promote <version>`（dry-run）与 `--apply` 显式提升。两种真实执行方式：① 本地 maintainer `npm login` 会话（2FA 加 `--otp`，不依赖 GitHub secret）；② `promote-preview-dist-tag.yml` workflow，其 `plan` 无凭据可跑，`apply` 要求已创建 `npm-stage` environment 并配置 `NPM_STAGE_TOKEN`（`npm dist-tag` 不支持 OIDC；缺 token 时 workflow shell 与脚本 CI 检查会提前报清晰错误）。完整三指针、列车规则与 `promote` 防呆由 [Staged Preview Dist-tags](2026-12-29-staged-preview-dist-tags.md) 与 [Windows Desktop Preview Installer in Public Releases](2027-01-01-desktop-preview-release-assets.md) 拥有。
+- **`latest` 与 `promote`**：`latest` 不随上传自动移动；提升通过 `npm run release -- promote <version>`（dry-run）与 `--apply` 显式执行。三指针分配、alpha 优先列车规则、`promote` 两种真实执行方式、凭据与防呆规则由 [Staged Preview Dist-tags](2026-12-29-staged-preview-dist-tags.md) 唯一拥有（本篇不重复维护其全文）；Desktop 资产清单与预览边界单独由 [Windows Desktop Preview Installer in Public Releases](2027-01-01-desktop-preview-release-assets.md) 拥有。
 - **本地脚本兜底（`scripts/publish-release.mjs`）**：支持 `prepare <version>` 改 manifest 与 lockfile、`check`/`publish` 本地模式（固定 `COOPER_BUILD_VERSION` 只做一次 `npm pack`，本地完整 typecheck/test，随后把该确切 `.tgz` 传给 `npm publish <tarball>`，不再二次触发 `prepack`）以及 `publish --tarball <ci-tgz>`（直接发布已构建的 CI tarball，不重打包）。`publish --ci` 用于 CI OIDC job（跳过 `npm whoami` 与重复测试）。发布后核对 registry `dist.integrity` 与上传 tarball 一致、下载真实 tarball 复核 sha512 和 `--version`，`--push` 只推已在远端 `main`/`release/*` 分支祖先链内的 annotated tag。tag 与不可变纪律见 [Release Tag Discipline](2026-11-10-tag-discipline.md)。
 
 ## Alternatives considered
@@ -123,7 +123,7 @@ git tag 与不可变纪律见
 - GitHub Actions `Package validation` 在 Windows 上验证 npm tarball 的隔离安装、
   SEA 的 `--version`、CLI 与 Desktop 的 Inno Setup 构建及静默安装/卸载，并分别上传
   `cli-windows-installer` 与 `desktop-windows-installer` artifact。
-  它使用 Node 26.13.0，并在其 workflow 中排除 CI 上耗时过长的 model-tier TUI 渲染测试；
-  `release.yml` 的 `validate` 不再排除该测试，完整本地测试仍是本地脚本发布的预检项。公开预览 CI 发布由 `release.yml` 执行，
+  它使用 Node 26.13.0，并在合入 #86 后不再排除 model-tier TUI 测试；
+  `release.yml` 的 `validate` 同样不排除 `model-tiers.test.tsx`，完整本地测试仍是本地脚本发布的预检项。公开预览 CI 发布由 `release.yml` 执行，
   规则见 [Staged Preview Dist-tags](2026-12-29-staged-preview-dist-tags.md)；外部 npm trusted
   publisher 与 GitHub environment 配置前提也在该 Note 中列明。

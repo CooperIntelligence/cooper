@@ -327,6 +327,15 @@ export function promoteTargetInfo(version) {
   return info;
 }
 
+export function promoteCredentialGuardError({ githubActions, nodeAuthToken }) {
+  if (githubActions !== "true") return null;
+  if (typeof nodeAuthToken === "string" && nodeAuthToken.trim() !== "") return null;
+  return (
+    "promote --apply in GitHub Actions requires NODE_AUTH_TOKEN: GitHub environment `npm-stage` is missing secret `NPM_STAGE_TOKEN` (npm `dist-tag` does not support OIDC trusted publishing). " +
+    "Create `npm-stage` under Settings -> Environments and add a granular token secret with dist-tag permission, or run locally after `npm login`: npm run release -- promote <version> --apply (add --otp <code> when 2FA is enabled)."
+  );
+}
+
 export function verifyPromotePlan({ version, versions, distTags }) {
   promoteTargetInfo(version);
   if (!Array.isArray(versions) || !versions.includes(version)) {

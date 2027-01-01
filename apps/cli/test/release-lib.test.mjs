@@ -10,6 +10,7 @@ import {
   normalizeDistTags,
   parsePackJson,
   parseSha256Sums,
+  promoteCredentialGuardError,
   promoteTargetInfo,
   releaseBuildEnv,
   releaseInfoFromVersion,
@@ -265,6 +266,42 @@ describe("release script pure rules", () => {
       before: { ...distTags },
       after: { ...distTags },
     })).toThrow(/After promote, dist-tag latest/);
+  });
+
+  it("blocks promote --apply credentials in GitHub Actions only when NODE_AUTH_TOKEN is missing or blank", () => {
+    const missing = promoteCredentialGuardError({ githubActions: "true", nodeAuthToken: undefined });
+    expect(typeof missing).toBe("string");
+    expect(missing).toContain("NPM_STAGE_TOKEN");
+    expect(missing).toContain("npm login");
+    expect(missing).toContain("npm-stage");
+    expect(missing).toContain("--otp");
+    expect(missing).toContain("dist-tag");
+
+    for (const blankToken of ["", "   ", "\t\n", null, undefined]) {
+      expect(promoteCredentialGuardError({ githubActions: "true", nodeAuthToken: blankToken })).toBe(missing);
+    }
+    expect(promoteCredentialGuardError({ githubActions: "true", nodeAuthToken: "npm_granular_token" })).toBeNull();
+    expect(promoteCredentialGuardError({ githubActions: "true", nodeAuthToken: "  padded-token  " })).toBeNull();
+  });
+
+  it("never blocks local npm login promote outside GitHub Actions even when CI=false", () => {
+    // Call site passes only process.env.GITHUB_ACTIONS and process.env.NODE_AUTH_TOKEN.
+    for (const env of [
+      { CI: "false" },
+      { CI: "false", NODE_AUTH_TOKEN: "" },
+      { CI: "1", GITHUB_ACTIONS: "false" },
+      { CI: "true", GITHUB_ACTIONS: "false" },
+      {},
+    ]) {
+      expect(promoteCredentialGuardError({
+        githubActions: env.GITHUB_ACTIONS,
+        nodeAuthToken: env.NODE_AUTH_TOKEN,
+      })).toBeNull();
+    }
+    for (const githubActions of [undefined, null, "", "false", "FALSE", "True", "0", 1]) {
+      expect(promoteCredentialGuardError({ githubActions, nodeAuthToken: undefined })).toBeNull();
+    }
+    expect(promoteCredentialGuardError.toString()).not.toContain("process.env");
   });
 
   it("validates prepare version progression and updates only the apps/cli lockfile entry", () => {

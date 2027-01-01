@@ -30,6 +30,7 @@ import {
   verifyReleaseCommitBranches,
   verifySha256Digest,
   verifyTarballEntries,
+  promoteCredentialGuardError,
   promoteTargetInfo,
 } from "./release-lib.mjs";
 
@@ -584,12 +585,11 @@ function promoteCommand(parsed) {
     return;
   }
 
-  if (process.env.CI && !process.env.NODE_AUTH_TOKEN?.trim()) {
-    throw new Error(
-      "promote --apply in CI requires NODE_AUTH_TOKEN: GitHub environment `npm-stage` is missing secret `NPM_STAGE_TOKEN` (npm `dist-tag` does not support OIDC trusted publishing). " +
-      "Create `npm-stage` under Settings -> Environments and add a granular token secret with dist-tag permission, or run locally after `npm login`: npm run release -- promote <version> --apply (add --otp <code> when 2FA is enabled).",
-    );
-  }
+  const credentialError = promoteCredentialGuardError({
+    githubActions: process.env.GITHUB_ACTIONS,
+    nodeAuthToken: process.env.NODE_AUTH_TOKEN,
+  });
+  if (credentialError) throw new Error(credentialError);
 
   verifyRegistryConfig();
   verifyNpmLogin(!process.env.NODE_AUTH_TOKEN);
