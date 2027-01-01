@@ -6,7 +6,7 @@ import {
   readSettingsDocument, resolveConfig, selectModelTier, userConfigFile,
   type Settings, type SettingsDocument,
 } from "@cooper/host";
-import { collectConfigSecrets, extractConfigIssues, redactConfigSecrets, redactValidationErrorText } from "./config-recovery.js";
+import { collectConfigSecrets, extractConfigIssues, redactSecretsForIpc } from "./config-recovery.js";
 import type { ConfigFieldIssue, ConnectionStatus } from "./ipc.js";
 
 const tierNames = Object.keys(modelTierNames) as ModelTier[];
@@ -71,14 +71,14 @@ export class DesktopConnection {
       return {
         kind: "invalid-json", file, fileExists: existsSync(file), reason, message,
         settingsWarnings: [],
-        mcpWarnings: extension.mcpWarnings.map((w) => redactConfigSecrets(w, [])),
-        skillWarnings: extension.skillWarnings.map((w) => redactConfigSecrets(w, [])),
+        mcpWarnings: extension.mcpWarnings.map((w) => redactSecretsForIpc(w, [])),
+        skillWarnings: extension.skillWarnings.map((w) => redactSecretsForIpc(w, [])),
       };
     }
 
     const secrets = collectConfigSecrets(document.raw);
-    const mcpWarnings = extension.mcpWarnings.map((w) => redactConfigSecrets(w, secrets));
-    const skillWarnings = extension.skillWarnings.map((w) => redactConfigSecrets(w, secrets));
+    const mcpWarnings = extension.mcpWarnings.map((w) => redactSecretsForIpc(w, secrets));
+    const skillWarnings = extension.skillWarnings.map((w) => redactSecretsForIpc(w, secrets));
 
     try {
       const loaded = parseSettings(document.raw, document.file);
@@ -110,7 +110,7 @@ export class DesktopConnection {
         kind, revision, file: document.file, fileExists: document.contents !== null,
         fields: { protocol, baseURL, model: activeModel || model },
         hasKey: apiKey !== undefined, activeTier, activeModel: activeModel || (model ?? ""), hasTiers,
-        settingsWarnings: settingsWarnings.map((w) => redactConfigSecrets(w, secrets)),
+        settingsWarnings: settingsWarnings.map((w) => redactSecretsForIpc(w, secrets)),
         mcpWarnings, skillWarnings,
       };
     } catch (error) {
@@ -148,7 +148,7 @@ export class DesktopConnection {
       activeModel: settings.model ?? "",
       hasTiers,
       issues,
-      settingsWarnings: warnings.map((w) => redactConfigSecrets(w, secrets)),
+      settingsWarnings: warnings.map((w) => redactSecretsForIpc(w, secrets)),
       mcpWarnings,
       skillWarnings,
     };
@@ -163,7 +163,7 @@ export class DesktopConnection {
         secrets.push(...collectConfigSecrets({ apiKey: value.apiKey }));
       }
       const message = error instanceof Error ? error.message : String(error);
-      throw new Error(redactValidationErrorText(message, secrets));
+      throw new Error(redactSecretsForIpc(message, secrets));
     }
   }
 

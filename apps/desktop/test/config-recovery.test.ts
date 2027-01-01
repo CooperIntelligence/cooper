@@ -471,3 +471,136 @@ describe("closed-enum config open IPC, trusted sender guard, and read-only reloa
     await expectUnchanged(readyJson);
   });
 });
+
+describe("adjacency-slot secret scrubbing on raw strings", () => {
+  function assertIssuesClean(issues: readonly { path: string; message: string }[], secrets: readonly string[]): void {
+    expect(issues.length).toBeGreaterThan(0);
+    for (const issue of issues) {
+      for (const secret of secrets) {
+        expect(issue.path.includes(secret), `path leaked ${JSON.stringify(secret)}: ${issue.path}`).toBe(false);
+        expect(issue.message.includes(secret), `message leaked ${JSON.stringify(secret)}: ${issue.message}`).toBe(false);
+      }
+    }
+  }
+
+  function assertPrepareClean(connection: DesktopConnection, revision: string, secrets: readonly string[], inputPatch: Record<string, unknown> = {}): void {
+    let prepareMessage = "";
+    try {
+      connection.prepare(revision, { ...input, ...inputPatch });
+    } catch (error) {
+      prepareMessage = (error as Error).message;
+    }
+    expect(prepareMessage.length).toBeGreaterThan(0);
+    for (const secret of secrets) {
+      expect(prepareMessage.includes(secret), `prepare message leaked ${JSON.stringify(secret)}: ${prepareMessage}`).toBe(false);
+    }
+  }
+
+  it("scrubs '; ' inside key names and second list items without span truncation", async () => {
+    const cases: { secret: string; secretsToCheck: string[]; cfg: Record<string, unknown> }[] = [
+      {
+        secret: "a; b",
+        secretsToCheck: ["a; b"],
+        cfg: { ...input, apiKey: "a; b", modelTiers: { "a; b": { model: "x" } } },
+      },
+      {
+        secret: "x; y",
+        secretsToCheck: ["x; y"],
+        cfg: { ...input, apiKey: "x; y", modelTiers: { "x; y": { model: "x" } } },
+      },
+      {
+        secret: "q7x9",
+        secretsToCheck: ["q7x9"],
+        cfg: { ...input, apiKey: "q7x9", modelTiers: { "x; y": { model: "x" }, q7x9: { model: "x" } } },
+      },
+    ];
+    for (const c of cases) {
+      await writeFile(file, JSON.stringify(c.cfg));
+      const connection = new DesktopConnection(home);
+      const status = connection.read();
+      expect(status.kind).toBe("invalid-schema");
+      if (status.kind !== "invalid-schema") throw new Error("Expected invalid-schema");
+      assertIssuesClean(status.issues, c.secretsToCheck);
+      assertPrepareClean(connection, status.revision, c.secretsToCheck);
+      // Where all keys redacted cleanly, no raw leftover separator half-keys appear:
+      for (const s of c.secretsToCheck) {
+        expect(status.issues.every((i) => !i.message.includes(s))).toBe(true);
+      }
+    }
+  });
+
+  it("scrubs connection names containing space, double quote, or colon+space", async () => {
+    for (const secret of ["a b", 'a"b', "a: b", "a\nb"]) {
+      await writeFile(file, JSON.stringify({
+        ...input,
+        apiKey: secret,
+        auxiliary: {
+          connections: { [secret]: { protocol: "openai-chat", baseURL: "https://ok.example/v1", apiKey: "other-long-value" } },
+        },
+        model: 123,
+      }));
+      const connection = new DesktopConnection(home);
+      const status = connection.read();
+      expect(status.kind, secret).toBe("invalid-schema");
+      if (status.kind !== "invalid-schema") throw new Error("Expected invalid-schema");
+      assertIssuesClean(status.issues, [secret]);
+      assertPrepareClean(connection, status.revision, [secret]);
+    }
+  });
+
+  it("scrubs short secret keys in ConnectionStatus warnings across slots without masking ordinary words", async () => {
+    await writeFile(file, JSON.stringify({
+      ...input,
+      apiKey: "mytoken",
+      mytoken: 1,
+      modelTiers: { sera: { model: "m" } },
+      webSearch: { provider: "tavily", apiKeyEnv: "COOPER_TEST_ABSENT_TAVILY_SLOT_777" },
+    }));
+    delete process.env.COOPER_TEST_ABSENT_TAVILY_SLOT_777;
+    const status = new DesktopConnection(home).read();
+    expect(status.kind).toBe("ready");
+    expect(status.settingsWarnings.length).toBeGreaterThan(0);
+    for (const w of status.settingsWarnings) {
+      expect(w.includes("mytoken")).toBe(false);
+    }
+    expect(status.settingsWarnings.some((w) => w.includes('"[redacted]"'))).toBe(true);
+    const retiredWarn = status.settingsWarnings.find((w) => w.includes("modelTiers.sera"));
+    expect(retiredWarn).toBeDefined();
+    expect(retiredWarn!.includes('"fast"') && retiredWarn!.includes('"pro"')).toBe(true);
+    expect(retiredWarn!.includes("[redacted]")).toBe(false);
+  });
+
+  it("preserves enum options, fixed paths, and Unrecognized key labels for fast/pro/string/number/key/expected", async () => {
+    for (const s of ["fast", "pro", "string", "number", "key", "expected"]) {
+      await writeFile(file, JSON.stringify({
+        ...input,
+        apiKey: s,
+        defaultTier: "bad",
+        model: 123,
+        modelTiers: { fast: { contextWindow: "bad" }, bogus: 1 },
+      }));
+      const connection = new DesktopConnection(home);
+      const status = connection.read();
+      expect(status.kind).toBe("invalid-schema");
+      if (status.kind !== "invalid-schema") throw new Error("Expected invalid-schema");
+      const combined = status.issues.map((i) => `${i.path}: ${i.message}`).join("\n");
+      expect(combined.includes('"fast"'), s).toBe(true);
+      expect(combined.includes('"pro"'), s).toBe(true);
+      expect(combined.includes("modelTiers.fast.contextWindow"), s).toBe(true);
+      expect(combined.includes("Unrecognized key"), s).toBe(true);
+      // <8 secrets never trigger full-text replacement; "expected" is 8 chars and follows the >=8 bare rule.
+      if (s.length < 8) {
+        expect(combined.includes("[redacted]"), `${s} caused false redaction`).toBe(false);
+      }
+
+      let prepareMessage = "";
+      try { connection.prepare(status.revision, input); } catch (e) { prepareMessage = (e as Error).message; }
+      expect(prepareMessage.includes('"fast"'), `prepare enum fast (${s})`).toBe(true);
+      expect(prepareMessage.includes('"pro"'), `prepare enum pro (${s})`).toBe(true);
+      expect(prepareMessage.includes("Unrecognized key"), `prepare label (${s})`).toBe(true);
+      if (s.length < 8) {
+        expect(prepareMessage.includes("[redacted]"), `prepare ${s}`).toBe(false);
+      }
+    }
+  });
+});

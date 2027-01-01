@@ -40,74 +40,81 @@ export function redactConfigSecrets(text: string, secrets: readonly string[]): s
   return output.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, "");
 }
 
-const UNRECOGNIZED_KEYS_LIST = /Unrecognized keys?:\s[\s\S]*?(?=;\s|$)/g;
-const UNKNOWN_AUX_CONNECTION = /unknown auxiliary connection ".*?"\. Define it in auxiliary\.connections\./g;
+/**
+ * Unified secret scrubber for every text array/string crossing IPC to the
+ * renderer (issue paths/messages, prepare errors, settings/MCP/Skills warnings).
+ *
+ * Never splits on `; ` or spaces: it locates each `<8` secret occurrence with
+ * `indexOf` and checks only its immediate neighboring characters to decide
+ * whether the occurrence sits in a key-name slot (where key names are expected
+ * to appear), so secrets containing `; `, spaces, quotes, or newlines are matched
+ * as a whole. Secrets >= 8 chars are then scrubbed everywhere by
+ * `redactConfigSecrets` along with control-character stripping.
+ */
+export function redactSecretsForIpc(text: string, secrets: readonly string[]): string {
+  const shortSecrets = secrets.filter((s) => s && s.length < 8).sort((a, b) => b.length - a.length);
+  if (shortSecrets.length > 0) {
+    const intervals: [number, number][] = [];
+    const overlaps = (a: number, b: number) => intervals.some(([s, e]) => a < e && s < b);
 
-function scrubBareShortSecrets(text: string, shortSecrets: readonly string[]): string {
-  let output = text;
-  for (const secret of shortSecrets) {
-    output = output.split(secret).join("[redacted]");
+    for (const secret of shortSecrets) {
+      let from = 0;
+      for (;;) {
+        const idx = text.indexOf(secret, from);
+        if (idx === -1) break;
+        from = idx + 1;
+        const end = idx + secret.length;
+        if (overlaps(idx, end)) continue;
+        const before = text.slice(0, idx);
+        const afterChar = end < text.length ? text[end]! : "";
+        const beforeQuote = text[idx - 1] === '"' ? before.slice(0, -1) : null;
+
+        const inAuxConnectionPath = before.endsWith("auxiliary.connections.") &&
+          (end === text.length || afterChar === "." || afterChar === ":" || afterChar === ";" || afterChar === " " || afterChar === '"');
+
+        let inUnrecognizedItem = false;
+        if (beforeQuote !== null && afterChar === '"') {
+          if (beforeQuote.endsWith("Unrecognized key: ") || beforeQuote.endsWith("Unrecognized keys: ")) {
+            inUnrecognizedItem = true;
+          } else if (beforeQuote.endsWith(", ")) {
+            // Non-first list item: confirm the nearest preceding label is Unrecognized key(s),
+            // not an enum candidate list or an auxiliary connection reference.
+            const labelIdx = text.lastIndexOf("Unrecognized key", idx - 1);
+            const enumIdx = text.lastIndexOf("expected one of", idx - 1);
+            const auxLabelIdx = text.lastIndexOf("unknown auxiliary connection", idx - 1);
+            if (labelIdx !== -1 && labelIdx > enumIdx && labelIdx > auxLabelIdx) inUnrecognizedItem = true;
+          }
+        }
+
+        const inAuxRef = before.endsWith('unknown auxiliary connection "') && afterChar === '"';
+        const inServerName = before.endsWith('server name "') && afterChar === '"';
+        const isWarnKeyQuote = beforeQuote !== null && afterChar === '"' && (
+          beforeQuote.endsWith("unknown setting ") ||
+          text.slice(end).startsWith('" looks like a secret')
+        );
+
+        if (inAuxConnectionPath || inUnrecognizedItem || inAuxRef || isWarnKeyQuote || inServerName) {
+          intervals.push([idx, end]);
+        }
+      }
+    }
+
+    intervals.sort((a, b) => a[0] - b[0]);
+    let out = "";
+    let cursor = 0;
+    for (const [s, e] of intervals) {
+      out += text.slice(cursor, s) + "[redacted]";
+      cursor = e;
+    }
+    out += text.slice(cursor);
+    return redactConfigSecrets(out, secrets);
   }
-  return output;
+  return redactConfigSecrets(text, secrets);
 }
 
-/**
- * Masks a <8 secret when it appears as the dynamic connection name immediately
- * after `auxiliary.connections.`, keeping the trailing `.field` or `: detail`.
- * Only that record-key segment is inspected, so fixed paths like
- * `modelTiers.fast` are never touched. Cursor always advances past the marker.
- */
-function redactAuxConnSegments(text: string, shortSecrets: readonly string[]): string {
-  const marker = "auxiliary.connections.";
-  if (!text.includes(marker)) return text;
-  const sortedShort = [...shortSecrets].sort((a, b) => b.length - a.length);
-
-  let result = "";
-  let cursor = 0;
-  for (;;) {
-    const idx = text.indexOf(marker, cursor);
-    if (idx === -1) {
-      result += text.slice(cursor);
-      break;
-    }
-    result += text.slice(cursor, idx + marker.length);
-    const after = text.slice(idx + marker.length);
-    let end = after.length;
-    for (const sep of [": ", ";", " ", '"']) {
-      const pos = after.indexOf(sep);
-      if (pos !== -1 && pos < end) end = pos;
-    }
-    const head = after.slice(0, end);
-    const hit = head ? sortedShort.find((s) => head === s || head.startsWith(s + ".")) : undefined;
-    result += hit ? `[redacted]${head.slice(hit.length)}` : head;
-    cursor = idx + marker.length + head.length;
-  }
-  return result;
-}
-
-/**
- * Scrubs host/zod validation error or path text without masking short enum/type
- * words:
- * - secrets >= 8 chars: bare substring replacement everywhere;
- * - secrets < 8 chars: bare replacement inside `Unrecognized key(s): ...` key-list
- *   spans (zod interpolates raw "${key}" without JSON escaping), inside the fixed
- *   `unknown auxiliary connection "..."` detail, and as the exact connection-name
- *   segment right after `auxiliary.connections.`.
- */
+/** @deprecated Alias for compatibility; delegates to the unified redactSecretsForIpc. */
 export function redactValidationErrorText(text: string, secrets: readonly string[]): string {
-  const shortSecrets = secrets.filter((s) => s && s.length < 8);
-  let output = redactConfigSecrets(text, secrets);
-  if (shortSecrets.length === 0) return output;
-
-  output = output.replace(UNRECOGNIZED_KEYS_LIST, (span) => {
-    const colon = span.indexOf(":");
-    if (colon < 0) return scrubBareShortSecrets(span, shortSecrets);
-    // Preserve the "Unrecognized key: " label itself even if a short secret is "key".
-    const labelEnd = colon + 1 < span.length && span[colon + 1] === " " ? colon + 2 : colon + 1;
-    return span.slice(0, labelEnd) + scrubBareShortSecrets(span.slice(labelEnd), shortSecrets);
-  });
-  output = output.replace(UNKNOWN_AUX_CONNECTION, (span) => scrubBareShortSecrets(span, shortSecrets));
-  return redactAuxConnSegments(output, shortSecrets);
+  return redactSecretsForIpc(text, secrets);
 }
 
 // Zod issue lists are joined with "; ", but a few host details also contain "; ".
@@ -125,7 +132,7 @@ export function extractConfigIssues(
   file: string,
   secrets: readonly string[],
 ): ConfigFieldIssue[] {
-  const rawMessage = redactValidationErrorText(error instanceof Error ? error.message : String(error), secrets);
+  const rawMessage = redactSecretsForIpc(error instanceof Error ? error.message : String(error), secrets);
   if (/^Invalid baseURL in /.test(rawMessage)) {
     return [{ path: "baseURL", message: "must be an absolute HTTP or HTTPS URL." }];
   }
@@ -144,8 +151,8 @@ export function extractConfigIssues(
     const trimmed = segment.trim();
     if (!trimmed) continue;
     const match = FIELD_PREFIX.exec(trimmed);
-    const path = redactValidationErrorText(match ? match[1]! : "", secrets);
-    const message = redactValidationErrorText(match ? match[2]! : trimmed, secrets).slice(0, 500);
+    const path = redactSecretsForIpc(match ? match[1]! : "", secrets);
+    const message = redactSecretsForIpc(match ? match[2]! : trimmed, secrets).slice(0, 500);
     issues.push({ path: path.slice(0, 200), message });
     if (issues.length >= 50) break;
   }

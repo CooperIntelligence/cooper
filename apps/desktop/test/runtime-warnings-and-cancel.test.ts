@@ -180,3 +180,80 @@ describe("saveConnection compaction cancellation consistency", () => {
     expect(JSON.parse(await readFile(path.join(home, "config.json"), "utf8")).model).toBe("first-run-model");
   });
 });
+
+describe("DesktopState warning redaction and cached snapshot behavior", () => {
+  it("never exposes a >=8 apiKey or short keys in DesktopState settingsWarnings from openWorkspace and getState", async () => {
+    const longSecret = "sk-longsecret-ABCDEFGH1234";
+    const configFile = path.join(home, "config.json");
+    await writeFile(configFile, JSON.stringify({
+      protocol: "openai-chat", model: "m1", baseURL: "http://127.0.0.1:1/v1",
+      apiKey: longSecret, [longSecret]: 1,
+    }));
+    const runtime = makeRuntime();
+    const opened = await runtime.openWorkspace(root);
+    expect(opened.settingsWarnings.length).toBeGreaterThan(0);
+    for (const w of opened.settingsWarnings) {
+      expect(w.includes(longSecret)).toBe(false);
+    }
+    expect(opened.settingsWarnings.some((w) => w.includes("[redacted]"))).toBe(true);
+    for (const w of runtime.getState()!.settingsWarnings) {
+      expect(w.includes(longSecret)).toBe(false);
+    }
+    const connStatus = new DesktopConnection(home).read();
+    expect(connStatus.settingsWarnings.length).toBeGreaterThan(0);
+    for (const w of connStatus.settingsWarnings) {
+      expect(w.includes(longSecret)).toBe(false);
+    }
+
+    // Short main key + auxiliary connection short key appearing as top-level unknown keys.
+    await writeFile(configFile, JSON.stringify({
+      protocol: "openai-chat", model: "m1", baseURL: "http://127.0.0.1:1/v1",
+      apiKey: "q7x9", q7x9: 1, ab12: 1,
+      auxiliary: { connections: { helper: { protocol: "openai-chat", baseURL: "https://h.example/v1", apiKey: "ab12" } } },
+    }));
+    const rt2 = makeRuntime();
+    const opened2 = await rt2.openWorkspace(root);
+    for (const s of [opened2.settingsWarnings, rt2.getState()!.settingsWarnings, new DesktopConnection(home).read().settingsWarnings]) {
+      for (const w of s) {
+        expect(w.includes("q7x9")).toBe(false);
+        expect(w.includes("ab12")).toBe(false);
+      }
+    }
+  });
+
+  it("scrubs settingsWarnings again on saveConnection commit and serves snapshot from memory cache without disk reloads", async () => {
+    const configFile = path.join(home, "config.json");
+    const base = {
+      protocol: "openai-chat", model: "big-model", baseURL: "http://127.0.0.1:1/v1",
+      apiKey: "sk-base-secret-123456", context: { window: 300_000 },
+    };
+    await writeFile(configFile, JSON.stringify({ ...base, warnFirstKey: 1 }));
+    const runtime = makeRuntime();
+    await runtime.openWorkspace(root);
+    const cached = runtime.getState()!.settingsWarnings;
+    expect(cached.some((w) => w.includes("warnFirstKey"))).toBe(true);
+
+    // Mutate/remove config.json on disk: getState() must keep returning cached warnings (zero disk/config reads for warnings).
+    await rm(configFile, { force: true });
+    for (let i = 0; i < 4; i++) {
+      const st = runtime.getState()!;
+      expect(st.settingsWarnings).toEqual(cached);
+      expect(st.settingsWarnings.some((w) => w.includes("warnFirstKey"))).toBe(true);
+    }
+
+    // Also saveConnection refreshes cache and redacts new secrets on the saved values:
+    const shortKey = "s7k2";
+    const values = { ...base, apiKey: shortKey, [shortKey]: 1, warnSecondKey: 1 };
+    await writeFile(configFile, JSON.stringify(values));
+    const document = readSettingsDocument(home);
+    const config = resolveConfig(parseSettings(values, document.file), { home });
+    const saved = await runtime.saveConnection(config, document, values);
+    expect(saved).not.toBeNull();
+    expect(saved!.settingsWarnings.some((w) => w.includes("warnSecondKey"))).toBe(true);
+    expect(saved!.settingsWarnings.some((w) => w.includes("warnFirstKey"))).toBe(false);
+    for (const w of saved!.settingsWarnings) {
+      expect(w.includes(shortKey)).toBe(false);
+    }
+    expect(runtime.getState()!.settingsWarnings).toEqual(saved!.settingsWarnings);
+  });
+});
