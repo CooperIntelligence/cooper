@@ -171,7 +171,7 @@ Linux 的 shell 与 Windows、macOS 一样以当前用户直接在宿主执行�
 [`config.ts`](../packages/host/src/config.ts) 从解析结果计算有效值：四个连接字段缺失时抛 [`IncompleteConfigError`](../packages/host/src/config.ts)（携带缺失字段与警告），`baseURL` 必须是绝对 http(s) 地址，窗口按模型表推断或取配置值，`sources` 记录每个值来自 flag、配置文件还是默认值，供 `/status` 展示。
 
 - **首次引导**：只有 `IncompleteConfigError` + 交互式 TUI + stdin/stdout 都是 TTY 时才进入；[引导](../apps/cli/src/onboarding.tsx)会用实际配置发起一次请求检查连接，取消则退出并提示手工写入路径。无头与其他配置错误一律直接失败。
-- **配置编辑器**：[`config-editor.tsx`](../apps/cli/src/config-editor.tsx) 中 Enter 进入编辑并暂存、Ctrl+S 保存并应用，编辑态的 Esc 先清空输入退回浏览、再按一次才关闭编辑器；API 密钥遮罩显示，可编辑字段是固定的一张表（12 项：4 个连接字段、`maxOutputTokens`、`showReasoning`、`mode`、`shell`、`language` 与 `context.window`/`reserveOutputTokens`/`compact`；已废弃的 `context.summaryModel` 以及 `webSearch`、`imageInput`、`permissions`、`defaultTier`、`modelTiers`、`auxiliary` 不在其中）。
+- **配置编辑器**：[`config-editor.tsx`](../apps/cli/src/config-editor.tsx) 中 Enter 进入编辑并暂存、Ctrl+S 保存并应用，编辑态的 Esc 先清空输入退回浏览、再按一次才关闭编辑器；API 密钥遮罩显示，可编辑字段是固定的一张表（12 项：4 个连接字段、`maxOutputTokens`、`showReasoning`、`mode`、`shell`、`language` 与 `context.window`/`reserveOutputTokens`/`compact`；已废弃的 `context.summaryModel` 以及 `autoTitle`、`webSearch`、`imageInput`、`permissions`、`defaultTier`、`modelTiers`、`auxiliary` 不在其中，`autoTitle` 需手改 `config.json` 后 `/reload`）。
 - **`/reload`**：重新校验并应用外部编辑；校验或保存失败时继续使用已生效的配置。切换端点后，现有对话从下一轮起发往新端点，协议续传数据仍按 [Provider 的身份规则](providers.md)过滤（[测试](../apps/cli/test/reload.test.tsx)）。
 - `--show-reasoning` 覆盖文件中的 `showReasoning`。
 

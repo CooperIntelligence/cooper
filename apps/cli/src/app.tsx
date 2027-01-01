@@ -10,6 +10,7 @@ import {
   SessionWriter,
   createRunCommandTool,
   contextInputBudget,
+  contextCompactedEvent,
   formatSessionRecoveryNotice,
   isDurableSessionVersion,
   jobScope,
@@ -1030,18 +1031,10 @@ export function App({
           notice(
             `⤓ ${t(locale, "tui.compactNotice", { before: formatTokens(action.before), after: formatTokens(action.after), action: action.action })}`,
           );
-          warnSession(
-            sessionWriter?.recordEvent(
-              {
-                type: "context-compacted",
-                action: action.action,
-                before: action.before,
-                after: action.after,
-              },
-              history.current,
-            ) ?? null,
-          );
         }
+        warnSession(
+          sessionWriter?.recordEvent(contextCompactedEvent(actions), history.current) ?? null,
+        );
       }
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -1097,7 +1090,7 @@ export function App({
   };
 
   const scheduleAutoTitle = (writer: SessionWriter | null, config: Config): void => {
-    if (!autoTitle || !writer || !sessionsEnabled || !fs.existsSync(writer.file)) return;
+    if (!autoTitle || !writer || !sessionsEnabled || config.autoTitle === false || !fs.existsSync(writer.file)) return;
     const sessionId = writer.id;
     const sessionFile = writer.file;
     if (scheduledTitleIds.current.has(sessionId)) return;
@@ -1811,7 +1804,7 @@ export function App({
         }
       }
     } catch (error) {
-      warnSession(run?.finish(true) ?? null);
+      warnSession(run?.finish(true, error, config.apiKey) ?? null);
       resolveApproval("deny");
       setLive(null);
       if (controller.signal.aborted) {

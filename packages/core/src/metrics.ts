@@ -62,6 +62,8 @@ export type RunMetricsTool = {
 export type RunMetricsCompaction = {
   at: string;
   action: "prune" | "summarize" | "truncate";
+  /** Ordered step kinds committed by this compaction pass, when reported by the run. */
+  actions?: ("prune" | "summarize" | "truncate")[];
   before: number;
   after: number;
   saved: number;
@@ -256,6 +258,7 @@ export type ToolCompletedRecord = RunMetricsBase & {
 export type ContextCompactedRecord = RunMetricsBase & {
   type: "context.compacted";
   action: "prune" | "summarize" | "truncate";
+  actions?: ("prune" | "summarize" | "truncate")[];
   before: number;
   after: number;
   saved: number;
@@ -619,6 +622,7 @@ export class RunMetricsCollector {
         const compacted: RunMetricsCompaction = {
           at: this.at(),
           action: event.action,
+          ...(event.actions === undefined ? {} : { actions: event.actions.map((step) => step.action) }),
           before,
           after,
           saved: Math.max(0, before - after),

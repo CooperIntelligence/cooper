@@ -49,6 +49,7 @@ export * from "./instructions.js";
 export * from "./skills.js";
 export * from "./session.js";
 export { hasSessionLocks, sessionWriterBusy, SessionBusyError, SessionUnavailableError } from "./session-lock.js";
+export { formatRunErrorDetail, RUN_ERROR_DETAIL_MAX_CHARS } from "./session-run.js";
 export type { RunEnd, RunPhase, RunReason, RunStatus, SessionRun, StopCause } from "./session-run.js";
 export * from "./mcp/config.js";
 export * from "./mcp/resources.js";

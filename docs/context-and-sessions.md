@@ -20,7 +20,9 @@ budget    = max(1, window - max(heuristic, maxOutputTokens ?? 0))
 limit     = floor(budget * 0.92)
 ```
 
-输出预留默认 16,384，但最多占总窗口的 25%；请求级 `maxOutputTokens` 与预留取较大者作为扣除项；结果至少 1 token。两个分母不要混淆：`/status` 的占用百分比以**总窗口**为分母，压缩阈值与 `limit` 以**可用输入预算**为分母。
+输出预留默认 16,384，但最多占总窗口的 25%；`context.maxOutputTokens` 与预留取较大者作为扣除项；结果至少 1 token。两个分母不要混淆：`/status` 的占用百分比以**总窗口**为分母，压缩阈值与 `limit` 以**可用输入预算**为分母。
+
+`context.maxOutputTokens` 的来源在 [`host/src/config.ts`](../packages/host/src/config.ts) 的 `selectModelTier` 中解析：档位与实验分支取所选 `ModelSelection.maxOutputTokens`；**非档位 `anthropic-messages`**（`modelSelection.tier` 为 `null`，`createProvider` 不传 `modelOptions`，线上 `max_tokens` 取构造器 `maxTokens`）解析为 `modelTiers.fallback.maxOutputTokens ?? config.maxOutputTokens`（默认 **64,000**，或用户显式设置的顶层 `maxOutputTokens`），因此非档位 Anthropic 的预算预留与实际发送的 `max_tokens` 对齐，`modelBudget().limit`、`modelSelection.inputLimit` 和主循环压缩阈值统一按此扣减。例如 200,000 窗口、默认配置下扣除 `max(16,384, 64,000) = 64,000`，`budget = 136,000`、`inputLimit = floor(136,000 × 0.92) = 125,120`（旧行为只扣 16,384 得到 168,926，低估了输出预留）。显式 `context.reserveOutputTokens` 仍按 `max(min(reserveOutputTokens, floor(window × 0.25)), maxOutputTokens)` 生效：它大于输出上限时在 25% 窗口封顶内优先，但不会把预算预留压到实际 `max_tokens` 以下；显式顶层 `maxOutputTokens` 同时改变 wire `max_tokens` 与预算扣除。非档位 `openai-chat` 的 `context.maxOutputTokens` 仍保持 `undefined`（`provider.ts` 用它门控非档位 `modelOptions`，若填值会在线上多发送 `max_completion_tokens`），`openai-responses` 非档位预算语义本次也不改——**该对齐只改预算预留，不改变任何协议的 wire 请求体**。
 
 ## 压缩
 
@@ -46,6 +48,8 @@ limit     = floor(budget * 0.92)
 
 端点返回上下文/窗口溢出错误（HTTP 413、`code: "context_length_exceeded"`、`prompt is too long`、明确的 context length/window `exceeded`/`reached` 或 `maximum context length/window`、`model_context_window_exceeded` 等；`429`、`code: "rate_limit_exceeded"`/`insufficient_quota`/`too_many_requests`、`per min`/`TPM`/`RPM`/每分钟每天速率限制与配额错误被明确排除；裸 `exceeds the maximum`、单独的 `context window` 字样或文档 URL 不判为溢出）时，[`runAgent()`](../packages/core/src/agent.ts) 在**可安全重试流**（未输出回答正文，且 `retryAfterReasoning` 允许）的前提下，在**候选副本**上以 `budgetOverride = floor(estimated / 2)`（`estimated` 为本次被拒请求的校准后估算）强制压缩，且**仅当压缩返回了动作并且压缩后的估算严格小于被拒时的估算**才提交回原历史、发出 `context-compacted` 事件并重发；每个模型轮次最多强制压缩重试一次。若不满足重试条件，原历史完全不变并抛出**原始 provider 错误**；重发后仍失败则抛出该次请求的 provider 错误（绝不替换为本地预算拒发错误），会话保持可回放，用户下一轮仍可继续发送或切换模型。
 
+**每次提交的压缩只产生一个 `context-compacted` 聚合事件**：一次 `prepareContext` 即使返回多个 `ContextAction`（如 `prune` + `summarize` 或 `prune` + `truncate`），`runAgent`（常规循环压缩与溢出强制重试压缩两处）和 TUI 手动 `/compact` 都通过 `contextCompactedEvent(actions)` 只构造并发出 **1 个**事件；`prepareContext` 返回空动作或 `requireFit` 抛错不提交时不发事件。不同压缩阶段（例如常规循环压缩后紧接端点溢出触发的强制重试压缩）仍是独立阶段，各自发出自己的聚合事件、写自己的 checkpoint。事件形状向后兼容：保留 `action`、`before`、`after`、`model`、`usage`、`cost` 顶层字段并新增可选 `actions: ContextAction[]`（`runAgent` 与手动 `/compact` 始终写入完整已提交动作列表）——`before`/`after` 是本轮首动作前与末动作后的估算，`action` 在本轮有 `summarize` 时取 `"summarize"`、否则取最后一个提交动作，`model`/`usage`/`cost` 取自本轮唯一的摘要动作。UI 每轮最多收到一次压缩提示，Desktop IPC 的 `context-compacted`（`action`/`before`/`after`）与 TUI/renderer 标签字段均不变。
+
 ## 持久化与恢复
 
 [`session.ts`](../packages/core/src/session.ts) 把会话追加到 `~/.cooper/projects/<工作区标识>/sessions/<id>.jsonl`。工作区标识由路径规范化后派生（win32 先转小写），文件以 `0600` 创建；恢复时校验会话归属，跨工作区拒绝。
@@ -56,13 +60,19 @@ limit     = floor(budget * 0.92)
 | `message` | 用户、assistant、工具消息与宿主运行时通知；工具消息附带展示元数据与图片引用（v3） |
 | `checkpoint` | 压缩或模型切换后的有效历史快照（不含 system）；`modelSelection` 中 `tier` 恒写 `null`、`fast`/`pro` 档位名写在可选 `tierId` 中 |
 | `model-selection` | 生效的模型选择（同样以 `tier: null` + `tierId` 落盘，兼容旧二进制读取器） |
+| `run-start` / `run-end` | durable（v2/v3）运行生命周期记录；`run-end` 含 `status`、`reason`、可选 `phase`、`source`（`observed`/`recovered`）及可选 `errorDetail`（脱敏单行错误摘要） |
 
 写入规则：
 
 - system 消息**从不存储**——恢复时按当前工作区重新生成，存下来的必然过期。
-- 事件只有 `assistant-done`、`tool-end`、`context-compacted` 三类落盘；文本增量和实时推理增量不单独落盘。完整 assistant 回合在 `assistant-done` 时把该次成功 attempt 的展示推理作为 `Message.displayReasoning` 字段随 assistant 消息写入（每次 attempt 起点清空缓冲，失败重试的半截思考不落盘）；checkpoint 直接保存消息对象数组，因此保留的尾部 assistant 消息自动带上 `displayReasoning`，被摘要/截断移除的消息连同其展示推理离开有效历史（原始 JSONL 行仍在 checkpoint 之前的审计段保留）。`displayReasoning` 只用于界面回放，适配器显式构造 wire 字段、绝不把它发给模型或计入 wire token。用户消息与模式通知由宿主在对应时机单独追加：Desktop 把尚未落盘的模式通知按追加顺序排在队列里，在持锁写入器完成 `recover()` 之后、本次用户或恢复消息之前逐条 `appendMessage` 写入，并从持久化消息序列重建非 system 上下文，绝不移动已落盘通知的位置；Desktop 也在每次 `send`/`continueTurn` 时写入当前 `modelSelection`（配置档位时）。权限模式没有可恢复的记录：会话只保存模型可见的 `<cooper-runtime>` 通知文本，加载时不据此选择模式；旧版的 `policy` 记录被忽略。checkpoint 在每次压缩之后写入，模型切换改写历史时写 `model-switch` checkpoint。
+- 事件只有 `assistant-done`、`tool-end`、`context-compacted` 三类落盘（其中 `context-compacted` 落盘为 `checkpoint` 快照行）；文本增量和实时推理增量不单独落盘。完整 assistant 回合在 `assistant-done` 时把该次成功 attempt 的展示推理作为 `Message.displayReasoning` 字段随 assistant 消息写入（每次 attempt 起点清空缓冲，失败重试的半截思考不落盘）；checkpoint 直接保存消息对象数组，因此保留的尾部 assistant 消息自动带上 `displayReasoning`，被摘要/截断移除的消息连同其展示推理离开有效历史（原始 JSONL 行仍在 checkpoint 之前的审计段保留）。`displayReasoning` 只用于界面回放，适配器显式构造 wire 字段、绝不把它发给模型或计入 wire token。用户消息与模式通知由宿主在对应时机单独追加：Desktop 把尚未落盘的模式通知按追加顺序排在队列里，在持锁写入器完成 `recover()` 之后、本次用户或恢复消息之前逐条 `appendMessage` 写入，并从持久化消息序列重建非 system 上下文，绝不移动已落盘通知的位置；Desktop 也在每次 `send`/`continueTurn` 时写入当前 `modelSelection`（配置档位时）。权限模式没有可恢复的记录：会话只保存模型可见的 `<cooper-runtime>` 通知文本，加载时不据此选择模式；旧版的 `policy` 记录被忽略。**checkpoint 在每次提交的压缩之后写入一次**：`SessionWriter.recordEvent` 每收到一个 `context-compacted` 只调用一次 `appendCheckpoint`，因此同一轮 `prepareContext` 的多动作只写一份最终全量快照 checkpoint（`checkpoint.action` 仍是合法 `SessionAction`：`prune`/`summarize`/`truncate`），不再写多份内容完全相同的快照；模型切换改写历史时写 `model-switch` checkpoint。
 - 加载从**最后一个 checkpoint** 起算，其后的消息再逐条回放；更早的记录只作审计。
+- `loadSession` **不按 `prune`/`summarize`/`truncate` 动作重放压缩**，而是直接把最近 checkpoint 的完整 `messages` 数组作为有效历史起点——这正是合并事件后 resume 历史与实时压缩后发给模型的非 system 历史仍逐条相等的原因。运行指标同理按轮次合并：`RunMetricsCollector` 每收到一个 `context-compacted` 将 `compactions` 加 1（一轮一次，不再按动作数重复计数），`compactionDetails` 项与 `context.compacted` 记录保留 `action`/`before`/`after`/`saved`（净缩减 `before - after`）并附可选 `actions`（本轮步骤类型列表），摘要 `usage`/`tokens` 只计一次且不会丢失。详见 [运行指标](run-metrics.md)。
 - 写入失败只报告一次 `session not saved`，不中断对话；例外是模型切换的 checkpoint 写失败会中止该次切换。
+- **`run-end` 的可选 `errorDetail`（本地与运行异常落盘排障）**：`lifecycleRecordSchema` 的 `run-end` 分支声明 `errorDetail: z.string().optional()`，不新增记录类型、也不追加额外的 `run-end` 行（只在宿主原本就要写的那一条 `run-end` 上附加字段，`observe()` 终态唯一性不变）。Core `runAgent` 本身不写 JSONL，`run-end` 由宿主通过 `SessionWriter.endRun(status, reason, phase?, errorDetail?)` 写入：
+  - **生成与脱敏规则**（`formatRunErrorDetail(error, apiKey)`，core `session-run.ts` 导出）：取 `error instanceof Error ? error.message : String(error)`；若 `apiKey` 非空，先把所有 `apiKey` 出现处替换为 `[redacted]`（先于截断执行，避免截断把密钥切断成半段明文）；再把连续 `\r`/`\n` 折叠为单个空格并 `trim` 成单行；最后按 Unicode code point 截断到最多 **`RUN_ERROR_DETAIL_MAX_CHARS = 500`** 个字符（不拆代理对）。`endRun` 落盘前也调用该函数做一次规范化，空串则不写字段。
+  - **写入点与不变契约**：`status`、`reason`、`phase` 枚举值与判定规则完全不变（本地非 HTTP 异常在 `phase: "model"` 下仍记 `reason: "provider-error"`，只是现在附带 `errorDetail`）。Desktop 在 `apps/desktop/src/runtime.ts` 运行 `catch` 的 `failed` 分支传 `formatRunErrorDetail(error, chat.config.apiKey)`（因此 Desktop 无需 `MetricsLedger` 也能把错误正文写进会话 `.jsonl`）；TUI（`app.tsx`）与 headless（`headless.ts`）在各自 `catch` 中调用 `CliSessionRun.finish(true, error, config.apiKey)`，由 `finish` 传给 `endRun`。`stopped`、`limit-reached` 以及 `SessionWriter.recover()` 补写的 `interrupted`（`source: "recovered"`）`run-end` 不写 `errorDetail`；调用方未传 `errorDetail` 时行形状与旧版完全一致。
+  - **兼容与模型隔离**：`run-end` 在 `admit()` 中只进入 `observe()` 更新 `runs[].end`，从不进入 `entries`/`LoadedSession.messages`，也不进 wire 请求。不含 `errorDetail` 的旧 `run-end` 行照常通过 `z.string().optional()` 解析；`run-end` 使用非 strict `z.object`，旧版本 Cooper 读取带 `errorDetail` 的行会自动剥离未知字段并通过 schema 校验，不会增加 `skippedRecords` 或触发证据降级（不会把工具恢复从 `not-started` 降级为 `unconfirmed`）。
 - **会话版本 3**：新会话（CLI TUI/headless 与 Desktop）写 `version: 3`，语义与 v2 的持久运行日志一致，并允许工具消息带 `images` 引用。v1/v2 会话仍可读；v2 及更早的文件里出现 `images` 字段视为非法消息并计数，旧版 Cooper 遇到 version 3 会以「Unsupported session version」拒绝整个会话，而不是静默丢图。
 - **图片附件**：工具消息只保存附件引用（id、媒体类型、字节数、宽高、名称）。master 按 SHA-256 存在 `~/.cooper/attachments/`，不可变、去重、不自动回收；上下文淘汰和压缩不会删除 master。图片估算按文件头宽高计入（每像素 1/750，下限 256、上限 8192 tokens），不按 base64 长度；`pruneToolOutputs` 把图片块替换为固定占位，`summarizeMessages` 只渲染 `[image: …]` 占位并保留纯文本检查点。恢复后生成请求时重新校验 master 摘要/格式/尺寸，缺失或不符明确报错。
 
@@ -81,7 +91,7 @@ limit     = floor(budget * 0.92)
 
 ### 会话标题 sidecar（`<id>.title.json`）
 
-交互式 TUI 与 Desktop 支持实验性的首条消息模型标题和用户改名（headless `-p` 不生成），决策与取舍见 [Experimental first-prompt session titles](../.agents/notes/implemented/feature/2026-12-31-experimental-session-title.md)。标题**从不写入会话 `.jsonl`**，而是存在同目录同 stem 的 `<id>.title.json`：
+交互式 TUI 与 Desktop 支持实验性的首条消息模型标题和用户改名（顶层 `autoTitle` 默认 `true`，设为 `false` 关闭自动标题，重载后对新触发判断生效；headless `-p` 从不生成），决策与取舍见 [Experimental first-prompt session titles](../.agents/notes/implemented/feature/2026-12-31-experimental-session-title.md)。标题**从不写入会话 `.jsonl`**，而是存在同目录同 stem 的 `<id>.title.json`：
 
 ```json
 { "version": 1, "title": "修复登录页重定向", "source": "model", "updatedAt": "...", "model": "...", "usage": { ... }, "cost": { ... } }
