@@ -382,6 +382,26 @@ export const en = {
   "session.startFailed": "Could not start a new session: {error}",
   "session.resumeFailed": "Could not resume: {error}",
   "session.openFailed": "Could not open session: {error}",
+
+  // Desktop configuration recovery, file actions, and warnings
+  "setup.fileLabel": "Configuration file",
+  "setup.openConfigFile": "Open config.json in default editor",
+  "setup.rereadConfig": "Reload from disk",
+  "setup.rereadDone": "Reloaded config.json from disk.",
+  "setup.fileNotCreatedHint": "config.json has not been created yet. Saving the form creates it; Open opens the folder for now.",
+  "setup.invalidJsonSyntax": "config.json has a JSON syntax error. Open it in your system editor to fix it, then choose Reload from disk.",
+  "setup.invalidJsonRoot": "config.json must contain a JSON object at the top level. Fix it in your editor, then choose Reload from disk.",
+  "setup.invalidJsonRead": "config.json could not be read. Check file permissions or open the configuration folder.",
+  "setup.schemaIssuesTitle": "Configuration fields need attention ({count})",
+  "setup.schemaHint": "Fix the fields below and save, or edit config.json in your system editor and choose Reload from disk.",
+  "setup.reloadDiscardConfirm": "Reloading from disk discards unsaved changes in this form. Continue?",
+  "setup.reloadConfirmButton": "Discard and reload",
+  "setup.warningsSummary": "Configuration and extension warnings ({count})",
+  "setup.warningSourceConfig": "Config",
+  "setup.warningSourceMcp": "MCP",
+  "setup.warningSourceSkills": "Skills",
+  "setup.saveCancelled": "Save cancelled: configuration, conversation, and model were left unchanged.",
+  "setup.keySavedPlaceholder": "Saved key set — leave blank to keep",
 } as const;
 
 export type I18nKey = keyof typeof en;

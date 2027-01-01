@@ -35,7 +35,7 @@ import {
 } from "@cooper/host";
 import { runHeadless } from "./headless.js";
 import { prepareTools, type PreparedTools } from "@cooper/host";
-import { runOnboarding } from "./onboarding.js";
+import { runOnboardingWithWarnings } from "./onboarding.js";
 import { createProvider } from "@cooper/host";
 import { userConfigFile } from "@cooper/host";
 
@@ -215,7 +215,7 @@ async function main(): Promise<void> {
         throw error;
       }
 
-      const result = await runOnboarding(error.settings);
+      const result = await runOnboardingWithWarnings(error);
       if (result === null) {
         fail(
           `Setup cancelled. Set protocol, model, baseURL, and ` +

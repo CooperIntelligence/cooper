@@ -1,0 +1,318 @@
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { parseSettings, userConfigFile, writeSettingsDocument } from "@cooper/host";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DesktopConnection } from "../src/connection.js";
+import { registerConfigOpenIpc, type ConfigShell } from "../src/config-ipc.js";
+import { createTrustedHandle } from "../src/ipc-guard.js";
+import type { ConnectionStatus } from "../src/ipc.js";
+
+const input = {
+  protocol: "openai-chat",
+  baseURL: "https://gateway.example/v1",
+  model: "model-v1",
+  apiKey: "sk-config-recovery-secret-123456",
+} as const;
+
+let directory: string;
+let home: string;
+let file: string;
+
+beforeEach(async () => {
+  directory = await mkdtemp(path.join(os.tmpdir(), "cooper-config-recovery-"));
+  home = path.join(directory, ".cooper");
+  await mkdir(home, { recursive: true });
+  file = path.join(home, "config.json");
+});
+
+afterEach(async () => {
+  await rm(directory, { recursive: true, force: true });
+});
+
+describe("connection status recovery projections", () => {
+  it("surfaces settingsWarnings from parse and resolveConfig without exposing apiKey", async () => {
+    delete process.env.COOPER_TEST_MISSING_TAVILY_ENV_9911;
+    await writeFile(file, JSON.stringify({
+      ...input,
+      env: { COOPER_BASE_URL: "https://legacy.example" },
+      customTypoKey: 1,
+      webSearch: { provider: "tavily", apiKeyEnv: "COOPER_TEST_MISSING_TAVILY_ENV_9911" },
+    }));
+    const status = new DesktopConnection(home).read();
+    expect(status.kind).toBe("ready");
+    if (status.kind !== "ready") return;
+    expect(status.settingsWarnings.some((w) => w.includes("unknown setting \"customTypoKey\""))).toBe(true);
+    expect(status.settingsWarnings.some((w) => w.includes('"env" is no longer supported'))).toBe(true);
+    expect(status.settingsWarnings.some((w) => w.includes("Web search is disabled"))).toBe(true);
+    expect(JSON.stringify(status)).not.toContain(input.apiKey);
+  });
+
+  it("keeps settingsWarnings on incomplete and schema-failing auxiliary references", async () => {
+    await writeFile(file, JSON.stringify({
+      baseURL: input.baseURL,
+      apiKey: input.apiKey,
+      unknownNestedHint: "ignored",
+      auxiliary: { connections: { helper: { protocol: "openai-chat", baseURL: input.baseURL, apiKey: input.apiKey } } },
+    }));
+    const incomplete = new DesktopConnection(home).read();
+    expect(incomplete.kind).toBe("incomplete");
+    expect(JSON.stringify(incomplete)).not.toContain(input.apiKey);
+    if (incomplete.kind !== "incomplete") return;
+    expect(incomplete.settingsWarnings.some((w) => w.includes("unknown setting"))).toBe(true);
+    expect(incomplete.hasKey).toBe(true);
+
+    // Valid JSON object that fails schema on a field the form can fix.
+    await writeFile(file, JSON.stringify({ ...input, model: "" }));
+    const invalid = new DesktopConnection(home).read();
+    expect(invalid.kind).toBe("invalid-schema");
+    if (invalid.kind !== "invalid-schema") throw new Error("Expected invalid-schema status");
+    expect(invalid.hasKey).toBe(true);
+    expect(invalid.fields.protocol).toBe(input.protocol);
+    expect(invalid.fields.baseURL).toBe(input.baseURL);
+    expect(invalid.issues.some((issue) => issue.path === "model")).toBe(true);
+    expect(JSON.stringify(invalid)).not.toContain(input.apiKey);
+  });
+
+  it("never leaks SyntaxError.message, source snippets, or tokens for invalid-json (including root non-object)", async () => {
+    const token = "sk-live-SUPERSECRETTOKEN-774411";
+    const malformed = `{"protocol":"openai-chat","apiKey":"${token}","baseURL":"https://example.com/v1", "broken": ${token} }`;
+    await writeFile(file, malformed);
+    let nativeMessage = "";
+    try { JSON.parse(malformed); } catch (error) { nativeMessage = (error as Error).message; }
+    expect(nativeMessage.length).toBeGreaterThan(0);
+
+    const status = new DesktopConnection(home).read();
+    expect(status.kind).toBe("invalid-json");
+    if (status.kind !== "invalid-json") return;
+    expect(status.reason).toBe("syntax");
+    expect(status.file).toBe(file);
+    const serialized = JSON.stringify(status);
+    expect(serialized).not.toContain(token);
+    expect(serialized).not.toContain("SUPERSECRETTOKEN");
+    expect(serialized).not.toContain(nativeMessage);
+    expect(status).not.toHaveProperty("raw");
+    expect(status).not.toHaveProperty("contents");
+    expect(await readFile(file, "utf8")).toBe(malformed);
+
+    const arrayToken = "sk-array-SECRET-556677";
+    await writeFile(file, JSON.stringify([{ apiKey: arrayToken }]));
+    const nonObject = new DesktopConnection(home).read();
+    expect(nonObject.kind).toBe("invalid-json");
+    if (nonObject.kind !== "invalid-json") return;
+    expect(nonObject.reason).toBe("not-object");
+    expect(JSON.stringify(nonObject)).not.toContain(arrayToken);
+  });
+
+  it("prefills non-secret fields on invalid-schema, scrubs secret-like keys, and saves a corrected form cleanly", async () => {
+    const secret = "sk-EMBEDDED-IN-UNKNOWN-KEY-998877";
+    await writeFile(file, JSON.stringify({
+      ...input,
+      apiKey: secret,
+      model: "prefill-model",
+      context: { window: "not-a-number" },
+      modelTiers: { [secret]: { model: "x" } },
+      mode: "plan",
+    }));
+    const connection = new DesktopConnection(home);
+    const status = connection.read();
+    expect(status.kind).toBe("invalid-schema");
+    if (status.kind !== "invalid-schema") return;
+    expect(status.hasKey).toBe(true);
+    expect(status.fields).toMatchObject({ protocol: input.protocol, baseURL: input.baseURL, model: "prefill-model" });
+    expect(status.issues.some((issue) => issue.path === "context.window")).toBe(true);
+    const serialized = JSON.stringify(status);
+    expect(serialized).not.toContain(secret);
+    expect(serialized).toContain("[redacted]");
+
+    // External fix of non-form field + form correction of model, retaining saved key host-side.
+    await writeFile(file, JSON.stringify({ ...input, model: "", mode: "plan" }));
+    const formFix = connection.read();
+    expect(formFix.kind).toBe("invalid-schema");
+    if (formFix.kind !== "invalid-schema") return;
+    const { document, values } = connection.prepare(formFix.revision, {
+      protocol: input.protocol, baseURL: input.baseURL, model: "fixed-model",
+    });
+    writeSettingsDocument(document, values);
+    const onDisk = JSON.parse(await readFile(file, "utf8"));
+    expect(onDisk.model).toBe("fixed-model");
+    expect(onDisk.apiKey).toBe(input.apiKey);
+    expect(onDisk.mode).toBe("plan");
+    expect(parseSettings(onDisk, file).settings?.model).toBe("fixed-model");
+    expect(connection.read().kind).toBe("ready");
+
+    // Non-form schema error fixed externally can be saved from the prefilled form afterwards.
+    await writeFile(file, JSON.stringify({ ...input, context: { window: -1 } }));
+    const contextBroken = connection.read();
+    expect(contextBroken.kind).toBe("invalid-schema");
+    if (contextBroken.kind !== "invalid-schema") return;
+    expect(contextBroken.issues.some((issue) => issue.path.startsWith("context.window"))).toBe(true);
+  });
+
+  it("redacts apiKey values from prepare() validation errors too", async () => {
+    const secret = "sk-PREPARE-LEAK-CHECK-445566";
+    await writeFile(file, JSON.stringify({
+      ...input,
+      apiKey: secret,
+      context: { window: "bad" },
+      modelTiers: { [secret]: {} },
+    }));
+    const connection = new DesktopConnection(home);
+    const status = connection.read();
+    expect(status.kind).toBe("invalid-schema");
+    if (status.kind !== "invalid-schema") return;
+    let caught: unknown;
+    try {
+      connection.prepare(status.revision, { ...input, model: "another-model" });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).not.toContain(secret);
+  });
+});
+
+describe("closed-enum config open IPC, trusted sender guard, and read-only reload IPC", () => {
+  function makeIpc(homeDir: string | undefined, shell: ConfigShell) {
+    const pageUrl = pathToFileURL(path.join(os.tmpdir(), "cooper-desktop-test-index.html")).href;
+    const mainFrame = { url: pageUrl };
+    const webContents = { mainFrame };
+    let destroyed = false;
+    const listeners = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
+    const fakeIpcMain = {
+      handle(channel: string, listener: (event: unknown, ...args: unknown[]) => unknown) {
+        listeners.set(channel, listener);
+      },
+    };
+    const fakeWindow = { isDestroyed: () => destroyed, webContents };
+    const handle = createTrustedHandle(
+      fakeIpcMain as unknown as Parameters<typeof createTrustedHandle>[0],
+      fakeWindow as unknown as Parameters<typeof createTrustedHandle>[1],
+      pageUrl,
+    );
+    registerConfigOpenIpc(handle, shell, homeDir);
+    const connection = new DesktopConnection(homeDir);
+    handle("cooper:config", () => connection.read());
+
+    const validEvent = () => ({ sender: webContents, senderFrame: mainFrame });
+    const invoke = async (channel: string, event: unknown, ...args: unknown[]) => listeners.get(channel)!(event, ...args);
+    return {
+      pageUrl, mainFrame, webContents, validEvent, invoke,
+      setDestroyed(value: boolean) { destroyed = value; },
+      connection,
+    };
+  }
+
+  it("rejects arbitrary paths, unknown enums, extra keys, and untrusted senders/frames without calling shell", async () => {
+    const shell = { openPath: vi.fn(async () => ""), showItemInFolder: vi.fn() };
+    const ipc = makeIpc(home, shell);
+
+    const badPayloads: unknown[] = [
+      file,
+      "/etc/passwd",
+      "C:\\Windows\\System32\\drivers\\etc\\hosts",
+      "",
+      null,
+      undefined,
+      42,
+      ["config-file"],
+      { target: file, action: "open" },
+      { target: "config-file", action: "open", path: file },
+      { target: "config-file", action: "open", home: directory },
+      { target: "config-file", action: "delete" },
+      { target: "config-dir", action: "reveal" },
+      { target: "config-dir", action: "open", extra: 1 },
+      { target: "config-file" },
+      { action: "open" },
+      {},
+    ];
+    for (const payload of badPayloads) {
+      await expect(async () => { await ipc.invoke("cooper:config-open", ipc.validEvent(), payload); })
+        .rejects.toThrow(/Invalid configuration target/);
+    }
+
+    // Sender / frame / URL / destroyed-window checks (same guard main.ts uses).
+    await expect(async () => {
+      await ipc.invoke("cooper:config-open", { sender: {}, senderFrame: ipc.mainFrame }, { target: "config-file", action: "open" });
+    }).rejects.toThrow("Untrusted desktop request.");
+    await expect(async () => {
+      await ipc.invoke("cooper:config-open", { sender: ipc.webContents, senderFrame: { url: ipc.pageUrl } }, { target: "config-file", action: "open" });
+    }).rejects.toThrow("Untrusted desktop request.");
+    const savedUrl = ipc.mainFrame.url;
+    ipc.mainFrame.url = "file:///tmp/evil.html";
+    await expect(async () => {
+      await ipc.invoke("cooper:config-open", ipc.validEvent(), { target: "config-file", action: "open" });
+    }).rejects.toThrow("Untrusted desktop request.");
+    ipc.mainFrame.url = savedUrl;
+    ipc.setDestroyed(true);
+    await expect(async () => {
+      await ipc.invoke("cooper:config-open", ipc.validEvent(), { target: "config-file", action: "open" });
+    }).rejects.toThrow("Untrusted desktop request.");
+    ipc.setDestroyed(false);
+
+    expect(shell.openPath).not.toHaveBeenCalled();
+    expect(shell.showItemInFolder).not.toHaveBeenCalled();
+
+    // Renderer-supplied home or path never changes resolution even when valid request is sent by trusted frame:
+    await writeFile(file, JSON.stringify(input));
+    await ipc.invoke("cooper:config-open", ipc.validEvent(), { target: "config-file", action: "open" });
+    expect(shell.openPath).toHaveBeenCalledTimes(1);
+    expect(shell.openPath).toHaveBeenLastCalledWith(file);
+
+    await ipc.invoke("cooper:config-open", ipc.validEvent(), { target: "config-dir", action: "open" });
+    expect(shell.openPath).toHaveBeenLastCalledWith(home);
+
+    await ipc.invoke("cooper:config-open", ipc.validEvent(), { target: "config-file", action: "reveal" });
+    expect(shell.showItemInFolder).toHaveBeenCalledTimes(1);
+    expect(shell.showItemInFolder).toHaveBeenLastCalledWith(file);
+
+    // When config.json does not exist yet, open falls back to directory without creating config.json.
+    await rm(file);
+    shell.openPath.mockClear();
+    await ipc.invoke("cooper:config-open", ipc.validEvent(), { target: "config-file", action: "open" });
+    expect(shell.openPath).toHaveBeenCalledWith(home);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it("reload IPC recovers invalid-json -> invalid-schema -> ready read-only (mtime and bytes unchanged)", async () => {
+    const shell = { openPath: vi.fn(async () => ""), showItemInFolder: vi.fn() };
+    const ipc = makeIpc(home, shell);
+    const token = "sk-RELOAD-DOES-NOT-LEAK-112233";
+    const past = new Date("2026-01-01T00:00:00.000Z");
+
+    const pin = async (text: string) => {
+      await writeFile(file, text, "utf8");
+      await utimes(file, past, past);
+    };
+    const expectUnchanged = async (expected: string) => {
+      expect(await readFile(file, "utf8")).toBe(expected);
+      expect((await stat(file)).mtimeMs).toBe(past.getTime());
+    };
+
+    const badJson = `{"protocol":"openai-chat","apiKey":"${token}","model":`;
+    await pin(badJson);
+    const s1 = (await ipc.invoke("cooper:config", ipc.validEvent())) as ConnectionStatus;
+    expect(s1.kind).toBe("invalid-json");
+    expect(JSON.stringify(s1)).not.toContain(token);
+    await expectUnchanged(badJson);
+    // Reading during invalid-json never sets up a valid prepare revision.
+    expect(() => ipc.connection.prepare("anything", input)).toThrow(/Reopen/);
+
+    const schemaBad = JSON.stringify({ ...input, apiKey: token, model: "" });
+    await pin(schemaBad);
+    const s2 = (await ipc.invoke("cooper:config", ipc.validEvent())) as ConnectionStatus;
+    expect(s2.kind).toBe("invalid-schema");
+    expect(JSON.stringify(s2)).not.toContain(token);
+    await expectUnchanged(schemaBad);
+
+    const readyJson = JSON.stringify({ ...input, apiKey: token });
+    await pin(readyJson);
+    const s3 = (await ipc.invoke("cooper:config", ipc.validEvent())) as ConnectionStatus;
+    expect(s3.kind).toBe("ready");
+    expect(s3.file).toBe(userConfigFile(home));
+    expect(JSON.stringify(s3)).not.toContain(token);
+    await expectUnchanged(readyJson);
+  });
+});

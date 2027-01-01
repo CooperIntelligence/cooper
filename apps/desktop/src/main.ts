@@ -1,13 +1,15 @@
 import path from "node:path";
 import { mkdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, shell, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, shell } from "electron";
 import { cooperBuildChannel, type ModelTier } from "@cooper/core";
-import { probeEndpoint, userConfigFile } from "@cooper/host";
+import { probeEndpoint } from "@cooper/host";
 import { t } from "@cooper/host/i18n";
 import { DesktopConnection } from "./connection.js";
+import { registerConfigOpenIpc } from "./config-ipc.js";
 import { DraftStore } from "./drafts.js";
 import type { DesktopEvent } from "./ipc.js";
+import { createTrustedHandle } from "./ipc-guard.js";
 import { webLink } from "./links.js";
 import { DesktopRuntime } from "./runtime.js";
 import { DESKTOP_CHROME_COLORS } from "./theme.js";
@@ -83,23 +85,13 @@ function openWindow(): void {
     });
     return response === 0;
   }, { systemLocale: () => app.getLocale(), autoTitle: true });
-  const connection = new DesktopConnection();
+  const connection = new DesktopConnection(undefined, () => runtime.getExtensionWarnings());
   const currentTierParam = (): ModelTier | null | undefined => {
     const value = runtime.getState()?.modelTier;
     return value === undefined ? undefined : value === "base" ? null : value as ModelTier;
   };
 
-  function handle(channel: string, handler: (...args: unknown[]) => unknown): void {
-    ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
-      if (window.isDestroyed() ||
-          event.sender !== window.webContents ||
-          event.senderFrame !== window.webContents.mainFrame ||
-          event.senderFrame.url !== pageUrl) {
-        throw new Error("Untrusted desktop request.");
-      }
-      return handler(...args);
-    });
-  }
+  const handle = createTrustedHandle(ipcMain, window, pageUrl);
 
   handle("cooper:state", () => runtime.getState());
   handle("cooper:config", () => connection.read(currentTierParam()));
@@ -111,10 +103,7 @@ function openWindow(): void {
     const { config, document, values, tier } = connection.prepare(revision, input);
     return runtime.saveConnection(config, document, values, tier);
   });
-  handle("cooper:config-folder", async () => {
-    const error = await shell.openPath(path.dirname(userConfigFile()));
-    if (error) throw new Error("Could not open the Cooper configuration directory.");
-  });
+  registerConfigOpenIpc(handle, shell);
   handle("cooper:menu", (id, x, y) => {
     const submenu = typeof id === "string" ? menu?.getMenuItemById(id)?.submenu : undefined;
     if (!submenu || typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) {

@@ -216,6 +216,21 @@ export class DesktopRuntime {
       running: Boolean(this.running) };
   }
 
+  /** Startup/workspace-scoped MCP and Skills warnings; permission rules stay separate. */
+  getExtensionWarnings(): { mcpWarnings: string[]; skillWarnings: string[] } {
+    return this.extensionWarningsFor(this.workspace);
+  }
+
+  private extensionWarningsFor(workspace: Workspace | undefined): { mcpWarnings: string[]; skillWarnings: string[] } {
+    if (!workspace) return { mcpWarnings: [], skillWarnings: [] };
+    const mcpWarnings = [...workspace.prepared.mcp.warnings];
+    for (const status of workspace.prepared.mcp.statuses) {
+      // Only surface server name + failure fact, never stderr tails which can echo server secrets.
+      if (!status.ok) mcpWarnings.push(`MCP server "${status.name}" failed to connect and was skipped.`);
+    }
+    return { mcpWarnings, skillWarnings: [...workspace.skills.warnings] };
+  }
+
   async saveConnection(config: Config, document: SettingsDocument, values: Record<string, unknown>,
     tier?: ModelTier | null): Promise<DesktopState | null> {
     this.requireIdle();
@@ -241,21 +256,28 @@ export class DesktopRuntime {
       (selected.model !== previous.model || selected.protocol !== previous.protocol || selected.baseURL !== previous.baseURL));
 
     return this.trackOpening(async () => {
-      const fit = await this.fitMessagesToConfig(selected, provider, chat.messages, tools, "switch", checkBudget);
-      writeSettingsDocument(document, values);
       try {
-        if (chat.sessionId !== null) await this.persistModelChange(workspace, chat, fit.messages, selected, fit.compacted);
+        const fit = await this.fitMessagesToConfig(selected, provider, chat.messages, tools, "switch", checkBudget);
+        writeSettingsDocument(document, values);
+        try {
+          if (chat.sessionId !== null) await this.persistModelChange(workspace, chat, fit.messages, selected, fit.compacted);
+        } catch (error) {
+          throw new Error(`Configuration saved. The running session kept its previous model. ${error instanceof Error ? error.message : String(error)}`);
+        }
+        if (fit.compacted && chat.sessionId === null) this.applyInMemoryCompaction(chat, fit.messages);
+        workspace.config = config;
+        workspace.tools = tools;
+        chat.config = selected;
+        chat.provider = provider;
+        this.languageSetting = config.language;
+        chat.preserveFittingHistory ||= checkBudget;
+        return this.snapshot(workspace, chat);
       } catch (error) {
-        throw new Error(`Configuration saved. The running session kept its previous model. ${error instanceof Error ? error.message : String(error)}`);
+        // Cancellation happens during the pre-write budget confirmation: nothing is written to
+        // disk, session log, or live chat config, matching setModelTier's cancel contract.
+        if (error instanceof CompactCancelledError) return null;
+        throw error;
       }
-      if (fit.compacted && chat.sessionId === null) this.applyInMemoryCompaction(chat, fit.messages);
-      workspace.config = config;
-      workspace.tools = tools;
-      chat.config = selected;
-      chat.provider = provider;
-      this.languageSetting = config.language;
-      chat.preserveFittingHistory ||= checkBudget;
-      return this.snapshot(workspace, chat);
     });
   }
 
@@ -1079,6 +1101,7 @@ export class DesktopRuntime {
           ? [{ role: "user", text: message.content }] : [];
       });
     const tiers = chat.config.modelTiers;
+    const extensionWarnings = this.extensionWarningsFor(workspace);
     const configuredTiers = tiers !== undefined &&
       (Object.keys(tiers.entries).length > 0 || tiers.defaultTier !== undefined);
     // Only configured fast/pro tiers appear in the selector; no duplicate "base"
@@ -1105,6 +1128,9 @@ export class DesktopRuntime {
       messages: transcript,
       sessionGrants: [...chat.grants.list()],
       permissionWarnings: [...workspace.permissionWarnings],
+      settingsWarnings: [...workspace.config.settingsWarnings],
+      mcpWarnings: extensionWarnings.mcpWarnings,
+      skillWarnings: extensionWarnings.skillWarnings,
       recoveryNotice: chat.recoveryNotice,
       modelTier: chat.config.modelSelection?.tier ?? "base",
       modelTierOptions,

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Box, Text, render, useApp, useInput } from "ink";
 import TextInput from "ink-text-input";
 import { resolveContextWindow } from "@cooper/core";
@@ -38,7 +38,26 @@ const MODEL_PLACEHOLDER: Record<ProtocolKind, string> = {
   "openai-responses": "gpt-4o-mini",
 };
 
-function OnboardingApp({
+const ESC_QUIT_WINDOW_MS = 3_000;
+// Ink buffers lone ESC bytes for 20ms and coalesces two rapid ESCs into one meta+escape event.
+const ESC_DOUBLE_MIN_GAP_MS = 30;
+
+const PREVIOUS_STEP: Partial<Record<Step, Step>> = {
+  protocol: "welcome",
+  model: "protocol",
+  context: "model",
+  baseurl: "context",
+  key: "baseurl",
+  checking: "key",
+  failed: "key",
+  ready: "key",
+};
+
+function normalizeBaseURL(value: string | undefined): string {
+  return (value ?? "").trim().replace(/\/+$/, "");
+}
+
+export function OnboardingApp({
   existing,
   onDone,
 }: {
@@ -47,20 +66,25 @@ function OnboardingApp({
 }) {
   const { exit } = useApp();
   const [step, setStep] = useState<Step>("welcome");
-  const [protocolIndex, setProtocolIndex] = useState(
-    Math.max(0, PROTOCOLS.findIndex(({ value }) => value === existing.protocol)),
-  );
+  const initialProtocolIndex = Math.max(0, PROTOCOLS.findIndex(({ value }) => value === existing.protocol));
+  const initialProtocol = PROTOCOLS[initialProtocolIndex]?.value ?? "openai-chat";
+  const [protocolIndex, setProtocolIndex] = useState(initialProtocolIndex);
   const [model, setModel] = useState(existing.model ?? "");
   const [windowInput, setWindowInput] = useState(existing.contextWindow?.toString() ?? "");
   const [contextWindow, setContextWindow] = useState<number>();
   const [windowError, setWindowError] = useState(false);
   const [baseURL, setBaseURL] = useState(existing.baseURL ?? "");
+  const [baseUrlError, setBaseUrlError] = useState(false);
   const [apiKey, setApiKey] = useState(existing.apiKey ?? "");
+  // A missing protocol binds the pre-filled key to the initially selected protocol so
+  // completing that field with Enter never looks like a protocol change.
   const [keyScope, setKeyScope] = useState({
-    protocol: existing.protocol,
+    protocol: existing.protocol ?? initialProtocol,
     baseURL: existing.baseURL,
   });
   const [probeError, setProbeError] = useState("");
+  const [escHint, setEscHint] = useState(false);
+  const lastEscAtRef = useRef<number | undefined>(undefined);
 
   const finish = (result: OnboardingResult | null) => {
     onDone(result);
@@ -72,13 +96,40 @@ function OnboardingApp({
     step === "model" || step === "context" || step === "baseurl" || step === "key";
 
   useInput((input, key) => {
-    if (key.escape || (input === "q" && !isTextInputStep)) {
+    if (key.escape) {
+      if (step !== "welcome") {
+        lastEscAtRef.current = undefined;
+        setEscHint(false);
+        const previous = PREVIOUS_STEP[step];
+        if (previous) setStep(previous);
+        return;
+      }
+      // First step: single Esc only shows a hint; two distinct Esc presses within the
+      // window (never a single coalesced meta+escape event) cancel onboarding.
+      const now = Date.now();
+      const previousEsc = lastEscAtRef.current;
+      if (!key.meta && previousEsc !== undefined &&
+          now - previousEsc >= ESC_DOUBLE_MIN_GAP_MS &&
+          now - previousEsc <= ESC_QUIT_WINDOW_MS) {
+        finish(null);
+        return;
+      }
+      lastEscAtRef.current = now;
+      setEscHint(true);
+      return;
+    }
+
+    if (input === "q" && !isTextInputStep) {
       finish(null);
       return;
     }
     switch (step) {
       case "welcome":
-        if (key.return) setStep("protocol");
+        lastEscAtRef.current = undefined;
+        if (key.return) {
+          setEscHint(false);
+          setStep("protocol");
+        }
         return;
       case "protocol":
         if (key.upArrow) {
@@ -86,6 +137,8 @@ function OnboardingApp({
         } else if (key.downArrow) {
           setProtocolIndex((i) => (i + 1) % PROTOCOLS.length);
         } else if (key.return) {
+          if (keyScope.protocol !== protocol) setApiKey("");
+          setKeyScope((scope) => ({ ...scope, protocol }));
           setStep("model");
         }
         return;
@@ -162,6 +215,11 @@ function OnboardingApp({
               <Text bold>Enter</Text> to begin · <Text bold>q</Text> to quit
             </Text>
           </Box>
+          {escHint && (
+            <Text color="yellow">
+              Setup is not complete. Press Esc again within 3s to quit, or Ctrl+C to exit.
+            </Text>
+          )}
         </Box>
       )}
       {step === "protocol" && (
@@ -176,7 +234,7 @@ function OnboardingApp({
               {entry.label}
             </Text>
           ))}
-          <Text dimColor>↑/↓ choose · Enter select · Esc quit</Text>
+          <Text dimColor>↑/↓ choose · Enter select · Esc back · q quit</Text>
         </Box>
       )}
       {step === "model" && (
@@ -196,7 +254,7 @@ function OnboardingApp({
             Required — no built-in default. Example:{" "}
             {MODEL_PLACEHOLDER[protocol]}
           </Text>
-          <Text dimColor>Enter to continue · Esc quit</Text>
+          <Text dimColor>Enter to continue · Esc back</Text>
         </Box>
       )}
       {step === "context" && (
@@ -225,6 +283,7 @@ function OnboardingApp({
             }}
           />
           {windowError && <Text color="red">Enter a positive whole number of tokens.</Text>}
+          <Text dimColor>Esc back</Text>
           <Text dimColor>
             {existing.contextWindow !== undefined
               ? "Enter keeps the saved window unless you enter a different value."
@@ -239,22 +298,39 @@ function OnboardingApp({
           <Text bold>Base URL:</Text>
           <TextInput
             value={baseURL}
-            onChange={setBaseURL}
+            onChange={(value) => {
+              setBaseURL(value);
+              setBaseUrlError(false);
+            }}
             onSubmit={(value) => {
               // Empty Enter accepts the visible placeholder — still an
               // explicit choice that gets written; never applied silently.
               const resolved =
                 value.trim() === "" ? defaultEndpoint(protocol) : value.trim();
-              if (keyScope.protocol !== protocol || keyScope.baseURL !== resolved) {
+              const url = URL.parse(resolved);
+              if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) {
+                setBaseUrlError(true);
+                return;
+              }
+              setBaseUrlError(false);
+              // Only an explicit change away from an existing scope invalidates the key;
+              // filling in a missing baseURL/protocol (or re-Entering the same one) keeps it.
+              const scopeChanged =
+                keyScope.protocol !== protocol ||
+                (keyScope.baseURL !== undefined &&
+                  normalizeBaseURL(keyScope.baseURL) !== normalizeBaseURL(resolved));
+              if (scopeChanged) {
                 setApiKey("");
               }
+              setKeyScope({ protocol, baseURL: resolved });
               setBaseURL(resolved);
               setStep("key");
             }}
             placeholder={defaultEndpoint(protocol)}
           />
+          {baseUrlError && <Text color="red">Enter an absolute HTTP or HTTPS URL.</Text>}
           <Text dimColor>
-            Enter accepts the placeholder shown above · Esc quit
+            Enter accepts the placeholder shown above · Esc back
           </Text>
         </Box>
       )}
@@ -272,7 +348,11 @@ function OnboardingApp({
               setStep("checking");
             }}
           />
-          <Text dimColor>Enter checks access to the models endpoint · Esc quit</Text>
+          <Text dimColor>
+            {apiKey
+              ? "Enter keeps the pre-filled key and checks access · Esc back"
+              : "Enter checks access to the models endpoint · Esc back"}
+          </Text>
         </Box>
       )}
       {step === "checking" && (
@@ -330,4 +410,25 @@ export function runOnboarding(
     const app = render(<OnboardingApp existing={existing} onDone={finish} />);
     void app.waitUntilExit().then(() => finish(null));
   });
+}
+
+/**
+ * Prints IncompleteConfigError warnings before Ink render() attaches to the TTY,
+ * so they stay readable in terminal scrollback instead of being swallowed by
+ * wizard redraws. Only TTY onboarding prints here (headless prints in its own
+ * fail-closed path).
+ */
+export function runOnboardingWithWarnings(
+  error: { settings: Partial<OnboardingResult>; warnings: readonly string[] },
+  options: {
+    isTTY?: boolean;
+    run?: (existing: Partial<OnboardingResult>) => Promise<OnboardingResult | null>;
+  } = {},
+): Promise<OnboardingResult | null> {
+  const isTTY = options.isTTY ?? process.stdout.isTTY;
+  if (isTTY) {
+    for (const warning of error.warnings) console.error(`warning: ${warning}`);
+  }
+  const run = options.run ?? runOnboarding;
+  return run(error.settings);
 }
