@@ -113,10 +113,13 @@ export type AgentEvent =
     }
   | {
       type: "context-compacted";
+      /** Representative kind for this pass ("summarize" if a summary ran, otherwise the last step). */
       action: ContextAction["action"];
-      /** Estimated tokens in the conversation before and after compaction. */
+      /** Estimated tokens before this prepareContext pass and after its last committed action. */
       before: number;
       after: number;
+      /** Every action committed by this prepareContext pass; `runAgent` always sets it. */
+      actions?: ContextAction[];
       /** Model that produced the summary, when one ran. */
       model?: string;
       /** Provider usage for a summarizer request, when one ran. */
@@ -125,6 +128,35 @@ export type AgentEvent =
       cost?: ProviderCost;
     }
   | { type: "max-turns"; turns: number };
+
+/**
+ * Aggregates one committed `prepareContext` result into a single event so hosts
+ * write one checkpoint per compaction pass, while keeping the action list and
+ * summary usage/cost intact. The top-level `action` prefers `"summarize"` when a
+ * summary ran (matching the carried summary `model`/`usage`/`cost` and callers
+ * that count summarizer calls by `action === "summarize"`), otherwise the last
+ * committed step's kind.
+ */
+export function contextCompactedEvent(
+  actions: readonly ContextAction[],
+): Extract<AgentEvent, { type: "context-compacted" }> {
+  const first = actions[0];
+  const last = actions.at(-1);
+  if (first === undefined || last === undefined) {
+    throw new Error("contextCompactedEvent requires at least one committed action.");
+  }
+  const summary = actions.find((action) => action.action === "summarize");
+  return {
+    type: "context-compacted",
+    action: summary?.action ?? last.action,
+    before: first.before,
+    after: last.after,
+    actions: [...actions],
+    ...(summary?.model === undefined ? {} : { model: summary.model }),
+    ...(summary?.usage === undefined ? {} : { usage: summary.usage }),
+    ...(summary?.cost === undefined ? {} : { cost: summary.cost }),
+  };
+}
 
 export type RunAgentOptions = {
   provider: Provider;
@@ -524,8 +556,8 @@ async function* runAgentLoop(
 
     if (contextConfig) {
       const actions = await compact(false, undefined, turn === 1 && options.preserveFittingInitialHistory);
-      for (const action of actions) {
-        yield { type: "context-compacted", ...action };
+      if (actions.length > 0) {
+        yield contextCompactedEvent(actions);
       }
     }
 
@@ -661,8 +693,8 @@ async function* runAgentLoop(
           );
           if (actions.length === 0 || afterEstimated >= estimated) throw error;
           messages.splice(0, messages.length, ...candidate);
-          for (const action of actions) {
-            yield { type: "context-compacted", ...action };
+          if (actions.length > 0) {
+            yield contextCompactedEvent(actions);
           }
           continue;
         }

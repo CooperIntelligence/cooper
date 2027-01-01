@@ -65,8 +65,8 @@ git tag 与不可变纪律见
 
 ### 发布流程
 
-- **CI 主路径（`.github/workflows/release.yml`）**：tag 推送或手动 dispatch 触发后，从 tag commit 的 Linux 构建任务生成唯一的 npm `.tgz`（`package-npm` 同类产物，在 Linux 隔离 prefix 安装验证后，CI Windows 验证与正式发布不再重新打包它），并由 Linux 与 Windows job 分别产出 Linux 原生资产和 `CooperSetup`。候选资产先进入 draft GitHub Release；npm 上传通过 OIDC trusted publishing（`--provenance`）发布同一个 `.tgz` 到版本对应的**上传指针**（alpha → `alpha`，rc → `next`），registry 对账通过后才把 Release 转公开并做公网冒烟。
-- **`latest` 与 `promote`**：rc 发布不再自动移动 `latest`；验收通过后由 `npm run release -- promote <version> --apply`（本地 maintainer 会话）或 `promote-preview-dist-tag.yml` workflow（`npm-stage` environment + `NPM_STAGE_TOKEN`）显式提升 `latest`。alpha 发布只移动 `alpha`。完整三指针与列车规则由 [Staged Preview Dist-tags](2026-12-29-staged-preview-dist-tags.md) 拥有。
+- **CI 主路径（`.github/workflows/release.yml`）**：tag 推送或手动 dispatch 触发后，从 tag commit 的 Linux 构建任务生成唯一的 npm `.tgz`（在 Linux 隔离 prefix 安装验证后，CI Windows 验证与正式发布不再重新打包它），并由 Linux、Windows CLI 与 Windows Desktop job 分别产出 Linux 原生资产、`CooperSetup` 与 Windows 公开预览 `CooperDesktopSetup`（Desktop 资产边界与未签名/无自动更新前提见 [Windows Desktop Preview Installer in Public Releases](2027-01-01-desktop-preview-release-assets.md)）。候选资产先进入 draft GitHub Release；npm 上传通过 OIDC trusted publishing（`--provenance`）发布同一个 `.tgz` 到版本对应的**上传指针**（alpha → `alpha`，rc → `next`），registry 对账通过后才把 Release 转公开并做公网冒烟。
+- **`latest` 与 `promote`**：`latest` 不随上传自动移动；提升通过 `npm run release -- promote <version>`（dry-run）与 `--apply` 显式执行。三指针分配、alpha 优先列车规则、`promote` 两种真实执行方式、凭据与防呆规则由 [Staged Preview Dist-tags](2026-12-29-staged-preview-dist-tags.md) 唯一拥有（本篇不重复维护其全文）；Desktop 资产清单与预览边界单独由 [Windows Desktop Preview Installer in Public Releases](2027-01-01-desktop-preview-release-assets.md) 拥有。
 - **本地脚本兜底（`scripts/publish-release.mjs`）**：支持 `prepare <version>` 改 manifest 与 lockfile、`check`/`publish` 本地模式（固定 `COOPER_BUILD_VERSION` 只做一次 `npm pack`，本地完整 typecheck/test，随后把该确切 `.tgz` 传给 `npm publish <tarball>`，不再二次触发 `prepack`）以及 `publish --tarball <ci-tgz>`（直接发布已构建的 CI tarball，不重打包）。`publish --ci` 用于 CI OIDC job（跳过 `npm whoami` 与重复测试）。发布后核对 registry `dist.integrity` 与上传 tarball 一致、下载真实 tarball 复核 sha512 和 `--version`，`--push` 只推已在远端 `main`/`release/*` 分支祖先链内的 annotated tag。tag 与不可变纪律见 [Release Tag Discipline](2026-11-10-tag-discipline.md)。
 
 ## Alternatives considered
@@ -113,7 +113,7 @@ git tag 与不可变纪律见
 
 ## Testing
 
-- 发布脚本规则测试：`apps/cli/test/release-lib.test.mjs`（版本→上传 tag 推导与无后缀版本拒绝、SemVer/base 比较、`releaseBuildEnv` 固定版本且不修改原环境、`isOfficialRegistry` 官方源判定、`verifyAuditTags` 远端/本地 tag 对账、npm tarball 四文件断言、三态 integrity、三 dist-tag 隔离与 `promote` 规则、远端发布分支归属、`prepare` lockfile 同步、5 资产与 `SHA256SUMS`/`digest` 对账、npm 12 JSON 归一化）。发布后 registry 冒烟在临时目录下载 tarball 解压（`tar` 调用传纯文件名避免 GNU tar 把 Windows 盘符冒号当远程主机），结束后清理临时目录。
+- 发布脚本规则测试：`apps/cli/test/release-lib.test.mjs`（由 CLI workspace 的 `vitest run` 自动执行；版本→上传 tag 推导与无后缀版本拒绝、SemVer/base 比较、`releaseBuildEnv` 固定版本且不修改原环境、`isOfficialRegistry` 官方源判定、`verifyAuditTags` 远端/本地 tag 对账、npm tarball 四文件断言、三态 integrity、三 dist-tag 隔离与 `promote` 规则、远端发布分支归属、`prepare` lockfile 同步、5 个负载资产含 Windows Desktop 预览安装包/6 个 Release 资产集合与 `SHA256SUMS`/`digest` 对账及缺包/多包拒绝、npm 12 JSON 归一化）。发布后 registry 冒烟在临时目录下载 tarball 解压（`tar` 调用传纯文件名避免 GNU tar 把 Windows 盘符冒号当远程主机），结束后清理临时目录。
 - 早期首发验证记录：`npm run typecheck` 与 `npm test` 通过（core 470 + CLI 158 + Desktop 32，2 个平台相关跳过）。
 - `npm pack` 内容恰为 4 文件（bundle + `package.json` + `README` +
   `LICENSE`），无源码、`.env`、blob、exe。
@@ -123,7 +123,7 @@ git tag 与不可变纪律见
 - GitHub Actions `Package validation` 在 Windows 上验证 npm tarball 的隔离安装、
   SEA 的 `--version`、CLI 与 Desktop 的 Inno Setup 构建及静默安装/卸载，并分别上传
   `cli-windows-installer` 与 `desktop-windows-installer` artifact。
-  它使用 Node 26.13.0，排除 CI 上耗时过长的 model-tier TUI 渲染测试；
-  完整本地测试仍是本地脚本发布的预检项。公开预览 CI 发布由 `release.yml` 执行，
+  它使用 Node 26.13.0，并在合入 #86 后不再排除 model-tier TUI 测试；
+  `release.yml` 的 `validate` 同样不排除 `model-tiers.test.tsx`，完整本地测试仍是本地脚本发布的预检项。公开预览 CI 发布由 `release.yml` 执行，
   规则见 [Staged Preview Dist-tags](2026-12-29-staged-preview-dist-tags.md)；外部 npm trusted
   publisher 与 GitHub environment 配置前提也在该 Note 中列明。

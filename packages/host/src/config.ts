@@ -30,6 +30,7 @@ export type ConfigKey =
   | "apiKey"
   | "maxOutputTokens"
   | "showReasoning"
+  | "autoTitle"
   | "shell"
   | "context.window"
   | "context.reserveOutputTokens"
@@ -56,6 +57,8 @@ export type Config = Required<ConnectionSettings> & {
   context: ContextSettings;
   contextWindowAssumed: boolean;
   showReasoning: boolean;
+  /** Always resolved to a boolean by resolveConfig (default true); optional on the type for hand-built Config literals. */
+  autoTitle?: boolean;
   /** UI language preference ("auto" | "zh" | "en"); UI-only, never model-facing. */
   language: LanguageSetting;
   defaultMode: Settings["mode"];
@@ -100,11 +103,19 @@ function validateWindow(selection: Pick<ModelSelection, "contextWindow" | "maxOu
  */
 export function selectModelTier(config: Config, tier?: string | null, saved?: ModelSelection): Config {
   const tiers = config.modelTiers;
+  // Budget-only cap for non-tier Anthropic: core contextInputBudget caps only the
+  // heuristic reserve at 25% of window, so passing a raw 64,000 maxOutputTokens
+  // uncapped would collapse small windows to usable = 1. Keep tier branches and
+  // core contextInputBudget untouched; wire max_tokens is unaffected.
+  const nonTierBudgetMaxOutput = (window: number): number =>
+    Math.min(tiers?.fallback.maxOutputTokens ?? config.maxOutputTokens, Math.floor(window * 0.25));
   const snapshotOnly = (base: ModelSelection, labelTier: string | null, tierFallback: boolean): Config => {
     const context = {
       ...config.context,
       window: base.contextWindow,
-      maxOutputTokens: base.maxOutputTokens,
+      maxOutputTokens: base.maxOutputTokens ?? (config.protocol === "anthropic-messages"
+        ? nonTierBudgetMaxOutput(base.contextWindow)
+        : undefined),
     };
     const selection: ModelSelection = {
       ...base, tier: labelTier, inputLimit: contextInputLimit(resolveContextConfig(context)),
@@ -148,10 +159,19 @@ export function selectModelTier(config: Config, tier?: string | null, saved?: Mo
   }
 
   const base = entry?.selection ?? tiers.fallback;
+  // Non-tier Anthropic omits modelOptions and sends the constructor maxTokens
+  // (`fallback.maxOutputTokens ?? config.maxOutputTokens`, default 64,000), so the
+  // budget reserves it but caps budget maxOutputTokens at 25% of the window to
+  // avoid collapsing small windows. openai-chat uses
+  // `context.maxOutputTokens` to enable modelOptions on the wire (provider.ts),
+  // so non-experimental non-Anthropic configs keep it unset to avoid changing wire.
+  const nonTierMaxOutputTokens = config.protocol === "anthropic-messages"
+    ? nonTierBudgetMaxOutput(base.contextWindow)
+    : undefined;
   const context = {
     ...config.context,
     window: base.contextWindow,
-    maxOutputTokens: experimental ? base.maxOutputTokens : undefined,
+    maxOutputTokens: experimental ? base.maxOutputTokens : nonTierMaxOutputTokens,
   };
   const selection: ModelSelection = { ...base, tier: selected, inputLimit: contextInputLimit(resolveContextConfig(context)) };
   if (experimental) validateWindow(tiers.fallback, "Fallback model context.window");
@@ -332,6 +352,7 @@ export function resolveConfig(
     },
     contextWindowAssumed: assumed,
     showReasoning: options.showReasoning || (settings?.showReasoning ?? false),
+    autoTitle: settings?.autoTitle ?? true,
     language: settings?.language ?? "auto",
     defaultMode: settings?.mode,
     shell: resolveCommandShell(settings?.shell),
@@ -347,6 +368,7 @@ export function resolveConfig(
       apiKey: "config",
       maxOutputTokens: source(settings?.maxOutputTokens),
       showReasoning: options.showReasoning ? "flag" : source(settings?.showReasoning),
+      autoTitle: source(settings?.autoTitle),
       language: source(settings?.language),
       shell: source(settings?.shell),
       "context.window": source(configuredWindow),

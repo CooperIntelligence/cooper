@@ -6,9 +6,19 @@
 
 ### Windows x64 Setup
 
-从 [GitHub Releases](https://github.com/CooperIntelligence/cooper/releases) 下载对应版本的 `CooperSetup-<版本>-windows-x64.exe`（例如 [`0.2.0-rc.1`](https://github.com/CooperIntelligence/cooper/releases/download/v0.2.0-rc.1/CooperSetup-0.2.0-rc.1-windows-x64.exe)）并运行。安装使用当前 Windows 账户。完成后打开新的终端，用 `cooper --version` 检查版本，再运行 `cooper`。公开 Release 只提供 Windows CLI 安装包；Cooper Desktop 仍在打磨 UI 与交互，暂不提供公开安装包，可用 `npm run dev:desktop` 从源码预览。
+从 [GitHub Releases](https://github.com/CooperIntelligence/cooper/releases) 下载对应版本的 `CooperSetup-<版本>-windows-x64.exe`（例如 [`0.2.0-rc.1`](https://github.com/CooperIntelligence/cooper/releases/download/v0.2.0-rc.1/CooperSetup-0.2.0-rc.1-windows-x64.exe)）并运行。安装使用当前 Windows 账户。完成后打开新的终端，用 `cooper --version` 检查版本，再运行 `cooper`。原生安装版 CLI 可用 `cooper rollback` 回退到本地上一已安装版本；`cooper update` 在线更新尚未接入，升级可重跑目标版本安装包。
 
-重跑安装包可以修复安装文件和用户 `PATH`。如果 Cooper CLI 正在运行，先退出相应实例。卸载入口在 Windows「已安装的应用」里的 **Cooper CLI**，重装后仍可使用 `~/.cooper` 下的配置和会话。
+重跑 CLI 安装包可以修复安装文件和用户 `PATH`。如果 Cooper CLI 正在运行，先退出相应实例。CLI 卸载入口在 Windows「已安装的应用」里的 **Cooper CLI**，重装后仍可使用 `~/.cooper` 下的配置和会话。
+
+#### Cooper Desktop 预览安装包（Windows x64）
+
+支持它的新预览 Release 会同时提供 `CooperDesktopSetup-<版本>-windows-x64.exe`（公开桌面预览版，非内部构建；请在该 Release 页面确认资产存在——`v0.2.0-rc.1` 等更早的已发布 Release 不含此文件，也可 `npm run dev:desktop` 从源码运行）。安装、升级与边界如下：
+
+- **未签名与校验**：安装包未做 Authenticode 代码签名，Windows SmartScreen 可能显示蓝色提示。先下载同 Release 的 `SHA256SUMS`，在 PowerShell 运行 `Get-FileHash .\CooperDesktopSetup-<版本>-windows-x64.exe -Algorithm SHA256` 核对哈希一致后，再点「更多信息 → 仍要运行」。
+- **安装位置与身份**：AppId `Cooper.Desktop`，默认装到 `%LOCALAPPDATA%\Programs\Cooper Desktop`（当前用户安装，无需管理员），主程序为 `Cooper Desktop.exe`；卸载入口在 Windows「已安装的应用」里的 **Cooper Desktop**，与 **Cooper CLI** 各自独立。
+- **与内部测试版隔离与迁移**：公开 Desktop 的数据目录是 `%USERPROFILE%\.cooper`（`~/.cooper`），与内部测试版 **Cooper Desktop Internal**（AppId `Cooper.Desktop.Internal`、数据目录 `~/.cooper-internal`）互不影响、可并存。从内部版迁移时先退出两端，再自行把 `.cooper-internal\config.json`（含 `apiKey`）复制到 `.cooper\config.json` 后启动。
+- **升级与回退**：Desktop 暂无内置自动更新，在线 `cooper update` 也尚未接入；升级请下载并运行新版安装包覆盖安装，配置和会话仍在 `~/.cooper` 不受影响；回退可重新运行旧版本安装包覆盖安装。
+- **平台边界**：只提供 Windows x64 原生安装包；macOS 和 Linux 暂不提供 Desktop 原生安装包，也不发布 arm64。
 
 ### Linux x64 原生安装
 
@@ -26,7 +36,7 @@ Loading... or you can send us a MacBook :)
 
 ### npm
 
-需要 Node.js >= 22.13.0。预览期 `latest` 是默认通道，指向已验收提升的 `rc` 候选版（不是正式稳定版承诺）；刚上传待验收的 rc 先进入 `next` 指针，验收后才会被提升为 `latest`。独立推进的 `alpha` 实验线用 `@alpha`：
+需要 Node.js >= 22.13.0。预览期 `latest` 是默认通道，指向已验收提升的 `rc` 候选版（不是正式稳定版承诺）；修复优先进入 `alpha` 实验线（只推进 `alpha` 指针，`latest` 不动），`alpha` 验证稳定后发布 `rc` 先进入 `next` 暂存指针，验收后才由维护者显式提升为 `latest`。获取 `alpha` 实验线用 `@alpha`：
 
 ```bash
 npm install -g @cooper-intelligence/cooper-code
@@ -187,6 +197,7 @@ Desktop 目前支持模式命令、`/help`、`/clear`（及别名 `/new` `/reset
 | --- | --- |
 | `maxOutputTokens` | 64,000 |
 | `showReasoning` | `false`；`--show-reasoning` 优先 |
+| `autoTitle` | 类型 `boolean`，默认 `true`：交互式 TUI 与 Desktop 默认每个新会话自动生成一次标题；未配 `auxiliary.tasks.title`（及 `auxiliary.model`）时标题任务回落主连接主模型，新会话首轮会额外发一次主模型请求。设为 `false` 可关闭自动标题，写进 `config.json` 后重载生效（TUI `/reload`；Desktop 保存/重载模型配置后新会话生效）；headless（`-p`）从不自动标题 |
 | `language` | `auto`（可选 `auto`、`zh`、`en`）；只控制交互式 TUI 与 Desktop 界面文案 |
 | `mode` | `plan`、`ask` 或 `acceptEdits`，默认 `ask` |
 | `context.window` | 按模型窗口表推断，未知模型按 200,000 tokens |
@@ -200,7 +211,7 @@ Desktop 目前支持模式命令、`/help`、`/clear`（及别名 `/new` `/reset
 
 - 首次在交互界面启动且缺少必填字段时进入引导：选择协议、模型 ID（必填）、可选的上下文窗口、服务地址与密钥，再用该配置请求一次模型列表（10 秒超时）验证连接；验证失败可重试、修改或跳过，放弃则退出并提示手工写入。无头或重定向启动不会进入引导，直接报错。
 - 引导防误清与导航：已有 `baseURL`/`apiKey` 但缺 `protocol`（或缺 `baseURL`）时，直接回车补全缺失字段不会清空预填密钥；只有显式把协议改成不同协议、或把服务地址改成不同的有效 http(s) 地址时才清空并要求重输密钥。非首步按 `Esc` 返回上一步且保留已填答案；首步欢迎页按一次 `Esc` 只显示提示，3 秒内两次独立的 `Esc` 才取消引导（非文本步 `q`、`Ctrl+C` 仍可直接退出）。进入引导前，若配置已有警告（如废弃键、未知键），会在 Ink 向导启动前逐行打印到 stderr 留在终端回滚区；无头/非 TTY 路径行为不变。
-- 编辑器可改 12 个字段：四个连接字段、`maxOutputTokens`、`showReasoning`、`language`、`mode`、`shell` 和 `context.window`、`context.reserveOutputTokens`、`context.compact`。未设置字段显示真实默认值（`context.window` 按当前草稿 `model` 推导，如 `deepseek-chat` 显示 `128000`），数字字段暂存要求正整数、布尔字段要求 `true|false`（非法输入只留在编辑行提示，不污染草稿）。`context.summaryModel`（已废弃）、`reviewModel`、`webSearch`、`imageInput`、`permissions`、`defaultTier`、`modelTiers`、`auxiliary` 不在表单内、只能手改文件后重开表单保存或用 `/reload` 应用；表单草稿仍保留文件中这些未编辑字段的值（`imageInput` 经 `/reload` 切换也会重建 provider）。
+- 编辑器可改 12 个字段：四个连接字段、`maxOutputTokens`、`showReasoning`、`language`、`mode`、`shell` 和 `context.window`、`context.reserveOutputTokens`、`context.compact`。未设置字段显示真实默认值（`context.window` 按当前草稿 `model` 推导，如 `deepseek-chat` 显示 `128000`），数字字段暂存要求正整数、布尔字段要求 `true|false`（非法输入只留在编辑行提示，不污染草稿）。`autoTitle`、`context.summaryModel`（已废弃）、`reviewModel`、`webSearch`、`imageInput`、`permissions`、`defaultTier`、`modelTiers`、`auxiliary` 不在表单内、只能手改文件后重开表单保存或用 `/reload` 应用；表单草稿仍保留文件中这些未编辑字段的值（`imageInput` 经 `/reload` 切换也会重建 provider）。
 - **界面语言边界**：`language: "auto"` 按系统 locale 解析（中文语言 tag 归为 `zh`，其余包括 `C`/`POSIX` 归为 `en`）；`language` 随用户级 `config.json` 保存，不随会话保存或恢复，也不改变权限模式。界面切换只改界面文案：发往模型的系统提示、工具 `description`、`<cooper-runtime>`、拒绝工具结果和审核/摘要提示始终为英文，主模型回复语言由模型跟随用户消息；headless（`-p`）输出契约保持英文。已提交的 TUI `<Static>` 历史行和会话 JSONL 里已存的工具 `ui.summary` 不因切语言而重写。已本地化的界面文案包括：TUI 审批面板框架标签与按钮、斜杠帮助与补全描述、输入框 placeholder 与忙碌行、未知/忙碌命令提示、`/fast`/`/pro` 超预算确认面板与切档提示、废弃档位命令提示、`/rename` 与会话标题提示、`/status`、`/metrics`、`/sessions`、`/mcp`、`/tools`、`/skills`、`/config` 编辑器标签与按键提示、`/config`/`/reload` 结果提示以及压缩/恢复/审批结果等 TUI 通知；Desktop 侧栏、空态与起步提示按钮、输入框、模式/语言/档位下拉、审批面板标签与常用预览标题、`/status` 与 `/language` 等命令对话框、模型设置弹窗、原生压缩确认框、运行状态详情横幅（`#run-detail`）以及新渲染的 trace 分组标题、工具状态徽章、推理标签和上下文压缩提示。仍保持英文的界面相关文本：工具行 `summarize()` 摘要正文与工具结果正文、首次启动引导向导（TUI `onboarding.tsx`）、配置迁移警告与权限规则警告正文（`settingsWarnings` 等）、core `formatSessionRecoveryNotice` 恢复横幅、reviewer 英文 `reason`（模型可见原文），以及非交互 CLI（`-p`、`--sessions`）输出契约。Desktop 消息流已有 DOM 在切语言时不整体重建（与 TUI `<Static>` 同理），运行状态横幅、下拉与静态绑定立即刷新，新产生的消息流项按当前语言渲染。
 - 未知字段、疑似密钥的其他字段、旧的 `env` 对象、`mode: "auto"` 都只是警告并忽略；JSON 语法错误或类型不匹配是硬错误，不会静默改变行为。
 - `/config` 保存与 `/reload` 共用「先纯加载候选权限规则、在激活点一次性提交」管线：先完成预算检查/确认压缩与候选规则加载，再原子写盘（写同目录临时文件（POSIX 上权限 `0600`）后替换，并检查保存期间是否被外部修改）与模型选择持久化，最后同时提交模型、provider、工具和权限规则（`mode` 权限模式不随配置改变）。`mode: "auto"` 在 `/config` 写盘前从草稿中清除、成功写盘后才给出清理提示（取消压缩或写盘/校验失败时磁盘文件不变也不出现该提示；其它非法 `mode` 值被 schema 拒绝并提示保存失败，不写盘）。校验失败、provider 构建失败、规则解析失败、压缩取消/失败或模型选择保存失败时，继续使用已生效的旧模型、旧历史与旧权限规则；`/config` 写盘后若模型选择保存失败会提示 `Configuration saved. The running session kept its previous model and permission rules.` 并沿用旧模型，同样不切换权限规则。

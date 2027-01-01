@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       mode:
-        description: "plan only, or apply after npm-stage approval"
+        description: "plan only, or apply after npm-stage approval (apply requires NPM_STAGE_TOKEN secret; dist-tag cannot use OIDC)"
         required: true
         default: "plan"
         type: choice
@@ -53,6 +53,19 @@ jobs:
         with:
           node-version: "26.13.0"
           registry-url: "https://registry.npmjs.org"
+      - name: Verify NPM_STAGE_TOKEN is configured before promoting
+        env:
+          NPM_STAGE_TOKEN: ${{ secrets.NPM_STAGE_TOKEN }}
+          TARGET_VERSION: ${{ inputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$NPM_STAGE_TOKEN" ]; then
+            echo "::error::GitHub environment 'npm-stage' does not have secret 'NPM_STAGE_TOKEN' set. npm 'dist-tag' does not support OIDC trusted publishing." >&2
+            echo "Option 1 (workflow): go to Settings -> Environments -> create 'npm-stage' -> add secret 'NPM_STAGE_TOKEN' using a granular npm access token with dist-tag (write) permission for @cooper-intelligence/cooper-code, then re-run in apply mode." >&2
+            echo "Option 2 (local): run 'npm login' as a package maintainer, then 'npm run release -- promote ${TARGET_VERSION} --apply' (append '--otp <code>' if 2FA is enabled)." >&2
+            exit 1
+          fi
       - name: Apply promote and verify other pointers stay unchanged
         env:
           TARGET_VERSION: ${{ inputs.version }}

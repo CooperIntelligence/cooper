@@ -7,7 +7,7 @@ import { parseStoredModelSelection, toStoredModelSelection, type ModelSelection 
 import { acquireSessionLock } from "./session-lock.js";
 import { readSessionTitle } from "./session-title.js";
 import {
-  lifecycleRecordSchema, messageMetaSchema, type LifecycleRecord, type MessageMeta,
+  formatRunErrorDetail, lifecycleRecordSchema, messageMetaSchema, type LifecycleRecord, type MessageMeta,
   type RunEnd, type RunPhase, type SessionRun, type StopCause, type Submission,
 } from "./session-run.js";
 import { isContinuation } from "./provider/continuation.js";
@@ -951,7 +951,7 @@ export class SessionWriter {
     if (error) throw error;
   }
 
-  endRun(status: RunEnd["status"], reason: RunEnd["reason"], phase?: RunPhase): Error | null {
+  endRun(status: RunEnd["status"], reason: RunEnd["reason"], phase?: RunPhase, errorDetail?: string): Error | null {
     const run = this.activeRun;
     if (!run) return null;
     if (phase === "storage") {
@@ -964,8 +964,9 @@ export class SessionWriter {
         }
       } catch { /* Attempt the terminal write if the journal could not be read. */ }
     }
+    const detail = errorDetail === undefined ? "" : formatRunErrorDetail(errorDetail);
     const error = this.append({ type: "run-end", at: new Date().toISOString(), turnId: run.turnId, runId: run.runId,
-      status, reason, phase, source: "observed" });
+      status, reason, phase, source: "observed", ...(detail === "" ? {} : { errorDetail: detail }) });
     if (!error) this.activeRun = undefined;
     return error;
   }

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { formatSessionRecoveryNotice, loadSession, sessionBackupFile, type AgentEvent, type LoadedSession, type Message, type RunPhase, type SessionWriter, type ToolCall } from "@cooper/core";
+import { formatRunErrorDetail, formatSessionRecoveryNotice, loadSession, sessionBackupFile, type AgentEvent, type LoadedSession, type Message, type RunPhase, type SessionWriter, type ToolCall } from "@cooper/core";
 
 export function persistRunRecord(error: Error | null): void {
   if (error) throw error;
@@ -87,10 +87,10 @@ export class CliSessionRun {
     return this.writer.stopRequested("user-stop");
   }
 
-  finish(failed: boolean): Error | null {
+  finish(failed: boolean, error?: unknown, apiKey?: string): Error | null {
     if (this.stopped) return this.writer.endRun("stopped", "user-stop", this.phase);
     if (!failed) return null;
     const reason = this.phase === "storage" ? "storage-error" : this.phase === "tool" ? "tool-error" : "provider-error";
-    return this.writer.endRun("failed", reason, this.phase);
+    return this.writer.endRun("failed", reason, this.phase, error === undefined ? undefined : formatRunErrorDetail(error, apiKey));
   }
 }

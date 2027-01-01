@@ -200,11 +200,23 @@
       "properties": {
         "at": { "type": "string", "format": "date-time" },
         "action": { "enum": ["prune", "summarize", "truncate"] },
+        "actions": { "type": "array", "items": { "enum": ["prune", "summarize", "truncate"] } },
         "before": { "type": "integer", "minimum": 0 },
         "after": { "type": "integer", "minimum": 0 },
         "saved": { "type": "integer", "minimum": 0 },
+        "model": { "type": "string" },
         "usage": { "type": "object" },
-        "tokens": { "$ref": "#/$defs/tokens" }
+        "tokens": { "$ref": "#/$defs/tokens" },
+        "cost": {
+          "type": "object",
+          "required": ["amount", "unit", "source"],
+          "properties": {
+            "amount": { "type": "number" },
+            "unit": { "type": ["string", "null"] },
+            "source": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
       },
       "additionalProperties": false
     },

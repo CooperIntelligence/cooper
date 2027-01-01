@@ -543,7 +543,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
       }
     }
   } catch (error) {
-    warnSession(run?.finish(true) ?? null);
+    warnSession(run?.finish(true, error, config.apiKey) ?? null);
     closeReasoning();
     endTextLine();
     if (signal?.aborted) {
