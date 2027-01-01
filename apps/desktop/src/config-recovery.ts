@@ -40,35 +40,74 @@ export function redactConfigSecrets(text: string, secrets: readonly string[]): s
   return output.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, "");
 }
 
-const UNRECOGNIZED_KEYS_LIST = /Unrecognized keys?:\s+(?:"(?:[^"\\]|\\.)*"(?:,\s*)?)+/g;
+const UNRECOGNIZED_KEYS_LIST = /Unrecognized keys?:\s[\s\S]*?(?=;\s|$)/g;
+const UNKNOWN_AUX_CONNECTION = /unknown auxiliary connection ".*?"\. Define it in auxiliary\.connections\./g;
 
-/**
- * Scrubs validation error text without masking short enum/type words: bare
- * substrings for secrets >= 8 chars, plus quoted key names strictly inside zod's
- * `Unrecognized key(s): "..."` list for shorter secrets.
- */
-export function redactValidationErrorText(text: string, secrets: readonly string[]): string {
-  return redactConfigSecrets(text, secrets).replace(UNRECOGNIZED_KEYS_LIST, (match) => {
-    let scrubbed = match;
-    for (const secret of secrets) {
-      if (secret && secret.length < 8) {
-        scrubbed = scrubbed.split(JSON.stringify(secret)).join('"[redacted]"');
-      }
-    }
-    return scrubbed;
-  });
-}
-
-/** Redacts field paths: bare secrets >= 8 chars, plus quoted short-secret forms. */
-export function redactIssuePath(path: string, secrets: readonly string[]): string {
-  if (!path) return "";
-  let output = redactConfigSecrets(path, secrets);
-  for (const secret of secrets) {
-    if (secret && secret.length < 8) {
-      output = output.split(JSON.stringify(secret)).join('"[redacted]"');
-    }
+function scrubBareShortSecrets(text: string, shortSecrets: readonly string[]): string {
+  let output = text;
+  for (const secret of shortSecrets) {
+    output = output.split(secret).join("[redacted]");
   }
   return output;
+}
+
+/**
+ * Masks a <8 secret when it appears as the dynamic connection name immediately
+ * after `auxiliary.connections.`, keeping the trailing `.field` or `: detail`.
+ * Only that record-key segment is inspected, so fixed paths like
+ * `modelTiers.fast` are never touched. Cursor always advances past the marker.
+ */
+function redactAuxConnSegments(text: string, shortSecrets: readonly string[]): string {
+  const marker = "auxiliary.connections.";
+  if (!text.includes(marker)) return text;
+  const sortedShort = [...shortSecrets].sort((a, b) => b.length - a.length);
+
+  let result = "";
+  let cursor = 0;
+  for (;;) {
+    const idx = text.indexOf(marker, cursor);
+    if (idx === -1) {
+      result += text.slice(cursor);
+      break;
+    }
+    result += text.slice(cursor, idx + marker.length);
+    const after = text.slice(idx + marker.length);
+    let end = after.length;
+    for (const sep of [": ", ";", " ", '"']) {
+      const pos = after.indexOf(sep);
+      if (pos !== -1 && pos < end) end = pos;
+    }
+    const head = after.slice(0, end);
+    const hit = head ? sortedShort.find((s) => head === s || head.startsWith(s + ".")) : undefined;
+    result += hit ? `[redacted]${head.slice(hit.length)}` : head;
+    cursor = idx + marker.length + head.length;
+  }
+  return result;
+}
+
+/**
+ * Scrubs host/zod validation error or path text without masking short enum/type
+ * words:
+ * - secrets >= 8 chars: bare substring replacement everywhere;
+ * - secrets < 8 chars: bare replacement inside `Unrecognized key(s): ...` key-list
+ *   spans (zod interpolates raw "${key}" without JSON escaping), inside the fixed
+ *   `unknown auxiliary connection "..."` detail, and as the exact connection-name
+ *   segment right after `auxiliary.connections.`.
+ */
+export function redactValidationErrorText(text: string, secrets: readonly string[]): string {
+  const shortSecrets = secrets.filter((s) => s && s.length < 8);
+  let output = redactConfigSecrets(text, secrets);
+  if (shortSecrets.length === 0) return output;
+
+  output = output.replace(UNRECOGNIZED_KEYS_LIST, (span) => {
+    const colon = span.indexOf(":");
+    if (colon < 0) return scrubBareShortSecrets(span, shortSecrets);
+    // Preserve the "Unrecognized key: " label itself even if a short secret is "key".
+    const labelEnd = colon + 1 < span.length && span[colon + 1] === " " ? colon + 2 : colon + 1;
+    return span.slice(0, labelEnd) + scrubBareShortSecrets(span.slice(labelEnd), shortSecrets);
+  });
+  output = output.replace(UNKNOWN_AUX_CONNECTION, (span) => scrubBareShortSecrets(span, shortSecrets));
+  return redactAuxConnSegments(output, shortSecrets);
 }
 
 // Zod issue lists are joined with "; ", but a few host details also contain "; ".
@@ -105,7 +144,7 @@ export function extractConfigIssues(
     const trimmed = segment.trim();
     if (!trimmed) continue;
     const match = FIELD_PREFIX.exec(trimmed);
-    const path = redactIssuePath(match ? match[1]! : "", secrets);
+    const path = redactValidationErrorText(match ? match[1]! : "", secrets);
     const message = redactValidationErrorText(match ? match[2]! : trimmed, secrets).slice(0, 500);
     issues.push({ path: path.slice(0, 200), message });
     if (issues.length >= 50) break;

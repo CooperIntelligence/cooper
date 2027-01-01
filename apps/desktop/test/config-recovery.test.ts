@@ -250,6 +250,83 @@ describe("connection status recovery projections", () => {
     expect(status.fields.baseURL).toBe("not-a-url");
     expect(JSON.stringify(status)).not.toContain(input.apiKey);
   });
+
+  it("masks <8 secrets in dynamic connection path segments, invalid record keys, and unescaped unknown-key names", async () => {
+    const baseConnection = { ...input };
+    const scenarios: {
+      label: string;
+      secret: string;
+      extra: Record<string, unknown>;
+      expectMessageExact?: string;
+      expectPathExact?: string;
+      inputWithNewKey?: Record<string, unknown>;
+    }[] = [
+      {
+        label: "short secret equal to connection name in path segment",
+        secret: "q7x9",
+        extra: { auxiliary: { connections: { q7x9: { protocol: "openai-chat", baseURL: 123, apiKey: "q7x9" } } } },
+      },
+      {
+        label: "short secret with punctuation as invalid record key",
+        secret: "q!",
+        extra: { auxiliary: { connections: { "q!": { protocol: "openai-chat", baseURL: "https://ok.example/v1", apiKey: "other" } } } },
+      },
+      {
+        label: "short secret containing double quote as unknown modelTiers key",
+        secret: 'a"b',
+        extra: { modelTiers: { 'a"b': { model: "x" } } },
+        expectMessageExact: 'Unrecognized key: "[redacted]"',
+      },
+      {
+        label: "short secret containing backslash as unknown modelTiers key",
+        secret: "a\\b",
+        extra: { modelTiers: { "a\\b": { model: "x" } } },
+        expectMessageExact: 'Unrecognized key: "[redacted]"',
+      },
+      {
+        label: "short secret containing dot as connection name",
+        secret: "a.b",
+        extra: { auxiliary: { connections: { "a.b": { protocol: "openai-chat", baseURL: 123 } } } },
+      },
+      {
+        label: "short secret in unknown auxiliary connection reference",
+        secret: "q9!",
+        extra: { auxiliary: { tasks: { title: { model: { model: "m", connection: "q9!" } } } } },
+      },
+    ];
+
+    for (const s of scenarios) {
+      // Use raw string .includes checks on issue.path / issue.message / prepare Error.message
+      // (never JSON.stringify, which would escape quotes/backslashes and cause false negatives).
+      await writeFile(file, JSON.stringify({ ...baseConnection, apiKey: s.secret, ...s.extra }));
+      const connection = new DesktopConnection(home);
+      const status = connection.read();
+      expect(status.kind, s.label).toBe("invalid-schema");
+      if (status.kind !== "invalid-schema") throw new Error("Expected invalid-schema status");
+      expect(status.issues.length, s.label).toBeGreaterThan(0);
+      for (const issue of status.issues) {
+        expect(issue.path.includes(s.secret), `${s.label} path leaked secret: ${issue.path}`).toBe(false);
+        expect(issue.message.includes(s.secret), `${s.label} message leaked secret: ${issue.message}`).toBe(false);
+      }
+      if (s.expectMessageExact) {
+        expect(status.issues.some((i) => i.message === s.expectMessageExact), s.label).toBe(true);
+      }
+
+      let prepareMessage = "";
+      try {
+        connection.prepare(status.revision, {
+          protocol: input.protocol,
+          baseURL: input.baseURL,
+          model: "edited-model",
+          apiKey: s.secret,
+        });
+      } catch (error) {
+        prepareMessage = (error as Error).message;
+      }
+      expect(prepareMessage, `${s.label} prepare threw an error`).not.toBe("");
+      expect(prepareMessage.includes(s.secret), `${s.label} prepare message leaked secret: ${prepareMessage}`).toBe(false);
+    }
+  });
 });
 
 describe("closed-enum config open IPC, trusted sender guard, and read-only reload IPC", () => {
