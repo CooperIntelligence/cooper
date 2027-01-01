@@ -138,8 +138,8 @@ echo "列出行数最多的文件" | npm run dev -- -p
 | `/fast`、`/pro` | 切换模型档位：日常便宜档 `fast` 或攻坚档 `pro`（CLI 与 Desktop 均支持；Desktop 也可在输入框旁下拉选择）。旧 `/sera`、`/cher`、`/thr` 已废弃，输入时会提示改用 `/fast` 或 `/pro` |
 | `/status` | 查看生效配置、来源与上下文占用 |
 | `/metrics` | 查看本进程最近一次 run 的 token、缓存、延迟、工具与审批汇总 |
-| `/config [设置项]` | 打开配置编辑器：Enter 编辑，Ctrl+S 保存并应用，Esc 先退出编辑态、再按一次关闭编辑器 |
-| `/reload` | 重新读取外部修改过的 `config.json` |
+| `/config [设置项]` | 打开配置编辑器：Enter 编辑（数字/布尔暂存校验，未设置字段显示真实默认值），Ctrl+S 原子保存并同时应用模型、provider 与 `permissions` 权限规则（写盘成功后清洗 `mode: "auto"`、保留会话内已授权 grants，失败保持旧模型与旧规则），Esc 先退出编辑态、再按一次关闭编辑器 |
+| `/reload` | 重新读取外部修改过的 `config.json` 与权限规则文件：成功激活时模型/工具与权限规则一起生效，失败或取消压缩时全部沿用旧值（含旧权限规则） |
 | `/language [语言]`（`/lang`） | 切换界面语言：`auto`、`zh`（中文）或 `en`（English），写入 `config.json` 并即时生效（CLI 与 Desktop 均支持）；不带参数时显示当前语言与用法 |
 | `/rename <标题>` | 修改当前会话标题并固定（`source: "user"`），此后不再自动生成标题、迟到的模型结果也不会覆盖它（CLI 与 Desktop 均支持） |
 | `/tools`、`/mcp`、`/skills` | 查看工具与能力、MCP 状态、已发现的 Skill |
@@ -163,7 +163,7 @@ Desktop 目前支持模式命令、`/help`、`/clear`（及别名 `/new` `/reset
 - 受保护路径由内置 floor 决定：`.git/**` 与 `.cooper/**` 的写入直接拒绝，`AGENTS.md` 的写入与 `.env*` 的读取需要确认。floor 只能加严，任何 allow 规则都不能把它放松。
 - **授权只限本次或本会话**：审批面板的 `1` 只允许这一次；`2` 进入确认页后按 `1`，允许同一个**资源键**直到会话结束。键是 `exec:命令`、`fs.write:路径`、`net:主机`、`mcp:server__tool`、`mcp.read:server`、`skill.read:ref`，不包含 cwd、MCP 参数或 URL 路径，所以同一键的后续调用会复用这次授权。授权只存在内存，`/clear` 与 `/resume` 会清空，进程退出后 `--resume` 不会恢复。没有“总是允许并写规则”的选项。
 - `auto` 的 reviewer 是一次独立模型调用：它只看这次动作、资源、预览、摘要，加上最近几条用户消息、最近工具调用的名称与参数（有长度上限），以及工作区和宿主边界；它不能推翻 `deny`、floor 或上限，拿不准就是拒绝，不会把问题退回给你。审查模型由 `auxiliary.tasks.review.model` 指定（默认 `"primary"`，即当前对话生效模型；旧 `reviewModel` 仍兼容读取但会提示迁移）；审查请求默认使用低推理强度（`low`）与 `4096` 输出上限，不继承主模型档位的高推理参数或默认 64K 输出预算。
-- 规则分三层：用户 `~/.cooper/config.json` 的 `permissions`（allow/ask/deny）、工作区 `.cooper/permissions.local.json`（只能 ask/deny，allow 会被丢弃并警告）、工作区 `.cooper/permissions.json`（只能 ask/deny，allow 会被丢弃并警告）。合并顺序是用户 → 本地 → 项目，最后匹配赢；放行只能来自用户层。TUI 与 headless 在启动时读取规则，desktop 在每轮开始前读取；规则文件写错会让启动（或 desktop 的该轮运行）失败。本地层放在工作区里，只适合本机手写调整，不要随仓库提交。
+- 规则分三层：用户 `~/.cooper/config.json` 的 `permissions`（allow/ask/deny）、工作区 `.cooper/permissions.local.json`（只能 ask/deny，allow 会被丢弃并警告）、工作区 `.cooper/permissions.json`（只能 ask/deny，allow 会被丢弃并警告）。合并顺序是用户 → 本地 → 项目，最后匹配赢；放行只能来自用户层，命令行 `--allow`/`--allow-exec` 规则追加在最后且不被热重载丢弃。TUI 在启动时以及 `/reload`、`/config` 保存激活时读取规则（与模型配置同点原子生效，会话内 grants 保留），headless 在启动时读取规则，desktop 在每轮开始前读取；规则文件写错会让启动（或 desktop 的该轮运行）失败，也会让 TUI 的 `/reload`、`/config` 保存放弃本次变更。本地层放在工作区里，只适合本机手写调整，不要随仓库提交。
 - 模式不作为可恢复状态保存，也不会随 `--resume` 恢复；会话里只有给模型看的 `<cooper-runtime>` 通知文本，启动时不会据此选择模式。启动顺序是 `--mode` > `config.json` 的 `mode` > `ask`；`auto` 只能通过 `--mode auto` 或界面显式选择。配置默认只接受 `plan`、`ask`、`acceptEdits`。
 - shell 不改变规则与审批的判断，只决定“批准之后命令在哪里跑”。Linux、Windows 和 macOS 都以当前宿主用户执行；批准后的命令拥有该用户的文件系统与网络权限。Auto 在所有平台都可用，reviewer 收到的边界是宿主权限（无隔离、网络可用）。
 - `plan` 会直接拒绝仍需审批的读取，例如读取尚未获得会话授权的 `.env`。
@@ -199,10 +199,10 @@ Desktop 目前支持模式命令、`/help`、`/clear`（及别名 `/new` `/reset
 | `webSearch` | 默认使用 Tavily 免费免 Key 搜索，设为 `false` 可关闭 |
 
 - 首次在交互界面启动且缺少必填字段时进入引导：选择协议、模型 ID（必填）、可选的上下文窗口、服务地址与密钥，再用该配置请求一次模型列表（10 秒超时）验证连接；验证失败可重试、修改或跳过，放弃则退出并提示手工写入。无头或重定向启动不会进入引导，直接报错。
-- 编辑器可改 12 个字段：四个连接字段、`maxOutputTokens`、`showReasoning`、`language`、`mode`、`shell` 和 `context.window`、`context.reserveOutputTokens`、`context.compact`。`context.summaryModel`（已废弃）、`reviewModel`、`webSearch`、`imageInput`、`permissions`、`defaultTier`、`modelTiers`、`auxiliary` 只能手改文件后用 `/reload` 应用。
+- 编辑器可改 12 个字段：四个连接字段、`maxOutputTokens`、`showReasoning`、`language`、`mode`、`shell` 和 `context.window`、`context.reserveOutputTokens`、`context.compact`。未设置字段显示真实默认值（`context.window` 按当前草稿 `model` 推导，如 `deepseek-chat` 显示 `128000`），数字字段暂存要求正整数、布尔字段要求 `true|false`（非法输入只留在编辑行提示，不污染草稿）。`context.summaryModel`（已废弃）、`reviewModel`、`webSearch`、`imageInput`、`permissions`、`defaultTier`、`modelTiers`、`auxiliary` 不在表单内、只能手改文件后重开表单保存或用 `/reload` 应用；表单草稿仍保留文件中这些未编辑字段的值（`imageInput` 经 `/reload` 切换也会重建 provider）。
 - **界面语言边界**：`language: "auto"` 按系统 locale 解析（中文语言 tag 归为 `zh`，其余包括 `C`/`POSIX` 归为 `en`）；`language` 随用户级 `config.json` 保存，不随会话保存或恢复，也不改变权限模式。界面切换只改界面文案：发往模型的系统提示、工具 `description`、`<cooper-runtime>`、拒绝工具结果和审核/摘要提示始终为英文，主模型回复语言由模型跟随用户消息；headless（`-p`）输出契约保持英文。已提交的 TUI `<Static>` 历史行和会话 JSONL 里已存的工具 `ui.summary` 不因切语言而重写。已本地化的界面文案包括：TUI 审批面板框架标签与按钮、斜杠帮助与补全描述、输入框 placeholder 与忙碌行、未知/忙碌命令提示、`/fast`/`/pro` 超预算确认面板与切档提示、废弃档位命令提示、`/rename` 与会话标题提示、`/status`、`/metrics`、`/sessions`、`/mcp`、`/tools`、`/skills`、`/config` 编辑器标签与按键提示、`/config`/`/reload` 结果提示以及压缩/恢复/审批结果等 TUI 通知；Desktop 侧栏、空态与起步提示按钮、输入框、模式/语言/档位下拉、审批面板标签与常用预览标题、`/status` 与 `/language` 等命令对话框、模型设置弹窗、原生压缩确认框、运行状态详情横幅（`#run-detail`）以及新渲染的 trace 分组标题、工具状态徽章、推理标签和上下文压缩提示。仍保持英文的界面相关文本：工具行 `summarize()` 摘要正文与工具结果正文、首次启动引导向导（TUI `onboarding.tsx`）、配置迁移警告与权限规则警告正文（`settingsWarnings` 等）、core `formatSessionRecoveryNotice` 恢复横幅、reviewer 英文 `reason`（模型可见原文），以及非交互 CLI（`-p`、`--sessions`）输出契约。Desktop 消息流已有 DOM 在切语言时不整体重建（与 TUI `<Static>` 同理），运行状态横幅、下拉与静态绑定立即刷新，新产生的消息流项按当前语言渲染。
 - 未知字段、疑似密钥的其他字段、旧的 `env` 对象、`mode: "auto"` 都只是警告并忽略；JSON 语法错误或类型不匹配是硬错误，不会静默改变行为。
-- `/config` 保存时先写同目录临时文件（POSIX 上权限 `0600`）再替换，并检查保存期间是否被外部修改；`/reload` 应用外部编辑，校验失败时继续使用已生效的配置。
+- `/config` 保存与 `/reload` 共用「先纯加载候选权限规则、在激活点一次性提交」管线：先完成预算检查/确认压缩与候选规则加载，再原子写盘（写同目录临时文件（POSIX 上权限 `0600`）后替换，并检查保存期间是否被外部修改）与模型选择持久化，最后同时提交模型、provider、工具和权限规则（`mode` 权限模式不随配置改变）。`mode: "auto"` 在 `/config` 写盘前从草稿中清除、成功写盘后才给出清理提示（取消压缩或写盘/校验失败时磁盘文件不变也不出现该提示；其它非法 `mode` 值被 schema 拒绝并提示保存失败，不写盘）。校验失败、provider 构建失败、规则解析失败、压缩取消/失败或模型选择保存失败时，继续使用已生效的旧模型、旧历史与旧权限规则；`/config` 写盘后若模型选择保存失败会提示 `Configuration saved. The running session kept its previous model and permission rules.` 并沿用旧模型，同样不切换权限规则。
 - 旧配置可以把 `env` 中的 `COOPER_BASE_URL`、`COOPER_API_KEY` 移到顶层 `baseURL`、`apiKey`，然后删除 `env`。
 
 命令解释器可以通过 `shell` 设置覆盖：
