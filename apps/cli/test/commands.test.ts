@@ -278,6 +278,7 @@ describe("formatStatus", () => {
     context: { window: 200_000, reserveOutputTokens: 16_384, enabled: true },
     contextWindowAssumed: false,
     showReasoning: false,
+    autoTitle: true,
     language: "auto",
     defaultMode: undefined,
     shell: { kind: "sh", executable: "/bin/sh" },

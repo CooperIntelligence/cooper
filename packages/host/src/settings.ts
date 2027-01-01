@@ -92,6 +92,8 @@ const settingsSchema = z.object({
   reviewModel: z.string().trim().min(1).optional(),
   maxOutputTokens: z.number().int().positive().optional(),
   showReasoning: z.boolean().optional(),
+  /** Generate a model session title once per new interactive conversation. Defaults to true. */
+  autoTitle: z.boolean().optional(),
   /** UI language preference; "auto" follows the system locale. Never model-facing. */
   language: z.enum(["auto", "zh", "en"]).optional(),
   /** Declares image input support for the configured model; omitted means text-only. */
@@ -135,6 +137,7 @@ const KNOWN_SHAPE: ShapeNode = {
   reviewModel: true,
   maxOutputTokens: true,
   showReasoning: true,
+  autoTitle: true,
   language: true,
   imageInput: true,
   mode: true,

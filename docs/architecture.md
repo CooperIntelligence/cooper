@@ -46,7 +46,7 @@ Cooper 使用 npm workspaces。
 | `assistant-done` | 一条完整 assistant 消息（含工具调用、用量、完成原因、耗时、首 token 延迟、attempt、续传数据，以及成功 attempt 的展示推理 `displayReasoning`） | 落会话（`displayReasoning` 仅供 UI 回放，不进 wire）；运行账本记录 usage |
 | `tool-start` / `tool-end` | 工具开始与结果（含耗时、动作类型、是否可变、审批等待、是否拒绝/出错） | `tool-end` 落会话 |
 | `tool-approval` | 审批结果：`allow` / `allow-session` / `deny` | 宿主状态显示并进入运行账本；不落会话 |
-| `context-compacted` | 发生了压缩，附前后估算、动作与摘要请求 usage（若有） | 落会话与提示 |
+| `context-compacted` | 一次提交的 `prepareContext` 最多发一个聚合事件；附整轮前后估算、代表 `action`、`actions` 动作列表（若有）与摘要请求 usage（若有） | 每个事件写一份最终 checkpoint 快照；自动压缩的界面提示随事件每轮一次（手动 `/compact` 保留分步 `notice` 提示，但也只写 1 份 checkpoint） |
 | `max-turns` | 达到轮次上限仍未结束 | 宿主据此返回失败 |
 
 显示用推理与协议续传是两类数据：前者仅供界面展示（实时增量当次渲染，完整回合的文本作为 `displayReasoning` 随消息持久化供恢复转录回放，适配器不在 wire 请求中发送它），后者是下次请求必须按归属校验后原样重放的协议数据，规则见 [模型协议与档位](providers.md) 与 [硬规则 15/16](../AGENTS.md)。用量与时间指标由 [`RunMetricsCollector`](../packages/core/src/metrics.ts) 折叠为不可变的 run 账本，CLI 负责写文件或 JSONL；定义见 [运行指标](run-metrics.md)。

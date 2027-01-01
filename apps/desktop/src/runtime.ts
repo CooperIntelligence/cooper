@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import {
   JobService, SessionGrants, SessionWriter, createRunCommandTool, createSkillTool, diffText, discoverSkills,
   hasSessionLocks, isDurableSessionVersion, isLegacyModelTier, isRuntimeNotice, jobScope, latestRuntimeNotice, listSessions, loadPermissionRules, loadProjectInstructions, loadSession, modelTierNames, newSessionId, permissionModeNotice,
-  formatSessionRecoveryNotice, resumeSession, runAgent, sessionBackupFile, sessionWriterBusy, sessionsDir, workspaceKey,
+  formatRunErrorDetail, formatSessionRecoveryNotice, resumeSession, runAgent, sessionBackupFile, sessionWriterBusy, sessionsDir, workspaceKey,
   normalizeTitleLine, readSessionTitle, writeSessionTitle,
   type ApprovalOutcome, type ApprovalRequest, type LoadedSession, type Message, type ModelTier,
   type ModeName, type Provider, type RunPhase, type SkillCatalog, type StopCause, type Tool, type ToolCall,
@@ -843,7 +843,8 @@ export class DesktopRuntime {
       if (this.active) {
         const { run, phase } = this.active;
         const saveError = writer.endRun(run.stopRequested ? "stopped" : "failed", run.stopRequested ??
-          (phase === "storage" ? "storage-error" : phase === "tool" ? "tool-error" : "provider-error"), phase);
+          (phase === "storage" ? "storage-error" : phase === "tool" ? "tool-error" : "provider-error"), phase,
+          run.stopRequested ? undefined : formatRunErrorDetail(error, chat.config.apiKey));
         if (saveError) this.emit({ type: "draft-error", key: this.draftKey(workspace, chat), message: `Could not record run status: ${saveError.message}` });
       }
       if (!signal.aborted) {
@@ -933,7 +934,7 @@ export class DesktopRuntime {
   }
 
   private scheduleAutoTitle(writer: SessionWriter, chat: Chat): void {
-    if (this.options?.autoTitle === false || !existsSync(writer.file)) return;
+    if (this.options?.autoTitle === false || chat.config.autoTitle === false || !existsSync(writer.file)) return;
     const sessionId = writer.id;
     const sessionFile = writer.file;
     if (this.scheduledTitleIds.has(sessionId)) return;
