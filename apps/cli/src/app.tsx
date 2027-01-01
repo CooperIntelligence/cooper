@@ -756,7 +756,7 @@ export function App({
       } catch (error) {
         if (!beforeApply) throw error;
         setConfigEdit(null);
-        notice(`Configuration saved. The running session kept its previous model. ${error instanceof Error ? error.message : String(error)}`, "error");
+        notice(`Configuration saved. The running session kept its previous model and permission rules. ${error instanceof Error ? error.message : String(error)}`, "error");
         return false;
       }
     }
@@ -820,17 +820,18 @@ export function App({
     if (busyRef.current) return;
     const { document } = configEdit;
     const cleanedValues = { ...values };
+    const removedAutoMode = cleanedValues.mode === "auto";
+    if (removedAutoMode) delete cleanedValues.mode;
     try {
-      if (cleanedValues.mode === "auto") {
-        delete cleanedValues.mode;
-        notice(t(locale, "config.autoModeIgnored"));
-      }
       const settings = parseSettings(cleanedValues, document.file);
       const config = selectModelTier(resolveConfig(settings, { showReasoning: showReasoningFlag }),
         active.current.config.modelSelection?.tier, active.current.config.modelSelection);
       const next = prepareConfig(config);
       const candidate = await loadCandidateRules(config);
-      if (await applyModelConfig(next, () => writeSettingsDocument(document, cleanedValues), candidate.rules)) {
+      if (await applyModelConfig(next, () => {
+        writeSettingsDocument(document, cleanedValues);
+        if (removedAutoMode) notice(t(locale, "config.autoModeIgnored"));
+      }, candidate.rules)) {
         setConfigEdit(null);
         reportConfig(config, "config.savedAndApplied");
         for (const warning of candidate.warnings) notice(t(locale, "ui.permissionRuleLine", { warning }));

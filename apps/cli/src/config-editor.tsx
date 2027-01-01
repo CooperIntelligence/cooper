@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Box, Text, useInput } from "ink";
 import { PromptInput, type PasteTargetRef } from "./prompt-input.js";
-import { commandShellKinds } from "@cooper/core";
+import { commandShellKinds, resolveContextWindow } from "@cooper/core";
 import { parseSettings, resolveConfig, type Config } from "@cooper/host";
 import { t, type I18nKey, type Language } from "@cooper/host/i18n";
 import { resolveStartupMode } from "./args.js";
@@ -69,14 +69,17 @@ function defaultConfig(): Config {
   return cachedDefaultConfig;
 }
 
-function defaultFieldValue(field: Field, locale: Language): string {
+function defaultFieldValue(field: Field, values: Values, locale: Language): string {
   const defaults = defaultConfig();
   switch (field.name) {
     case "maxOutputTokens": return String(defaults.maxOutputTokens);
     case "showReasoning": return String(defaults.showReasoning);
     case "mode": return resolveStartupMode(undefined, defaults.defaultMode).mode;
     case "shell": return defaults.shell.kind;
-    case "context.window": return String(defaults.context.window);
+    case "context.window": {
+      const model = values.model;
+      return String(resolveContextWindow(typeof model === "string" ? model : "").window);
+    }
     case "context.reserveOutputTokens": return String(defaults.context.reserveOutputTokens);
     case "context.compact": return String(defaults.context.enabled);
     case "language": return defaults.language;
@@ -90,11 +93,11 @@ function fieldValue(values: Values, field: Field, locale: Language = "en"): stri
   if (name === "apiKey") return typeof value === "string" && value !== "" ? t(locale, "status.value.set") : t(locale, "status.value.unset");
   if (field.kind === "shell") {
     const { kind, executable } = section(values, name);
-    return [kind, executable].filter((part) => typeof part === "string").join(" ") || defaultFieldValue(field, locale);
+    return [kind, executable].filter((part) => typeof part === "string").join(" ") || defaultFieldValue(field, values, locale);
   }
   return typeof value === "string" || typeof value === "number" || typeof value === "boolean"
     ? String(value)
-    : defaultFieldValue(field, locale);
+    : defaultFieldValue(field, values, locale);
 }
 
 function fieldInputError(field: Field, raw: string, locale: Language): string | null {

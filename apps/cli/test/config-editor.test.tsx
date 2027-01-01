@@ -2,7 +2,7 @@ import { PassThrough } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
 import { render } from "ink";
 import { afterEach, expect, it, vi } from "vitest";
-import { DEFAULT_CONTEXT_WINDOW } from "@cooper/core";
+import { DEFAULT_CONTEXT_WINDOW, resolveContextWindow } from "@cooper/core";
 import { DEFAULT_MAX_OUTPUT_TOKENS, parseSettings, resolveConfig } from "@cooper/host";
 import { ConfigEditor, configFieldIndex } from "../src/config-editor.js";
 import { resolveStartupMode } from "../src/args.js";
@@ -78,6 +78,61 @@ it("keeps the 12-field order and shows real defaults instead of a bare default l
       .toContain(`Config · ${name}  ${expectedByName[name]}`));
   }
   expect(s.text()).not.toMatch(/Config · \S+ {2}default\b/);
+  app.unmount();
+  await app.waitUntilExit();
+  cleanup = undefined;
+});
+
+it("derives the context.window default from the current draft model via resolveContextWindow", async () => {
+  expect(resolveContextWindow("").window).toBe(DEFAULT_CONTEXT_WINDOW);
+  expect(resolveContextWindow("deepseek-chat").window).toBe(128_000);
+  expect(resolveContextWindow("gpt-4o").window).toBe(128_000);
+  const deepseekResolved = resolveConfig(parseSettings({
+    protocol: "openai-chat", model: "deepseek-chat", baseURL: "https://api.deepseek.com", apiKey: "probe-key",
+  }, "config.json"));
+  expect(deepseekResolved.context.window).toBe(128_000);
+
+  const s = makeStreams();
+  const app = render(
+    <ConfigEditor
+      initial={{ model: "deepseek-chat" }}
+      initialIndex={configFieldIndex("context.window")}
+      onSave={() => {}}
+      onCancel={() => {}}
+      pasteTargetRef={{ current: null }}
+      locale="en"
+    />,
+    { stdin: s.stdin, stdout: s.stdout, stderr: s.stderr, debug: true, patchConsole: false, exitOnCtrlC: false },
+  );
+  cleanup = async () => { app.unmount(); await app.waitUntilExit(); };
+  await vi.waitFor(() => expect(s.text()).toContain("Config · context.window  128000"));
+  expect(s.text()).not.toContain("Config · context.window  200000");
+
+  // Editing draft model updates the displayed context.window default on each model change.
+  const press = async (keys: string, expected: string) => {
+    const start = s.raw().length;
+    s.stdin.write(keys);
+    await vi.waitFor(() => expect(stripVTControlCharacters(s.raw().slice(start))).toContain(expected));
+  };
+  const editModelAndCheckWindow = async (nextModel: string, expectedWindow: string) => {
+    for (let index = configFieldIndex("context.window") - 1; index >= 0; index--) {
+      await press("\x1b[A", `Config · ${expectedOrder[index]}`);
+    }
+    await press("\r", "model >");
+    await press(nextModel, nextModel);
+    await press("\r", `Config · model  ${nextModel}`);
+    for (let index = 1; index <= configFieldIndex("context.window"); index++) {
+      const expected = index === configFieldIndex("context.window")
+        ? `Config · context.window  ${expectedWindow}`
+        : `Config · ${expectedOrder[index]}`;
+      await press("\x1b[B", expected);
+    }
+  };
+
+  await editModelAndCheckWindow("gpt-4o", "128000");
+  await editModelAndCheckWindow("unknown-xyz-model", "200000");
+  await editModelAndCheckWindow("deepseek-chat", "128000");
+
   app.unmount();
   await app.waitUntilExit();
   cleanup = undefined;

@@ -33,6 +33,8 @@ vi.mock("@cooper/host", async (importOriginal) => {
 });
 
 const IDLE_PLACEHOLDER = "Ask Cooper to inspect or change the project…";
+/** Collapse whitespace so assertions are immune to terminal wrap width. */
+const flat = (s: string) => s.replace(/\s+/g, " ");
 
 type WireMessage = { role: string; content?: unknown };
 type WireBody = { model: string; messages: WireMessage[] };
@@ -187,19 +189,19 @@ async function boot(options: HarnessOptions) {
     const press = async (keys: string, expected: string) => {
       const start = output.length;
       stdin.write(keys);
-      await vi.waitFor(() => expect(plainSince(start)).toContain(expected), { timeout: 20_000 });
+      await vi.waitFor(() => expect(flat(plainSince(start))).toContain(flat(expected)), { timeout: 20_000 });
     };
 
     const runCommand = async (command: string, until?: string | RegExp, opts?: { idleAfter?: boolean }) => {
       await waitIdle();
       const start = output.length;
       stdin.write(command);
-      await vi.waitFor(() => expect(plainSince(start)).toContain(command), { timeout: 20_000 });
+      await vi.waitFor(() => expect(flat(plainSince(start))).toContain(flat(command)), { timeout: 20_000 });
       stdin.write("\r");
       if (until !== undefined) {
         await vi.waitFor(() => {
           const text = plainSince(start);
-          if (typeof until === "string") expect(text).toContain(until);
+          if (typeof until === "string") expect(flat(text)).toContain(flat(until));
           else expect(text).toMatch(until);
         }, { timeout: 20_000 });
       }
@@ -223,16 +225,16 @@ async function boot(options: HarnessOptions) {
       const targetPath = path.join(root, fileName);
       const contentBefore = fs.existsSync(targetPath) ? fs.readFileSync(targetPath, "utf8") : null;
       stdin.write(`write-file ${fileName}`);
-      await vi.waitFor(() => expect(plainSince(start)).toContain(`write-file ${fileName}`), { timeout: 20_000 });
+      await vi.waitFor(() => expect(flat(plainSince(start))).toContain(flat(`write-file ${fileName}`)), { timeout: 20_000 });
       stdin.write("\r");
       if (outcome === "allowed") {
-        await vi.waitFor(() => expect(plainSince(start)).toMatch(/TOOL_RESULT:(Created|Updated) /), { timeout: 20_000 });
+        await vi.waitFor(() => expect(flat(plainSince(start))).toMatch(/TOOL_RESULT:(Created|Updated) /), { timeout: 20_000 });
         await waitIdle();
         expect(fetchCalls.length).toBe(beforeFetch + 2);
         expect(String(fetchCalls[beforeFetch + 1]!.body.messages.at(-1)?.content)).toMatch(new RegExp(`(Created|Updated) ${fileName.replace(".", "\\.")}`));
         expect(fs.existsSync(targetPath)).toBe(true);
       } else {
-        await vi.waitFor(() => expect(plainSince(start)).toContain("TOOL_RESULT:Permission denied."), { timeout: 20_000 });
+        await vi.waitFor(() => expect(flat(plainSince(start))).toContain("TOOL_RESULT:Permission denied."), { timeout: 20_000 });
         await waitIdle();
         expect(fetchCalls.length).toBe(beforeFetch + 2);
         expect(String(fetchCalls[beforeFetch + 1]!.body.messages.at(-1)?.content)).toContain("Permission denied.");
@@ -300,8 +302,8 @@ test("/reload commits model and permission rules together with flagRules and rul
   }, null, 2));
 
   const slice = await h.runCommand("/reload", "Configuration reloaded");
-  expect(slice).toContain("Permission rule:");
-  expect(slice).toContain("Ignored allow");
+  expect(flat(slice)).toContain("Permission rule:");
+  expect(flat(slice)).toContain("Ignored allow");
 
   // Standing rules: 2 user + 1 local (ignored allow dropped) + 1 flag = 4.
   expect(await h.standingRules()).toBe(4);
@@ -345,10 +347,10 @@ test("/reload keeps permission rules, model and history unchanged when provider 
   providerControl.failBuilds = 1;
 
   const slice = await h.runCommand("/reload", "Still using the previous settings");
-  expect(slice).toContain("simulated provider build failure");
-  expect(slice).not.toContain("Configuration reloaded");
-  expect(slice).not.toContain("Ignored allow");
-  expect(slice).not.toContain("Permission rule:");
+  expect(flat(slice)).toContain("simulated provider build failure");
+  expect(flat(slice)).not.toContain("Configuration reloaded");
+  expect(flat(slice)).not.toContain("Ignored allow");
+  expect(flat(slice)).not.toContain("Permission rule:");
 
   expect(await h.standingRules()).toBe(3);
   fs.rmSync(path.join(h.root, "old-only.txt"));
@@ -433,8 +435,8 @@ test("/reload keeps permission rules, model and history unchanged when compactio
   }, null, 2));
 
   const slice = await h.runCommand("/reload", "Still using the previous settings");
-  expect(slice).toContain("Context compaction is disabled");
-  expect(slice).not.toContain("Configuration reloaded");
+  expect(flat(slice)).toContain("Context compaction is disabled");
+  expect(flat(slice)).not.toContain("Configuration reloaded");
 
   expect(await h.standingRules()).toBe(2);
   await h.writeProbe("compact-old.txt", "allowed");
@@ -469,8 +471,8 @@ test("/reload keeps permission rules when saveModelSelection fails", async () =>
   }, null, 2));
 
   const slice = await h.runCommand("/reload", "Still using the previous settings");
-  expect(slice).toContain("Could not save model selection");
-  expect(slice).not.toContain("Configuration reloaded");
+  expect(flat(slice)).toContain("Could not save model selection");
+  expect(flat(slice)).not.toContain("Configuration reloaded");
 
   expect(await h.standingRules()).toBe(2);
   await h.writeProbe("old-save.txt", "allowed");
@@ -501,14 +503,14 @@ test("/config applies permissions immediately, preserves flagRules and session g
   await h.waitIdle();
   const grantStart = h.output().length;
   h.stdin.write("write-file grant-ok.txt");
-  await vi.waitFor(() => expect(h.plainSince(grantStart)).toContain("write-file grant-ok.txt"), { timeout: 15_000 });
+  await vi.waitFor(() => expect(flat(h.plainSince(grantStart))).toContain("write-file grant-ok.txt"), { timeout: 15_000 });
   h.stdin.write("\r");
-  await vi.waitFor(() => expect(h.plainSince(grantStart)).toContain("Waiting for approval"), { timeout: 15_000 });
+  await vi.waitFor(() => expect(flat(h.plainSince(grantStart))).toContain("Waiting for approval"), { timeout: 15_000 });
   await h.press("2", "Confirm");
   await h.press("1", IDLE_PLACEHOLDER);
   await h.waitIdle();
   expect(fs.existsSync(path.join(h.root, "grant-ok.txt"))).toBe(true);
-  expect(await h.runCommand("/status", /Session grants:/)).toContain("Session grants:");
+  expect(flat(await h.runCommand("/status", /Session grants:/))).toContain("Session grants:");
 
   // Externally edit config.json with mode:"auto" + new permissions + unedited fields.
   fs.writeFileSync(h.configFile, JSON.stringify({
@@ -530,8 +532,8 @@ test("/config applies permissions immediately, preserves flagRules and session g
   await h.press("\x13", "Configuration saved and applied");
   await h.waitIdle();
   const saveSlice = h.plainSince(saveStart);
-  expect(saveSlice).toContain('Ignored and removed invalid persistent mode "auto"');
-  expect(saveSlice).not.toContain("Could not save configuration");
+  expect(flat(saveSlice)).toContain('Ignored and removed invalid persistent mode "auto"');
+  expect(flat(saveSlice)).not.toContain("Could not save configuration");
 
   const saved = JSON.parse(fs.readFileSync(h.configFile, "utf8")) as Record<string, unknown>;
   expect("mode" in saved).toBe(false);
@@ -573,6 +575,7 @@ test("/config keeps previous model and permission rules when saveModelSelection 
   fs.writeFileSync(h.configFile, JSON.stringify({
     ...base,
     model: "cfg-v2",
+    mode: "auto",
     permissions: [
       { action: "fs.write", resource: "cfg-rule-a.txt", effect: "allow" },
       { action: "fs.write", resource: "cfg-rule-b.txt", effect: "allow" },
@@ -582,20 +585,93 @@ test("/config keeps previous model and permission rules when saveModelSelection 
 
   const before = h.output().length;
   await h.runCommand("/config", "Config · model", { idleAfter: false });
-  await h.press("\x13", "Configuration saved. The running session kept its previous model.");
+  await h.press("\x13", "Configuration saved. The running session kept its previous model and permission rules.");
   await h.waitIdle();
   const slice = h.plainSince(before);
-  expect(slice).not.toContain("Configuration saved and applied");
+  expect(flat(slice)).not.toContain("Configuration saved and applied");
+  // Disk write succeeded, so the mode:"auto" cleanup did happen and its notice is truthful.
+  expect(flat(slice)).toContain('Ignored and removed invalid persistent mode "auto"');
 
   // Disk has the written model/permissions (existing beforeApply semantics)...
   const onDisk = JSON.parse(fs.readFileSync(h.configFile, "utf8")) as Record<string, unknown>;
   expect(onDisk.model).toBe("cfg-v2");
+  expect("mode" in onDisk).toBe(false);
   // ...but running session kept old model and old permission rules.
   expect(await h.standingRules()).toBe(2);
   await h.writeProbe("old-keep.txt", "allowed");
   await h.writeProbe("flag-blocked.txt", "denied");
   await h.runCommand("ping-old-model", "reply-");
   expect(h.fetchCalls.at(-1)!.body.model).toBe("cfg-v1");
+});
+
+test("/config compaction cancel leaves mode:auto file untouched and emits no cleanup notice", async () => {
+  const settings = {
+    protocol: "openai-chat", model: "base-model", baseURL: "https://one.example/v1", apiKey: "key-one",
+    context: { window: 200_000 },
+    modelTiers: { fast: { model: "fast-v1", contextWindow: 200_000, maxOutputTokens: 4_000 } },
+    permissions: [{ action: "fs.write", resource: "save-old.txt", effect: "allow" }],
+  };
+  const h = await boot({
+    initialSettings: settings,
+    initialRulesCount: 2,
+    sessionFactory: fastSeedFactory(),
+  });
+
+  fs.writeFileSync(h.configFile, JSON.stringify({
+    ...settings,
+    mode: "auto",
+    modelTiers: { fast: { model: "fast-v2", contextWindow: 24_000, maxOutputTokens: 4_000 } },
+    permissions: [
+      { action: "fs.write", resource: "never-save-a.txt", effect: "allow" },
+      { action: "fs.write", resource: "never-save-b.txt", effect: "allow" },
+      { action: "fs.write", resource: "never-save-c.txt", effect: "allow" },
+    ],
+  }, null, 2));
+  const beforeDisk = fs.readFileSync(h.configFile, "utf8");
+  expect((JSON.parse(beforeDisk) as Record<string, unknown>).mode).toBe("auto");
+
+  const start = h.output().length;
+  await h.runCommand("/config maxOutputTokens", "Config · maxOutputTokens", { idleAfter: false });
+  await h.press("\x13", "Compact and switch");
+  await h.press("2", "Config · maxOutputTokens");
+  await h.press("\x1b", IDLE_PLACEHOLDER);
+  await h.waitIdle();
+
+  const slice = h.plainSince(start);
+  expect(flat(slice)).not.toContain("Ignored and removed");
+  expect(flat(slice)).not.toContain("Configuration saved and applied");
+  expect(flat(slice)).not.toContain("Could not save configuration");
+  expect(fs.readFileSync(h.configFile, "utf8")).toBe(beforeDisk);
+  expect(await h.standingRules()).toBe(2);
+  await h.runCommand("after-cancel-save", "reply-");
+  expect(h.fetchCalls.at(-1)!.body.model).toBe("fast-v1");
+});
+
+test("/config failed write after external concurrent edit emits no mode:auto cleanup notice", async () => {
+  const base = {
+    protocol: "openai-chat", model: "cfg-v1", baseURL: "https://cfg.example/v1", apiKey: "cfg-key",
+    context: { window: 200_000 },
+    permissions: [{ action: "fs.write", resource: "keep-concurrent.txt", effect: "allow" }],
+  };
+  const h = await boot({ initialSettings: base, initialRulesCount: 2 });
+  fs.writeFileSync(h.configFile, JSON.stringify({ ...base, mode: "auto" }, null, 2));
+
+  await h.runCommand("/config maxOutputTokens", "Config · maxOutputTokens", { idleAfter: false });
+  // External edit after editor opened makes writeSettingsDocument's optimistic check fail.
+  fs.writeFileSync(h.configFile, JSON.stringify({ ...base, mode: "auto", maxOutputTokens: 4321 }, null, 2));
+  const concurrentDisk = fs.readFileSync(h.configFile, "utf8");
+
+  const start = h.output().length;
+  await h.press("\x13", "Could not save configuration");
+  await vi.waitFor(() => expect(flat(h.plainSince(start))).toContain("config.json changed"), { timeout: 20_000 });
+  await h.press("\x1b", IDLE_PLACEHOLDER);
+  await h.waitIdle();
+
+  const slice = h.plainSince(start);
+  expect(flat(slice)).not.toContain("Ignored and removed");
+  expect(flat(slice)).not.toContain("Configuration saved and applied");
+  expect(fs.readFileSync(h.configFile, "utf8")).toBe(concurrentDisk);
+  expect(await h.standingRules()).toBe(2);
 });
 
 test("/config rejects invalid number staging input inline without save error lines in <Static>", async () => {
@@ -611,11 +687,11 @@ test("/config rejects invalid number staging input inline without save error lin
   await h.press("\r", "maxOutputTokens >");
   await h.press("not-a-number", "not-a-number");
   await h.press("\r", "Invalid maxOutputTokens: enter a positive integer");
-  expect(h.plainSince(start)).not.toContain("Could not save configuration");
+  expect(flat(h.plainSince(start))).not.toContain("Could not save configuration");
   // Press Ctrl+S while still editing must not save a corrupt draft or push save errors.
   h.stdin.write("\x13");
   await new Promise((resolve) => setTimeout(resolve, 100));
-  expect(h.plainSince(start)).not.toContain("Could not save configuration");
+  expect(flat(h.plainSince(start))).not.toContain("Could not save configuration");
   expect(fs.readFileSync(h.configFile, "utf8")).toBe(original);
 
   await h.press("\x1b", "Config · maxOutputTokens");
