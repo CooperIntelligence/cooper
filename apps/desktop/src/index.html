@@ -67,6 +67,10 @@
             </button>
           </div>
         </section>
+        <details id="config-warnings" class="warning-list config-warnings" hidden>
+          <summary id="config-warnings-summary"></summary>
+          <div id="config-warnings-list"></div>
+        </details>
         <div id="warnings" class="warning-list" role="status" hidden></div>
         <div id="recovery-banner" class="recovery-banner" role="status" hidden></div>
         <div id="error" class="error" role="alert" hidden></div>
@@ -165,6 +169,16 @@
         <img src="assets/cooper-icon-192.png" alt="" width="40" height="40" draggable="false">
         <h1 id="setup-title">Connect a model</h1>
       </div>
+      <div class="setup-file-bar">
+        <span id="setup-file-label" class="setup-note"></span>
+        <code id="setup-file"></code>
+        <p id="setup-file-hint" class="setup-note" hidden></p>
+      </div>
+      <div id="setup-schema-panel" class="setup-issues" hidden>
+        <p id="setup-schema-issues-title" class="setup-issues-title"></p>
+        <p id="setup-schema-hint" class="setup-issues-hint"></p>
+        <ul id="setup-schema-issues-list"></ul>
+      </div>
       <form id="setup-form" autocomplete="off">
         <div class="setup-fields">
           <div class="setup-field-group">
@@ -187,15 +201,27 @@
         <p id="setup-result" class="setup-result" role="status" hidden></p>
       </form>
       <div id="setup-invalid" hidden>
-        <p><span id="setup-invalid-text">Cooper could not load your model configuration. Fix the file, then check again.</span></p>
-        <code id="setup-file"></code>
+        <p id="setup-invalid-text"></p>
       </div>
+      <details id="setup-warnings" class="warning-list setup-warnings" hidden>
+        <summary id="setup-warnings-summary"></summary>
+        <div id="setup-warnings-list"></div>
+      </details>
       <p id="setup-error" class="error" role="alert" hidden></p>
+      <div id="setup-reload-confirm" class="session-confirm setup-inline-confirm" hidden>
+        <p id="setup-reload-confirm-text"></p>
+        <div class="actions session-confirm-actions">
+          <button id="setup-reload-cancel" type="button"></button>
+          <button id="setup-reload-confirm-btn" class="primary" type="button"></button>
+        </div>
+      </div>
+      <div class="setup-file-actions">
+        <button id="setup-open-file" type="button"></button>
+        <button id="setup-folder" type="button"></button>
+        <button id="setup-recheck" type="button"></button>
+      </div>
       <div class="setup-actions">
-        <button id="setup-folder" type="button" hidden>Open config folder</button>
-        <button id="setup-recheck" class="primary" type="button" hidden>Check again</button>
         <button id="setup-cancel" type="button">Cancel</button>
-        <button id="setup-reload" type="button" hidden>Reload configuration</button>
         <button id="setup-test" type="button">Test connection</button>
         <button id="setup-save" class="primary" type="submit" form="setup-form">Save without testing</button>
       </div>

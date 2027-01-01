@@ -89,6 +89,9 @@ const approval = element("approval");
 const activity = element("activity");
 const errorBox = element("error");
 const warningsBox = element("warnings");
+const configWarningsBox = element<HTMLDetailsElement>("config-warnings");
+const configWarningsSummary = element("config-warnings-summary");
+const configWarningsList = element("config-warnings-list");
 const recoveryBanner = element("recovery-banner");
 const approvalChanged = element("approval-changed");
 const approvalActions = element("approval-actions");
@@ -196,6 +199,7 @@ function applyLocaleLabels(): void {
   }
   displaySendShortcut();
   setup.refreshLocale();
+  if (state) displayConfigWarnings(state.settingsWarnings, state.mcpWarnings, state.skillWarnings);
   if (currentApproval) {
     renderApprovalChrome(currentApproval);
     renderApprovalPreview(currentApproval);
@@ -1100,6 +1104,29 @@ function displayWarnings(warnings: readonly string[]): void {
   warningsBox.hidden = permissionWarnings.length === 0;
 }
 
+function displayConfigWarnings(settings: readonly string[], mcp: readonly string[], skills: readonly string[]): void {
+  const groups: { label: string; items: readonly string[] }[] = [
+    { label: tr("setup.warningSourceConfig"), items: settings },
+    { label: tr("setup.warningSourceMcp"), items: mcp },
+    { label: tr("setup.warningSourceSkills"), items: skills },
+  ];
+  const total = groups.reduce((sum, group) => sum + group.items.length, 0);
+  configWarningsBox.hidden = total === 0;
+  configWarningsSummary.textContent = tr("setup.warningsSummary", { count: total });
+  const rows: HTMLElement[] = [];
+  for (const group of groups) {
+    for (const text of group.items) {
+      const row = document.createElement("p");
+      const tag = document.createElement("span");
+      tag.className = "setup-warning-source";
+      tag.textContent = group.label;
+      row.append(tag, document.createTextNode(text));
+      rows.push(row);
+    }
+  }
+  configWarningsList.replaceChildren(...rows);
+}
+
 function presentCommand({ view, state }: DesktopCommandResult): void {
   switch (view) {
     case "help":
@@ -1315,7 +1342,7 @@ const setup = bindModelSetup(api, (next) => {
   if (next) displayState(next, false);
   updateControls();
   if (next === null && !state) newWorkspace.focus();
-}, showError, () => currentLocale);
+}, showError, () => currentLocale, () => state !== null);
 settingsButton.addEventListener("click", setup.open);
 applyLocaleLabels();
 updateControls();

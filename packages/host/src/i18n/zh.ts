@@ -368,7 +368,28 @@ export const zh: Record<I18nKey, string> = {
   "session.startFailed": "无法新建会话：{error}",
   "session.resumeFailed": "无法恢复会话：{error}",
   "session.openFailed": "无法打开会话：{error}",
+
   "config.autoModeIgnored": "已忽略并清理非法的持久模式 \"auto\"。如需本次会话使用，请用 --mode auto 或 /auto。",
   "config.invalidPositiveInteger": "{name} 的值无效：请输入正整数（或留空恢复默认值）。",
   "config.invalidBoolean": "{name} 的值无效：请输入 true 或 false。",
+
+  // Desktop 配置恢复、文件入口与警告
+  "setup.fileLabel": "配置文件",
+  "setup.openConfigFile": "用系统默认编辑器打开 config.json",
+  "setup.rereadConfig": "重新读取",
+  "setup.rereadDone": "已从磁盘重新读取 config.json。",
+  "setup.fileNotCreatedHint": "config.json 尚未创建。通过表单保存会自动创建；现在点打开按钮会打开所在目录。",
+  "setup.invalidJsonSyntax": "config.json 存在 JSON 语法错误。请用系统默认编辑器打开修复，然后点击「重新读取」。",
+  "setup.invalidJsonRoot": "config.json 顶层必须是 JSON 对象。请在编辑器中修复后点击「重新读取」。",
+  "setup.invalidJsonRead": "无法读取 config.json。请检查文件权限，或打开配置目录检查。",
+  "setup.schemaIssuesTitle": "以下配置项需要修正（{count}）",
+  "setup.schemaHint": "可在下方表单修正后保存，或用系统编辑器修改 config.json 后点击「重新读取」。",
+  "setup.reloadDiscardConfirm": "重新读取会丢弃当前表单中未保存的修改。确定继续吗？",
+  "setup.reloadConfirmButton": "放弃修改并重新读取",
+  "setup.warningsSummary": "配置与扩展警告（{count}）",
+  "setup.warningSourceConfig": "配置",
+  "setup.warningSourceMcp": "MCP",
+  "setup.warningSourceSkills": "Skills",
+  "setup.saveCancelled": "已取消保存：配置、对话与模型均保持不变。",
+  "setup.keySavedPlaceholder": "已保存密钥（留空保持不变）",
 };

@@ -58,7 +58,7 @@ it("leaves a malformed file intact and recognizes a subsequent repair", async ()
   const malformed = '{ "apiKey": "desktop-secret"';
   await writeFile(file, malformed);
   const status = connection.read();
-  expect(status).toMatchObject({ kind: "invalid", file, message: expect.stringMatching(/Invalid JSON/) });
+  expect(status).toMatchObject({ kind: "invalid-json", reason: "syntax", file, fileExists: true });
   expect(JSON.stringify(status)).not.toContain(input.apiKey);
   expect(() => connection.prepare(undefined, input)).toThrow(/Reopen/);
   await expect(readFile(file, "utf8")).resolves.toBe(malformed);

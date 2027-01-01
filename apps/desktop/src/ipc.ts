@@ -3,17 +3,39 @@ import type { OnboardingResult } from "@cooper/host";
 import type { Language, LanguageSetting } from "@cooper/host/i18n";
 
 export type ConnectionInput = Omit<OnboardingResult, "apiKey" | "contextWindow"> & { apiKey?: string; tier?: ModelTier | null };
+export type ConfigFieldIssue = { path: string; message: string };
+/** Closed set of configuration targets the renderer may ask the host to open. Never carries paths. */
+export type ConfigOpenRequest = {
+  target: "config-file" | "config-dir";
+  action: "open" | "reveal";
+};
+type ConnectionWarningProjection = {
+  settingsWarnings: string[];
+  mcpWarnings: string[];
+  skillWarnings: string[];
+};
+type ConnectionFormProjection = {
+  revision: string;
+  file: string;
+  fileExists: boolean;
+  fields: Partial<Omit<ConnectionInput, "apiKey" | "tier">>;
+  /** Whether a non-empty saved key exists; the key value itself never crosses IPC. */
+  hasKey: boolean;
+  activeTier: ModelTier | null;
+  activeModel: string;
+  hasTiers: boolean;
+};
 export type ConnectionStatus =
-  | { kind: "invalid"; file: string; message: string }
-  | {
-    kind: "ready" | "incomplete";
-    revision: string;
-    fields: Partial<Omit<ConnectionInput, "apiKey" | "tier">>;
-    hasKey: boolean;
-    activeTier: ModelTier | null;
-    activeModel: string;
-    hasTiers: boolean;
-  };
+  | ({ kind: "ready" | "incomplete" } & ConnectionFormProjection & ConnectionWarningProjection)
+  | ({ kind: "invalid-schema"; issues: ConfigFieldIssue[] } & ConnectionFormProjection & ConnectionWarningProjection)
+  | ({
+    kind: "invalid-json";
+    reason: "syntax" | "not-object" | "read";
+    /** Sanitized category text only — never a native SyntaxError message or source snippet. */
+    message: string;
+    file: string;
+    fileExists: boolean;
+  } & ConnectionWarningProjection);
 export type ConnectionTest = { ok: true } | { ok: false; error: string };
 
 export type DesktopMode = ModeName;
@@ -89,6 +111,9 @@ export type DesktopState = {
   running?: boolean;
   sessionGrants: string[];
   permissionWarnings: string[];
+  settingsWarnings: string[];
+  mcpWarnings: string[];
+  skillWarnings: string[];
   recoveryNotice?: string;
   modelTier: string;
   modelTierOptions: { value: string; label: string }[];
@@ -135,7 +160,7 @@ export type DesktopApi = {
   getConnection(): Promise<ConnectionStatus>;
   testConnection(revision: string, input: ConnectionInput): Promise<ConnectionTest>;
   saveConnection(revision: string, input: ConnectionInput): Promise<DesktopState | null>;
-  openConfigFolder(): Promise<void>;
+  openConfig(request: ConfigOpenRequest): Promise<void>;
   openWorkspace(): Promise<DesktopState | null>;
   newChat(): Promise<DesktopState | null>;
   restoreSession(id: string): Promise<DesktopState | null>;

@@ -19,6 +19,7 @@ import {
 import { isLanguageSetting, resolveLocale, systemLocaleFrom, t, type Language, type LanguageSetting } from "@cooper/host/i18n";
 import { parseCommand } from "@cooper/host/commands";
 import { DESKTOP_COMMANDS, type DesktopCommandName } from "./commands.js";
+import { collectConfigSecrets, redactSecretsForIpc } from "./config-recovery.js";
 import type { Draft, DraftStore } from "./drafts.js";
 import type { ActiveTool, ApprovalDiffLine, ApprovalEvent, ContextNoteDisplay, DesktopCommandResult, DesktopDraft, DesktopEvent, DesktopMode, DesktopState, DesktopSubmission, RunDisplay, ToolDisplay } from "./ipc.js";
 
@@ -30,6 +31,8 @@ type Workspace = {
   tools: Tool[];
   prepared: PreparedTools;
   permissionWarnings: string[];
+  /** Pre-scrubbed warning arrays; snapshot() spreads these with zero disk/config reloads. */
+  warningCache: { settingsWarnings: string[]; mcpWarnings: string[]; skillWarnings: string[] };
 };
 
 type Chat = {
@@ -216,6 +219,32 @@ export class DesktopRuntime {
       running: Boolean(this.running) };
   }
 
+  /** Startup/workspace-scoped MCP and Skills warnings; permission rules stay separate. */
+  getExtensionWarnings(): { mcpWarnings: string[]; skillWarnings: string[] } {
+    return {
+      mcpWarnings: [...(this.workspace?.warningCache.mcpWarnings ?? [])],
+      skillWarnings: [...(this.workspace?.warningCache.skillWarnings ?? [])],
+    };
+  }
+
+  private buildWarningCache(
+    config: Config,
+    prepared: PreparedTools,
+    skills: SkillCatalog,
+    secrets: readonly string[],
+  ): Workspace["warningCache"] {
+    const mcpRaw = [...prepared.mcp.warnings];
+    for (const status of prepared.mcp.statuses) {
+      // Only surface server name + failure fact, never stderr tails which can echo server secrets.
+      if (!status.ok) mcpRaw.push(`MCP server "${status.name}" failed to connect and was skipped.`);
+    }
+    return {
+      settingsWarnings: config.settingsWarnings.map((w) => redactSecretsForIpc(w, secrets)),
+      mcpWarnings: mcpRaw.map((w) => redactSecretsForIpc(w, secrets)),
+      skillWarnings: skills.warnings.map((w) => redactSecretsForIpc(w, secrets)),
+    };
+  }
+
   async saveConnection(config: Config, document: SettingsDocument, values: Record<string, unknown>,
     tier?: ModelTier | null): Promise<DesktopState | null> {
     this.requireIdle();
@@ -241,21 +270,31 @@ export class DesktopRuntime {
       (selected.model !== previous.model || selected.protocol !== previous.protocol || selected.baseURL !== previous.baseURL));
 
     return this.trackOpening(async () => {
-      const fit = await this.fitMessagesToConfig(selected, provider, chat.messages, tools, "switch", checkBudget);
-      writeSettingsDocument(document, values);
       try {
-        if (chat.sessionId !== null) await this.persistModelChange(workspace, chat, fit.messages, selected, fit.compacted);
+        const fit = await this.fitMessagesToConfig(selected, provider, chat.messages, tools, "switch", checkBudget);
+        const nextWarningCache = this.buildWarningCache(config, workspace.prepared, workspace.skills,
+          [...collectConfigSecrets(values), config.apiKey]);
+        writeSettingsDocument(document, values);
+        try {
+          if (chat.sessionId !== null) await this.persistModelChange(workspace, chat, fit.messages, selected, fit.compacted);
+        } catch (error) {
+          throw new Error(`Configuration saved. The running session kept its previous model. ${error instanceof Error ? error.message : String(error)}`);
+        }
+        if (fit.compacted && chat.sessionId === null) this.applyInMemoryCompaction(chat, fit.messages);
+        workspace.config = config;
+        workspace.warningCache = nextWarningCache;
+        workspace.tools = tools;
+        chat.config = selected;
+        chat.provider = provider;
+        this.languageSetting = config.language;
+        chat.preserveFittingHistory ||= checkBudget;
+        return this.snapshot(workspace, chat);
       } catch (error) {
-        throw new Error(`Configuration saved. The running session kept its previous model. ${error instanceof Error ? error.message : String(error)}`);
+        // Cancellation happens during the pre-write budget confirmation: nothing is written to
+        // disk, session log, or live chat config, matching setModelTier's cancel contract.
+        if (error instanceof CompactCancelledError) return null;
+        throw error;
       }
-      if (fit.compacted && chat.sessionId === null) this.applyInMemoryCompaction(chat, fit.messages);
-      workspace.config = config;
-      workspace.tools = tools;
-      chat.config = selected;
-      chat.provider = provider;
-      this.languageSetting = config.language;
-      chat.preserveFittingHistory ||= checkBudget;
-      return this.snapshot(workspace, chat);
     });
   }
 
@@ -272,6 +311,10 @@ export class DesktopRuntime {
     if (!(await stat(root)).isDirectory()) throw new Error(`Not a directory: ${root}`);
     const config = loadConfig({ home: this.home });
     this.languageSetting = config.language;
+    const warningSecrets = [config.apiKey];
+    try {
+      warningSecrets.push(...collectConfigSecrets(readSettingsDocument(this.home).raw));
+    } catch { /* config.settingsWarnings still get scrubbed against the active apiKey */ }
     const userHome = this.home === undefined ? undefined : dirname(this.home);
     const [instructions, skills] = await Promise.all([
       loadProjectInstructions(root, { home: userHome }),
@@ -285,6 +328,7 @@ export class DesktopRuntime {
     const currentMode = this.chat?.mode;
     const workspace: Workspace = {
       root, config, instructions: instructions.text, skills, prepared, tools, permissionWarnings: [],
+      warningCache: this.buildWarningCache(config, prepared, skills, warningSecrets),
     };
     try {
       let chat = this.createChat(workspace, undefined, currentMode);
@@ -1106,6 +1150,9 @@ export class DesktopRuntime {
       messages: transcript,
       sessionGrants: [...chat.grants.list()],
       permissionWarnings: [...workspace.permissionWarnings],
+      settingsWarnings: [...workspace.warningCache.settingsWarnings],
+      mcpWarnings: [...workspace.warningCache.mcpWarnings],
+      skillWarnings: [...workspace.warningCache.skillWarnings],
       recoveryNotice: chat.recoveryNotice,
       modelTier: chat.config.modelSelection?.tier ?? "base",
       modelTierOptions,
