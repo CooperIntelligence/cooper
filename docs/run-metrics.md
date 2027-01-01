@@ -182,6 +182,8 @@ reviewer 的 token 计入 `run.finished.tokens`，reviewer 的耗时计入 `timi
 
 `context.compacted` 对应**一轮已提交的 `prepareContext` 压缩**（`runAgent` 每次提交的压缩最多发一个聚合 `context-compacted` 事件，不再按内部 `prune`/`summarize`/`truncate` 动作逐个发事件），因此 `run.finished.compactions` 与 `compactionDetails` 按压缩轮次计数、同一轮不会重复计数也不会漏掉阶段边界（溢出强制重试作为独立阶段另计一轮）。记录含 `action`、`before`、`after`、`saved` 以及可选 `actions`（该轮提交的步骤类型列表，如 `["prune","summarize"]`）：`before`/`after` 取本轮首动作前与末动作后的估算，`saved = max(0, before - after)` 是整轮净缩减（不再重复累加重叠步骤）；`action` 在本轮有摘要时取 `"summarize"`、否则取最后一个提交动作。摘要调用成功且形成压缩动作时，`model`（实际摘要模型 ID，可选）、`usage` 与 `tokens` 会附在该记录与 `compactionDetails` 项上，`usage` 只计一次并计入 `run.finished.tokens`（单调用报告 `cost` 时同样只附该摘要的 `cost`，`/metrics` 按 `action === "summarize"` 统计摘要调用数仍与 `cost` 条目一一对应）；摘要失败或被回滚时不会伪造 usage。`requestDetails` 仍只列普通模型轮次，因此 `requests` 可能小于实际发生的摘要调用数。交互式会话的首条标题生成在 run 之外异步执行，不计入任何 run 账本，其 `usage`/`cost` 记录在对应的 `<id>.title.json` sidecar 中（见 [上下文与会话](context-and-sessions.md#会话标题-sidecaridtitlejson)）。
 
+schema 的 `$defs.compaction` 保持 `additionalProperties: false`，完整声明字段集合（也是 `compactionDetails` 项与 `context.compacted` 记录去掉信封字段 `schemaVersion`/`runId`/`type` 后的全部字段）为：`at`、`action`、`actions`、`before`、`after`、`saved`、`model`、`usage`、`tokens`、`cost`。其中 `actions` 是**字符串枚举数组**（元素只取 `"prune"`、`"summarize"`、`"truncate"`，不是对象数组）；`model` 为字符串；`cost` 为严格对象 `{ amount: number, unit: string | null, source: string }`（`unit` 未声明单位时为 `null`，`cost` 自身的 `additionalProperties` 也为 `false`）；`usage` 为对象，`tokens` 引用 `$defs/tokens`。`packages/core/test/run-metrics-schema.test.ts` 用真实 `RunMetricsCollector` 输出断言这些声明不漂移。
+
 ### run.finished
 
 `run.finished` 是最终汇总，关键字段：

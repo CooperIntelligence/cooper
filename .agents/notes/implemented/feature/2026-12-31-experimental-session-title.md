@@ -12,7 +12,7 @@ Cooper 原先没有模型生成的会话标题，只有首条用户消息的截�
 
 ### 触发时机与调度
 
-- 顶层配置总开关 `autoTitle`（JSON `config.json` 键）：`packages/host/src/settings.ts` 的 `settingsSchema` 含 `autoTitle: z.boolean().optional()`、`KNOWN_SHAPE` 含 `autoTitle: true`（普通非秘密布尔字段，未知键检查不告警，类型非布尔时报错）；`packages/host/src/config.ts` 的 `Config` 接口含 `autoTitle: boolean`，`resolveConfig` 解析为确定的 `settings?.autoTitle ?? true`（**默认 `true`**），`ConfigKey` 与 `sources.autoTitle` 同步记录来源（`"config"` / `"default"`），`selectModelTier` 经浅拷贝保留 `autoTitle`。**不要与 `auxiliary.tasks.title` 混淆**：`autoTitle` 是整条自动标题功能的开关，不修改 `auxiliary` 内部结构或任何标题请求的模型参数。
+- 顶层配置总开关 `autoTitle`（JSON `config.json` 键）：`packages/host/src/settings.ts` 的 `settingsSchema` 含 `autoTitle: z.boolean().optional()`、`KNOWN_SHAPE` 含 `autoTitle: true`（普通非秘密布尔字段，未知键检查不告警，类型非布尔时报错）；`packages/host/src/config.ts` 的 `Config` 接口含可选 `autoTitle?: boolean`（类型上允许外部/测试手写 `Config` 字面量省略，运行时 `config.autoTitle === false` 判断对 `undefined` 与 `true` 行为一致），`resolveConfig` 解析为确定的布尔 `settings?.autoTitle ?? true`（**默认 `true`**），`ConfigKey` 与 `sources.autoTitle` 同步记录来源（`"config"` / `"default"`），`selectModelTier` 经浅拷贝保留 `autoTitle`。**不要与 `auxiliary.tasks.title` 混淆**：`autoTitle` 是整条自动标题功能的开关，不修改 `auxiliary` 内部结构或任何标题请求的模型参数。
 - 交互式 TUI 与 Desktop 由「宿主 prop/选项开关」与「配置 `autoTitle`」共同决定，两者同时允许才触发：TUI 要求组件 prop `autoTitle`（默认 `true`）且当前生效 `config.autoTitle !== false`；Desktop 要求 `DesktopRuntime` `options.autoTitle !== false`（`main.ts` 传 `true`）且 `chat.config.autoTitle !== false`。**headless `-p` 不生成**（即使 `autoTitle` 为 `true` 也不走 `scheduleAutoTitle`，避免批跑每次多付一次费用）。测试仍可显式传组件/构造器 prop `autoTitle={false}` 保持确定性。
 - 触发点：
   - TUI：持久会话首条用户消息写入 `SessionWriter` 后（`durable` 分支在 `new CliSessionRun(...)` 之后，非 `durable` 分支在 `sessionWriter.appendMessage(prompt.user)` 之后）调用 `scheduleAutoTitle`；
