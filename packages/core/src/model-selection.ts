@@ -48,17 +48,18 @@ export type ModelSelection = z.infer<typeof modelSelectionSchema>;
 export type StoredModelSelection = ModelSelection & { tier: null; tierId?: string };
 
 /**
- * Storage projection for session JSONL. Named tiers are stored with `tier: null`
- * and `tierId: "fast" | "pro"` so older binaries whose schema only knows
- * `sera/cher/thr` accept `tier` and strip `tierId` instead of dropping a whole
- * compaction checkpoint (and setting evidenceDowngraded).
+ * Storage projection for session JSONL. Any non-empty tier label is stored with
+ * `tier: null` and `tierId: selection.tier` (`fast`/`pro`, legacy labels such as
+ * `sera`/`cher`/`thr`, or future labels) so older binaries whose schema only
+ * knows `sera/cher/thr` accept `tier` and strip `tierId` instead of dropping a
+ * whole compaction checkpoint (and setting evidenceDowngraded), while current
+ * binaries restore the label via `tierId ?? tier`. `tier: null` omits `tierId`.
  */
 export function toStoredModelSelection(selection: ModelSelection): StoredModelSelection {
   const { tier, ...rest } = selection;
-  void tier;
   return {
     tier: null,
-    ...(isModelTier(selection.tier) ? { tierId: selection.tier } : {}),
+    ...(tier !== null && tier !== "" ? { tierId: tier } : {}),
     ...rest,
   };
 }

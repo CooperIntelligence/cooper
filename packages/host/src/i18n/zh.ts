@@ -368,4 +368,7 @@ export const zh: Record<I18nKey, string> = {
   "session.startFailed": "无法新建会话：{error}",
   "session.resumeFailed": "无法恢复会话：{error}",
   "session.openFailed": "无法打开会话：{error}",
+  "config.autoModeIgnored": "已忽略并清理非法的持久模式 \"auto\"。如需本次会话使用，请用 --mode auto 或 /auto。",
+  "config.invalidPositiveInteger": "{name} 的值无效：请输入正整数（或留空恢复默认值）。",
+  "config.invalidBoolean": "{name} 的值无效：请输入 true 或 false。",
 };
