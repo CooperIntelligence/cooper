@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import {
   OFFICIAL_REGISTRY_ORIGIN,
   PACKAGE_NAME,
+  expectedPayloadAssetNames,
+  expectedReleaseAssetNames,
   findReleaseByTag,
   REPO_SLUG,
   isOfficialRegistry,
@@ -28,6 +30,7 @@ import {
   verifyReleaseCommitBranches,
   verifySha256Digest,
   verifyTarballEntries,
+  promoteCredentialGuardError,
   promoteTargetInfo,
 } from "./release-lib.mjs";
 
@@ -556,7 +559,7 @@ async function checkOrPublish(parsed) {
       console.log([
         "",
         "Remaining steps to complete a full public release:",
-        `1. Trigger CI staging/publish or create GitHub Release ${info.gitTag} (Prerelease=true) with the 5 CLI assets from the tag commit CI run (never CooperDesktopSetup). Prefer: gh workflow run release.yml -f tag=${info.gitTag}`,
+        `1. Trigger CI staging/publish or create GitHub Release ${info.gitTag} (Prerelease=true) with the exact ${expectedReleaseAssetNames(info.version).length} release assets (${expectedPayloadAssetNames(info.version).length} payload files including Windows Desktop preview + SHA256SUMS) from the tag commit CI run. Prefer: gh workflow run release.yml -f tag=${info.gitTag}`,
         "2. Run full cross-side audit once GitHub Release is public: npm run release -- audit " + info.version,
         info.line === "alpha"
           ? `3. Alpha upload already moved alpha=${after.alpha}; smoke with: npm install -g ${PACKAGE_NAME}@alpha`
@@ -581,6 +584,12 @@ function promoteCommand(parsed) {
     console.log(`✓ ${plan.tag} already points to ${plan.to}; nothing to do.`);
     return;
   }
+
+  const credentialError = promoteCredentialGuardError({
+    githubActions: process.env.GITHUB_ACTIONS,
+    nodeAuthToken: process.env.NODE_AUTH_TOKEN,
+  });
+  if (credentialError) throw new Error(credentialError);
 
   verifyRegistryConfig();
   verifyNpmLogin(!process.env.NODE_AUTH_TOKEN);
@@ -642,7 +651,9 @@ function auditCommand(parsed) {
   );
   verifySha256Digest(sumsBytes, sumsAsset.digest, "SHA256SUMS asset");
   verifyGitHubRelease({ release, version: info.version, sumsText: sumsBytes.toString("utf8") });
-  console.log(`✓ GitHub Release ${info.gitTag} is public prerelease with exact 5 CLI assets (no Desktop); all 4 payload digests match SHA256SUMS`);
+  const payloadCount = expectedPayloadAssetNames(info.version).length;
+  const releaseAssetCount = expectedReleaseAssetNames(info.version).length;
+  console.log(`✓ GitHub Release ${info.gitTag} is public prerelease with exact ${releaseAssetCount} release assets (${payloadCount} payload files including Windows Desktop preview + SHA256SUMS); all ${payloadCount} payload digests match SHA256SUMS`);
 
   const installSource = ghCapture(
     ["api", "-H", "Accept: application/vnd.github.raw", `repos/${REPO_SLUG}/contents/scripts/install-native-cli.sh?ref=${tag.tagCommit}`],

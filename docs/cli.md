@@ -21,6 +21,8 @@
 
 `build-native-setup.ps1` 的 `-Version` 可省略（默认取 `apps/cli/package.json` 的版本）；显式传入时必须与该文件一致（R1 唯一事实源）。公开构建要求干净的 git 工作区；输出目录下同名 `CooperSetup-*.exe` 已存在时拒绝覆盖（公开与内部一致），需换 `-OutputDirectory` 或先删除旧文件。
 
+`build-desktop-setup.ps1` 的 `-Version` 为必填；**不传 `-InternalBuild` 时构建的就是公开 Desktop**（产品名 `Cooper Desktop`、AppId `Cooper.Desktop`、`COOPER_BUILD_CHANNEL=public`、数据目录 `~/.cooper`），输出 `dist/desktop-setup/CooperDesktopSetup-<版本>-windows-x64.exe`。脚本内部设置 `$env:COOPER_BUILD_CHANNEL` 并在 `finally` 恢复原值，stage 目录也在 `finally` 自动清理；只有传了 `-InternalBuild <YYYYMMDD.N>` 才生成内部身份（`Cooper Desktop Internal`、`~/.cooper-internal`）。注意它与 `build-native-setup.ps1` 的两点差别：脚本自身**不**调用 `Assert-CooperCleanSourceWorktree`，公开模式也不拒绝覆盖输出目录已有的同名安装包（仅内部模式拒绝已存在文件），本地手编前自行确认处于目标 commit 的干净 checkout 并处理旧文件；`release.yml` 在 CI 里先断言 `$version` 等于 `${RELEASE_TAG#v}` 并在全新 runner 上构建。桌面打包只用 Node/esbuild 和 `npm ci` 安装的 Electron 二进制，**不需要 Rust/cargo 工具链**。
+
 SEA 打包需要 Node 26 或更新版本（ESM `mainFormat`）；npm 包本身仍可在 Node 22.13+ 运行（持久会话锁使用免 `--experimental-sqlite` 标志的 `node:sqlite`）。CI 和发布构建使用 Node 26。
 
 两个安装包都不内嵌 PowerShell。Windows 上默认使用系统 Windows PowerShell，`shell` 设置完全生效，可配置 `pwsh`、`cmd`、`git-bash` 等。 [Windows 宿主执行](../.agents/notes/implemented/architecture/2026-11-26-windows-host-shell.md)
@@ -57,23 +59,25 @@ npm run package && npm run package:linux     # SEA + 运行时 tarball
 
 首装走同卷暂存、暂存冒烟与原子改名；升级/修复持 `run.lock` 独占（`flock -n`，已有会话运行时立即报占用）后经 `--launcher-setup` 提交状态。遇到没有 `current.json` 的目录（解包过的 bundle）会拒绝覆盖。CI 的 `linux-runtime` job 构建并测试 launcher、shellcheck 安装脚本、并以 `--from dist` 走完整安装冒烟。
 
-公开预览 Release 固定挂 **5 个 x64 CLI 资产**：Windows `CooperSetup-<版本>-windows-x64.exe`、Linux `cooper-<版本>-linux-x64.tar.gz`、`cooper-launcher-<版本>-linux-x64`、`install.sh`（内容即 tag 上的 `scripts/install-native-cli.sh`）以及覆盖其余 4 个文件的 `SHA256SUMS`；**不上传 `CooperDesktopSetup`**（Desktop 暂不提供公开安装包），也不发布 arm64。正式 Release 的 `SHA256SUMS` 由 `release.yml` 在汇总 job 生成并执行 `sha256sum -c` 自校验：
+公开预览 Release 固定挂 **6 个 x64 Release 资产**（唯一清单源是 `expectedReleaseAssetNames(version)`）：5 个负载文件为 Windows Desktop 预览 `CooperDesktopSetup-<版本>-windows-x64.exe`、Windows CLI `CooperSetup-<版本>-windows-x64.exe`、Linux `cooper-<版本>-linux-x64.tar.gz`、`cooper-launcher-<版本>-linux-x64`、`install.sh`（内容即 tag 上的 `scripts/install-native-cli.sh`），以及覆盖这 **5 个负载文件**的 `SHA256SUMS`。另有 1 个 npm `.tgz` 通过 npm 发布与 sha512 `dist.integrity` 参与发布审计，不作为文件挂到 GitHub Release。Desktop 安装包只含 Windows x64：不提供 macOS/Linux Desktop 原生安装包，也不发布 arm64。Desktop 安装包参与 `SHA256SUMS`（5 个负载条目），并在 `audit` / `verifyGitHubRelease` / `verifyReleaseAssetSet` 中与各负载的 GitHub API `digest` 交叉核对（`audit` 先下载 `SHA256SUMS` 核对自身 `digest` 再比对 5 行负载哈希，不下载安装包字节）；`assetSha256`（含上述 6 个 Release 文件各自的 sha256）只随候选 `release-manifest.json` 写入 `release-candidate` Actions artifact 留档，`audit` 不读取它、也不上传 GitHub Release。Desktop **不**进入 `install.sh`、Linux 包或 npm tarball（npm tarball 仍严格 4 个文件）。`SHA256SUMS` 由 `release.yml` 在汇总 job 按 `expectedPayloadAssetNames` 生成并执行 `sha256sum -c` 自校验：
 
 ```bash
-(cd assets-dir && sha256sum -t CooperSetup-*-windows-x64.exe cooper-*-linux-x64.tar.gz cooper-launcher-* install.sh > SHA256SUMS)
+(cd assets-dir && sha256sum -t CooperDesktopSetup-*-windows-x64.exe CooperSetup-*-windows-x64.exe cooper-*-linux-x64.tar.gz cooper-launcher-* install.sh > SHA256SUMS)
 ```
 
 `-t` 固定输出双空格的文本格式；安装脚本的 `verify_checksum` 同时兼容双空格和 Git Bash 默认的 `*文件名` 二进制格式。在线运行 `install.sh` 必须传 `--version`：缺省时脚本在下载和创建目录前直接报错退出，不会回退请求 GitHub `/releases/latest`。PATH 冲突（`~/.local/bin/cooper` 已存在且不是软链接，或 `~/.local/bin` 不是目录）在下载和改动安装目录之前预检失败，不会留下“报错失败但版本已切换”的状态；`--skip-path` 跳过软链检查。`HOME` 未设置时若未传 `--install-root` 或开启了默认 PATH 软链管理（未加 `--skip-path`），也会在预检阶段直接报错。
 
 ## 发版执行（维护者）
 
-规则与实现位于 `scripts/release-lib.mjs`（纯规则）和 `scripts/publish-release.mjs`（执行器），决策依据见 [Release Tag Discipline](../.agents/notes/implemented/process/2026-11-10-tag-discipline.md) 与 [Staged Preview Dist-tags](../.agents/notes/implemented/process/2026-12-29-staged-preview-dist-tags.md)。
+规则与实现位于 `scripts/release-lib.mjs`（纯规则）和 `scripts/publish-release.mjs`（执行器），决策依据见 [Release Tag Discipline](../.agents/notes/implemented/process/2026-11-10-tag-discipline.md)、[Staged Preview Dist-tags](../.agents/notes/implemented/process/2026-12-29-staged-preview-dist-tags.md) 与 [Windows Desktop Preview Installer in Public Releases](../.agents/notes/implemented/process/2027-01-01-desktop-preview-release-assets.md)。
 
 先把三件事分开理解，避免发版时混用概念：
 
 - **SemVer 版本号**有严格大小顺序：`0.2.0-alpha.5 < 0.2.0-rc.1 < 0.2.0`，而 `0.2.1-alpha.1 > 0.2.0-rc.1`（先比 `major.minor.patch`）。因此一个 base 一旦发过 rc，就不能再给它发新 alpha；下一个实验版要换更大的 base（常规迭代递增 patch，如 `0.2.1-alpha.1`）。任何无后缀版本（`0.x.0` 或 `1.0.0`）目前一律被脚本拒绝，不在近期计划内。
 - **npm dist-tag 是可移动别名**：`alpha` 是实验线指针；`next` 是刚上传待验收的 rc 暂存指针；`latest` 是用户裸 `npm install -g` 拿到的默认预览指针（当前指向已验收的 rc，**不是“正式稳定版”**）。
 - **GitHub `prerelease=true`** 只标记该 Release 是预览版；预览期所有 Release 都为 `true`。GitHub 的 `releases/latest` 不解析它们，所以原生安装命令始终显式写 `--version`。
+
+**通道推进顺序（维护者重申：alpha 优先）**：新修复优先发到 `alpha` 线，发布 alpha **只推进 npm `alpha` 指针**，绝不动 `latest`（也不动 `next`），让 `@alpha` 用户先拿到修复。必须等 `alpha` 验证稳定后，才从验证过的代码进入 `rc`（`-rc.` 版本，上传只推进 `next`），再由维护者显式 `promote` 把 `latest` 推到该已验证的 rc。`promote` 只允许 `-rc.` 目标，不能把 `alpha` 直接 promote 到 `latest`。
 
 ### 标准流程（CI 主路径）
 
@@ -85,24 +89,37 @@ npm run package && npm run package:linux     # SEA + 运行时 tarball
    ```
    tag commit 必须能从 `origin/main` 或某个 `origin/release/*` 分支到达，脚本和 CI 都会预检这一点。远端 tag 推送后不要移动或删除。
 3. **`release.yml` 自动执行的阶段**（推 `v*` tag 触发；中途失败可用 `gh workflow run release.yml -f tag=v0.2.0-rc.2` 对**同一个已有 tag** 重跑，不需要删 tag）：
-   - `validate`：checkout tag commit，核对 annotated tag、`tag^{} == HEAD`、manifest 版本与 tag 一致、commit 在远端 `main`/`release/*` 分支上，执行 `check --ci`、typecheck 与 CI 测试集。
-   - 并行构建：Linux job 只 `npm pack` 一次生成 `.tgz` 并隔离安装冒烟；Linux 原生 job 产出 tar.gz、launcher、`install.sh` 并做 `--from` 安装冒烟；Windows job 只构建 `CooperSetup` 并做静默安装/卸载冒烟（不构建 Desktop）。
-   - `stage-release`：核对恰好 4 个负载文件，生成 `SHA256SUMS` 和候选 manifest，生成带精确安装命令的 notes（alpha 默认给 `@alpha`，rc 给精确 `@<版本>` 并说明 `latest` 尚未提升）。若 tag commit 中存在 **`docs/releases/<version>.md`**（`<version>` 不带 `v`，如 `0.2.1-alpha.2`），会先把其中的非空 Markdown（建议用二级标题 `##` 分段）插到 `## 安装与升级` 之前，适合写变更亮点、行为边界变化和回滚提示；该文件在 bump PR 里一起提交评审，重跑草稿时会重新生成带入。随后上传到 **draft** GitHub Release。若 Release 已公开，只核对远端 `SHA256SUMS` 与本地一致，不覆盖已发布资产。
+   - `validate`：checkout tag commit，核对 annotated tag、`tag^{} == HEAD`、manifest 版本与 tag 一致、commit 在远端 `main`/`release/*` 分支上，执行 `check --ci`、typecheck 与 core/Desktop/CLI 全部测试（**不再 `--exclude` 排除 `model-tiers.test.tsx`**，其中 `test/release-lib.test.mjs` 也会被默认 `vitest run` 收集执行），再跑 `check:notes`。
+   - 并行构建：`pack-npm` 只 `npm pack` 一次生成 `.tgz` 并隔离安装冒烟；`build-linux-native` 产出 tar.gz、launcher、`install.sh` 并做 `--from` 安装冒烟；`build-windows-cli` 构建 `CooperSetup` 并做静默安装/卸载冒烟（含 Rust launcher）；新增 `build-windows-desktop`（Windows x64，纯 Node/esbuild + Electron + Inno，无需 Rust）先跑 `test-setup-redirection.ps1` 验证 `.iss` 的 `RedirectionGuard`，再用 `build-desktop-setup.ps1 -Version <v> -InnoCompiler $env:ISCC`（不传 `-InternalBuild`）构建公开 `CooperDesktopSetup`，断言产物路径精确且非空、目录内仅此一个 `.exe`，随后用 `/VERYSILENT` 安装到 runner 临时目录，断言 `Cooper Desktop.exe` 存在且安装目录 `resources\app\package.json` 的 `name`/`productName`/`version` 为公开身份与目标版本（不启动 GUI、不运行 exe），再运行 `unins000.exe` 卸载并确认无残留运行进程与主程序文件，最后上传 `release-windows-desktop` artifact。
+   - `stage-release`：下载 `release-npm`、`release-linux-native`、`release-windows-cli`、`release-windows-desktop` 到候选目录，用 `node --input-type=module` 调用 `expectedPayloadAssetNames(version)` 得到期望负载清单并与 `ls -A1 | sort` 精确比对（缺 Desktop 或多塞任何文件都失败）；对这 5 个负载文件生成 `SHA256SUMS`（`sha256sum -t`）并 `sha256sum -c` 自验；写入候选 manifest（`assetSha256` 为目录里全部 6 个文件含 `SHA256SUMS` 的 sha256，写前核对文件名集合等于 `expectedReleaseAssetNames`），并生成带精确安装命令的 notes（alpha 默认给 `@alpha`、建议显式 `@alpha`/精确版本并说明 `latest` 不受影响；rc 给精确 `@<版本>` 并说明 `latest` 尚未提升）。notes 含 `## Desktop 预览版（Windows x64）` 小节，写明下载链接、未签名 SmartScreen 提示与 `Get-FileHash` 对照 `SHA256SUMS`、`%USERPROFILE%\.cooper`（AppId `Cooper.Desktop`）与内部版隔离及 `config.json` 迁移、覆盖安装升级/回退与平台边界。若 tag commit 中存在 **`docs/releases/<version>.md`**（`<version>` 不带 `v`，如 `0.2.1-alpha.2`），会先把其中的非空 Markdown（建议用二级标题 `##` 分段）插到 `## 安装与升级` 之前，适合写变更亮点、行为边界变化和回滚提示；该文件在 bump PR 里一起提交评审，重跑草稿时会重新生成带入。随后上传到 **draft** GitHub Release。若 Release 已公开，只核对远端 `SHA256SUMS` 与本地一致，不覆盖已发布资产。
    - `publish-npm`：挂在 `npm-publish` environment 后，用 OIDC trusted publishing（`--provenance`，固定 npm 12.2.3）发布同一个 `.tgz` 到上传指针（alpha → `--tag alpha`，rc → `--tag next`），并按三态 integrity 与指针快照对账。**npm 版本现在可能异步处理数分钟才在 `npm view` / packument 上可见**（CLI 成功退出并提示 `Your package is being processed and may take a few minutes to become available` 也正常），脚本最长轮询 10 分钟等版本、`dist.integrity` 和上传指针全部就绪；若超过窗口仍不可见，脚本以退出码 2 失败——**不要重发或换字节**，先在 registry 确认落库后重跑失败 job（三态会跳过同 integrity 上传）或本地执行 `npm run release -- audit <version>` 对账。
-   - `publish-github-release`：npm 对账通过后才把 draft 一次性改为 `draft=false, prerelease=true`，随后运行完整 `audit`、从 npm registry 全局安装冒烟、从 GitHub 公网 URL 下载 `install.sh` 做真实一行安装冒烟。**该 workflow 不移动 `latest`**（alpha 的 `alpha` 指针已在上传时移动）。draft 定位使用列表接口按 `tag_name` 匹配（GitHub `/releases/tags/{tag}` 不返回草稿），按数字 ID 更新。
-4. **验收后提升 `latest`（仅 rc 需要）**：
-   ```bash
-   npm run release -- promote 0.2.0-rc.2          # dry-run，只打印 latest: 旧值 -> 新值 与 forward/rollback/noop
-   npm run release -- promote 0.2.0-rc.2 --apply  # 真正执行 npm dist-tag add，并断言 alpha、next 未变
-   ```
-   本地执行需 maintainer `npm login` 会话有效（2 小时，必要时交互输入 OTP 或加 `--otp`）。也可在 GitHub Actions 手动运行 **Promote preview npm dist-tag**（`promote-preview-dist-tag.yml`），先 `plan` 再 `apply`。`promote` 只允许把 `latest` 指向已发布的 `-rc.` 版本，支持回滚到更旧的 rc；需要回滚时把旧 rc 版本传给 `promote --apply` 即可。`next` 在提升后与新 `latest` 同指最新验收 rc。
+   - `publish-github-release`：npm 对账通过后才把 draft 一次性改为 `draft=false, prerelease=true`，随后运行完整 `audit`（6 个 Release 资产集合、`SHA256SUMS` 与 5 个负载 `digest` 等核对）、从 npm registry 全局安装冒烟、从 GitHub 公网 URL 下载 `install.sh` 做真实一行安装冒烟，并用**未认证 `curl`** 从公网下载 `CooperDesktopSetup-<version>-windows-x64.exe` 与 `SHA256SUMS` 核对哈希（不执行不解压，补上 `audit` 只核对 API `digest` 不下载安装包字节的缺口）。**该 workflow 不移动 `latest`**（alpha 的 `alpha` 指针已在上传时移动；rc 的 `latest` 需另行显式 `promote`）。summary 按 `expectedPayloadAssetNames` / `expectedReleaseAssetNames` 动态报告 6 个 Release 资产与 npm tarball 审计结果，并如实给出 `promote` 前置条件。draft 定位使用列表接口按 `tag_name` 匹配（GitHub `/releases/tags/{tag}` 不返回草稿），按数字 ID 更新。
+4. **验收后提升 `latest`（仅 rc 需要；前置条件：目标 `-rc.` 版本已经过 `alpha` 验证与发布验收）**：
+   `promote` 改的是 `npm dist-tag add`，**不走 `npm publish`**，因此不能使用 OIDC trusted publishing，只有以下两种真实执行方式：
+
+   - **方式 A：本地 maintainer `npm login`（推荐，立即可用，不依赖 GitHub environment/secret）**
+     ```bash
+     npm login  # 如尚未登录或会话已过 2 小时有效期；账号开启 2FA 时按提示输入 OTP
+     npm run release -- promote 0.2.1-rc.1          # dry-run，只打印 latest: 旧值 -> 新值 与 forward/rollback/noop
+     npm run release -- promote 0.2.1-rc.1 --apply  # 真正执行 npm dist-tag add，并断言 alpha、next 未变
+     # 若 2FA 要求显式验证码：npm run release -- promote 0.2.1-rc.1 --apply --otp 123456
+     ```
+     这条路径使用本机 `npm login` 会话，不需要 `NODE_AUTH_TOKEN`，也不传 `--ci`（`promote` 参数解析本身拒绝 `--ci`）。dry-run 和 `noop`（`latest` 已指向目标版本）不触发 token 检查。
+
+   - **方式 B：GitHub Actions `promote-preview-dist-tag.yml`（手动运行 **Promote preview npm dist-tag**）**
+     - `mode=plan`（默认）：无凭据执行 dry-run plan，随时可跑。
+     - `mode=apply` 的**必需前置条件**：仓库 **Settings → Environments** 中已新建 `npm-stage` environment（建议配 required reviewers 审批保护），并在其 Secrets 中添加 `NPM_STAGE_TOKEN`——一个对 `@cooper-intelligence/cooper-code` 具备 `dist-tag`（写）权限的 npm granular access token。job 把它作为 `NODE_AUTH_TOKEN` 传给 `node scripts/publish-release.mjs promote "$TARGET_VERSION" --apply`。
+     - 防呆：workflow 在 `apply` 调 promote 前有 shell 预检，`NPM_STAGE_TOKEN` 为空立即打印上述配置方式与本地 `npm login` 替代命令并 `exit 1`（在任何 npm 调用前拦截）；脚本侧由纯函数 `promoteCredentialGuardError` 判定——仅当 `process.env.GITHUB_ACTIONS === "true"` 而 `NODE_AUTH_TOKEN` 缺失或为纯空白时返回错误并由脚本抛出同样清晰的指引（不会落到含义模糊的 `npm whoami failed`），位置在 dry-run 与 noop 提前返回之后、任何 registry 写操作与 `npm whoami`/`dist-tag` 变更之前（脚本在此之前只做了只读 `npm view` 计算 plan）。本地非 GitHub Actions（`GITHUB_ACTIONS` 未设或为 `"false"`，即使本地设了 `CI` 或 `CI="false"`）无 token 时不拦截，继续走原有 `npm login` 路径。
+     - **当前远端事实**：截至本次变更，仓库上**尚未创建** `npm-stage` environment 和 `NPM_STAGE_TOKEN`，`promote-preview-dist-tag.yml` 从未运行过——因此在完成上述配置前，`apply` 只会在预检阶段失败，**不要指望直接点 workflow 就能自动 promote**；请先用方式 A（本地 `npm login`）。
+
+   `promote` 只允许把 `latest` 指向已发布的 `-rc.` 版本，支持回滚到更旧的 rc（把旧 rc 版本传给 `promote --apply` 即可）。`next` 在提升后与新 `latest` 同指最新验收 rc。
 5. **随时对账**：
    ```bash
-   npm run release -- audit 0.2.0-rc.2                  # npm + origin tag + GitHub Release + SHA256SUMS/digest + install.sh 全量核对
-   npm run release -- audit 0.2.0-rc.2 --npm-only        # 只看 npm 与 tag（发布中间态或早于 5 资产契约的历史版本）
-   npm run release -- audit 0.2.0-rc.2 --tarball <file.tgz>  # 额外断言给定 tarball 的 sha512 等于 npm 上该版本的 dist.integrity
+   npm run release -- audit 0.2.1-alpha.2               # npm + origin tag + GitHub Release + SHA256SUMS/digest + install.sh 全量核对
+   npm run release -- audit 0.2.1-alpha.2 --npm-only     # 只看 npm 与 tag（发布中间态或早于当前 6 资产契约的历史版本）
+   npm run release -- audit 0.2.1-alpha.2 --tarball <file.tgz>  # 额外断言给定 tarball 的 sha512 等于 npm 上该版本的 dist.integrity
    ```
-   `audit` 不带版本号时取 `apps/cli/package.json` 的版本。它不要求 `latest`/`alpha`/`next` 仍停在该版本（兼容核对历史版本），但要求三个指针各自后缀合法且指向已发布版本，且要求 GitHub Release 已公开（若仍是 draft 会明确报 `still a draft`）。GitHub 部分依赖已登录的 `gh` CLI：只下载几百字节的 `SHA256SUMS`（并核对它自身的 GitHub digest），再用 GitHub 资产 API 返回的 `digest` 核对 4 个负载资产的 SHA-256，以及 `install.sh` 是否与 tag commit 上的源脚本字节一致，无需下载几十 MB 的安装包。`0.2.0-alpha.3` 按决策不在 npm 上，属于已知空档，完整 `audit` 不会把它判为通过。
+   `audit` 不带版本号时取 `apps/cli/package.json` 的版本。它不要求 `latest`/`alpha`/`next` 仍停在该版本（兼容核对历史版本），但要求三个指针各自后缀合法且指向已发布版本，且要求 GitHub Release 已公开（若仍是 draft 会明确报 `still a draft`）。GitHub 部分依赖已登录的 `gh` CLI：只下载几百字节的 `SHA256SUMS`（并核对它自身的 GitHub digest），再用 GitHub 资产 API 返回的 `digest` 核对 **5 个负载资产**（含 `CooperDesktopSetup-<版本>-windows-x64.exe`）的 SHA-256 并要求资产集合恰为 `expectedReleaseAssetNames` 的 6 个文件（多塞未声明文件或缺 Desktop 都失败），以及核对 `install.sh` 是否与 tag commit 上的源脚本字节一致，`audit` 本身不下载大安装包字节。公网匿名下载 URL 的 Desktop 字节核对由 `release.yml` 发布冒烟补充（本地要手动核对某个 Release 的安装包，可下载 exe 后在 PowerShell 跑 `Get-FileHash .\CooperDesktopSetup-<版本>-windows-x64.exe -Algorithm SHA256` 对照 `SHA256SUMS`）。早于 6 资产契约的历史 Release（例如只含 5 个 CLI 资产的 `0.2.0-rc.1`）资产列表不同，完整 `audit` 会如实报错，核对它们请用 `--npm-only`。`0.2.0-alpha.3` 按决策不在 npm 上，属于已知空档，完整 `audit` 不会把它判为通过。
 
 ### 首次启用 CI 路径前的外部配置
 
@@ -110,7 +127,7 @@ npm run package && npm run package:linux     # SEA + 运行时 tarball
 
 1. **npm trusted publisher**：在 npm 包 `@cooper-intelligence/cooper-code` 设置里添加 GitHub Actions trusted publisher，仓库 `CooperIntelligence/cooper`、workflow 文件名 `release.yml`、environment `npm-publish`。
 2. **GitHub environment `npm-publish`**：用于 OIDC 发布审批门（必须配置 required reviewers 或等效部署限制，否则任何能推 `v*` tag 的账号都可能不经审批触发发布；无需长期 `NPM_TOKEN`）。未配置 npm trusted publisher 前推送 tag，流水线会在 `stage-release` 建好 draft Release 后停在 `publish-npm` 审批/认证阶段，不会移动 `latest`。
-3. **GitHub environment `npm-stage` 与 secret `NPM_STAGE_TOKEN`**（仅使用 `promote-preview-dist-tag.yml` 的 `apply` job 需要）：npm dist-tag 修改不走 `npm publish`，不能使用 publish 的 OIDC；token 需要对该包有写权限。也可以完全不用这个 workflow，改用本地 `npm login` + `npm run release -- promote ... --apply`。
+3. **GitHub environment `npm-stage` 与 secret `NPM_STAGE_TOKEN`**（仅使用 `promote-preview-dist-tag.yml` 的 `apply` job 需要；当前远端尚未创建，workflow 从未运行过）：在 GitHub 仓库 **Settings → Environments → New environment** 输入名称 `npm-stage` 并保存（建议配置 Required reviewers 审批保护）；进入该 environment 的 **Environment secrets → Add secret**，名称填 `NPM_STAGE_TOKEN`，值为对 `@cooper-intelligence/cooper-code` 有 `dist-tag` 权限的 npm granular access token。原因是 npm `dist-tag add` 不走 `npm publish`，不能使用 publish 的 OIDC trusted publishing。不配好之前 `apply` 会被预检明确拦下并给出本地替代命令；也可完全不用这个 workflow，直接本地 `npm login` + `npm run release -- promote <rc-version> --apply`（`plan` 模式无需配置）。
 
 ### 本地脚本兜底路径（不依赖上述 GitHub environment 配置）
 

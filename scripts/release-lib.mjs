@@ -327,6 +327,15 @@ export function promoteTargetInfo(version) {
   return info;
 }
 
+export function promoteCredentialGuardError({ githubActions, nodeAuthToken }) {
+  if (githubActions !== "true") return null;
+  if (typeof nodeAuthToken === "string" && nodeAuthToken.trim() !== "") return null;
+  return (
+    "promote --apply in GitHub Actions requires NODE_AUTH_TOKEN: GitHub environment `npm-stage` is missing secret `NPM_STAGE_TOKEN` (npm `dist-tag` does not support OIDC trusted publishing). " +
+    "Create `npm-stage` under Settings -> Environments and add a granular token secret with dist-tag permission, or run locally after `npm login`: npm run release -- promote <version> --apply (add --otp <code> when 2FA is enabled)."
+  );
+}
+
 export function verifyPromotePlan({ version, versions, distTags }) {
   promoteTargetInfo(version);
   if (!Array.isArray(versions) || !versions.includes(version)) {
@@ -374,6 +383,7 @@ export function verifyReleaseCommitBranches(branches) {
 export function expectedPayloadAssetNames(version) {
   releaseInfoFromVersion(version);
   return [
+    `CooperDesktopSetup-${version}-windows-x64.exe`,
     `CooperSetup-${version}-windows-x64.exe`,
     `cooper-${version}-linux-x64.tar.gz`,
     `cooper-launcher-${version}-linux-x64`,
@@ -429,7 +439,7 @@ export function verifyReleaseAssetSet({ assets, sumsText, version, requireDigest
     const unexpected = sortedActual.filter((name) => !expectedAll.includes(name));
     const missing = expectedAll.filter((name) => !sortedActual.includes(name));
     throw new Error(
-      `Release assets mismatch for ${version}. Missing: [${missing.join(", ") || "none"}]; unexpected (Desktop assets are forbidden): [${unexpected.join(", ") || "none"}].`,
+      `Release assets mismatch for ${version}. Missing: [${missing.join(", ") || "none"}]; unexpected: [${unexpected.join(", ") || "none"}].`,
     );
   }
 
